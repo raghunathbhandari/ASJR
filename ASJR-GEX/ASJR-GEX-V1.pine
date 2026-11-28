@@ -1,0 +1,91 @@
+//@version=6
+indicator("ASJR-GEX V1 — External Options Snapshot", shorttitle="ASJR-GEX V1", overlay=true, max_lines_count=100, max_labels_count=100, max_boxes_count=100)
+
+// Research visualization only. NO option-chain data is read from TradingView candles.
+// Input: LABEL,PRICE,RELATIVE_STRENGTH; e.g. C1,365,100;P1,350,90;HVL,352.5
+// Values must be obtained from an authorized options-data source and refreshed manually.
+// Call/put wall colors are categories, NOT proof of the sign of dealer gamma.
+
+string rawData = input.text_area("", "Snapshot lines: LABEL,PRICE,STRENGTH", group="Options snapshot", tooltip="Example: C1,365,100;C2,360,70;P1,350,90;HVL,352.5. Blank by default: no fabricated GEX values.")
+string sourceName = input.string("User-supplied options model", "Snapshot source", group="Options snapshot")
+string snapshotTime = input.string("Unspecified", "As-of timestamp (with timezone)", group="Options snapshot")
+int barsLeft = input.int(120, "Wall lines extend left (bars)", minval=10, maxval=450, group="Display")
+int barsAhead = input.int(8, "Profile offset right (bars)", minval=2, maxval=60, group="Display")
+int maxWidth = input.int(32, "Maximum wall bar width (bars)", minval=5, maxval=90, group="Display")
+float rowHeight = input.float(0.12, "Bar height (price units)", minval=0.01, step=0.01, group="Display")
+bool drawWalls = input.bool(true, "Show wall price lines", group="Display")
+bool drawBars = input.bool(true, "Show gamma strength bars", group="Display")
+bool drawHud = input.bool(true, "Show data provenance table", group="Display")
+color callCol = input.color(color.rgb(60, 190, 103), "Call walls", group="Style")
+color putCol = input.color(color.rgb(220, 73, 86), "Put walls", group="Style")
+color hvlCol = input.color(color.rgb(52, 188, 215), "High Volatility Level", group="Style")
+
+var array<line> lines = array.new<line>()
+var array<box> boxes = array.new<box>()
+var array<label> labels = array.new<label>()
+var table hud = table.new(position.top_right, 2, 4, border_width=1, frame_color=color.new(color.gray, 55))
+
+if barstate.islast
+    for ln in lines
+        line.delete(ln)
+    for bx in boxes
+        box.delete(bx)
+    for lb in labels
+        label.delete(lb)
+    array.clear(lines)
+    array.clear(boxes)
+    array.clear(labels)
+
+    array<string> rows = str.split(str.replace_all(rawData, ";", "\n"), "\n")
+    int count = math.min(array.size(rows), 48)
+    int valid = 0
+    float strongest = 0.0
+
+    if count > 0
+        for i = 0 to count - 1
+            array<string> fields = str.split(str.trim(array.get(rows, i)), ",")
+            if array.size(fields) >= 2
+                string tag = str.upper(str.trim(array.get(fields, 0)))
+                float price = str.tonumber(str.trim(array.get(fields, 1)))
+                float weight = array.size(fields) >= 3 ? str.tonumber(str.trim(array.get(fields, 2))) : na
+                bool allowed = tag == "HVL" or str.startswith(tag, "C") or str.startswith(tag, "P")
+                if allowed and not na(price) and price > 0
+                    valid += 1
+                    if not na(weight) and weight > strongest
+                        strongest := weight
+
+        for i = 0 to count - 1
+            array<string> fields = str.split(str.trim(array.get(rows, i)), ",")
+            if array.size(fields) >= 2
+                string tag = str.upper(str.trim(array.get(fields, 0)))
+                float price = str.tonumber(str.trim(array.get(fields, 1)))
+                float weight = array.size(fields) >= 3 ? str.tonumber(str.trim(array.get(fields, 2))) : na
+                bool isHvl = tag == "HVL"
+                bool isCall = str.startswith(tag, "C")
+                bool isPut = str.startswith(tag, "P")
+                if (isHvl or isCall or isPut) and not na(price) and price > 0
+                    color clr = isHvl ? hvlCol : isCall ? callCol : putCol
+                    int width = drawBars and not isHvl and not na(weight) and weight > 0 and strongest > 0 ? int(math.max(1, math.round(weight / strongest * maxWidth))) : 0
+                    if drawWalls
+                        line ln = line.new(bar_index - barsLeft, price, bar_index + barsAhead, price, xloc=xloc.bar_index, color=color.new(clr, 45), width=isHvl ? 2 : 1, style=isHvl ? line.style_dashed : line.style_solid)
+                        array.push(lines, ln)
+                    if width > 0
+                        box bx = box.new(bar_index + barsAhead, price + rowHeight/2, bar_index + barsAhead + width, price - rowHeight/2, xloc=xloc.bar_index, border_width=0, bgcolor=color.new(clr, 25))
+                        array.push(boxes, bx)
+                    string suffix = not isHvl and not na(weight) ? " [" + str.tostring(weight, "#.##") + "]" : ""
+                    label lb = label.new(bar_index + barsAhead + width + 2, price, tag + " " + str.tostring(price, format.mintick) + suffix, xloc=xloc.bar_index, style=label.style_none, textcolor=clr, size=size.small)
+                    array.push(labels, lb)
+
+    if drawHud
+        color header = color.rgb(22, 30, 43)
+        color body = color.new(header, 15)
+        table.cell(hud, 0, 0, "ASJR-GEX V1", text_color=color.white, bgcolor=header)
+        table.cell(hud, 1, 0, syminfo.ticker, text_color=color.white, bgcolor=header)
+        table.cell(hud, 0, 1, "Source", text_color=color.silver, bgcolor=body)
+        table.cell(hud, 1, 1, sourceName, text_color=color.white, bgcolor=body)
+        table.cell(hud, 0, 2, "As of", text_color=color.silver, bgcolor=body)
+        table.cell(hud, 1, 2, snapshotTime, text_color=color.white, bgcolor=body)
+        table.cell(hud, 0, 3, "Data", text_color=color.silver, bgcolor=body)
+        table.cell(hud, 1, 3, valid == 0 ? "NO OPTIONS SNAPSHOT" : str.tostring(valid) + " supplied levels", text_color=valid == 0 ? color.orange : color.lime, bgcolor=body)
+    else
+        table.clear(hud, 0, 0, 1, 3)
