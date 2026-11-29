@@ -26,7 +26,7 @@ CODES = ("MOST_ACTIVE", "HOT_BY_VOLUME", "TOP_PERC_GAIN", "TOP_PERC_LOSE",
          "HIGH_OPEN_GAP", "LOW_OPEN_GAP", "TOP_OPEN_PERC_GAIN", "TOP_OPEN_PERC_LOSE")
 SECTORS = ("XLK", "XLC", "XLY", "XLF", "XLI", "XLV", "XLE", "XLU", "XLP", "XLB", "XLRE", "SPY")
 ARCHIVE = Path("Rudra-HotSectorHotStock/data/live_scan_history")
-# Published NYSE cash-equity holiday/early-close calendar; fail closed outside coverage.
+# NYSE cash-equity calendar for session labels and legacy manual diagnostics only.
 HOLIDAYS = set(("2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 "
                 "2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 "
                 "2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 "
@@ -34,10 +34,10 @@ HOLIDAYS = set(("2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 "
 EARLY = {"2026-11-27", "2026-12-24", "2027-11-26"}
 SCAN_FIELDS = ("session_date", "interval_end_utc", "interval_end_uk", "scan_code",
                "rank", "ticker", "conid", "exchange", "request_utc", "received_utc",
-               "received_uk", "response_state", "after_close")
+               "received_uk", "response_state", "after_close", "market_session", "late")
 BAR_FIELDS = ("session_date", "ticker", "bar_start_utc", "bar_end_utc", "bar_end_uk",
               "collected_utc", "collected_uk", "open", "high", "low", "close", "volume",
-              "source", "response_state")
+              "source", "response_state", "market_session")
 
 
 def now():
@@ -62,8 +62,8 @@ def clean(value):
     return s[:1500]
 
 
-def session_slot(t):
-    """Latest completed RTH interval; final candle allowed up to 4:59 after close."""
+def regular_session_slot(t):
+    """Legacy RTH target for manual diagnostics only."""
     et = t.astimezone(NY)
     day = et.date().isoformat()
     if et.year not in (2026, 2027) or et.weekday() >= 5 or day in HOLIDAYS:
@@ -74,6 +74,40 @@ def session_slot(t):
     if not start < slot <= end:
         return None
     return slot, end
+
+
+def session_slot(t):
+    """Latest completed five-minute boundary, 24/7, including holidays."""
+    utc = t.astimezone(UTC)
+    slot = utc.replace(minute=(utc.minute // 5) * 5, second=0, microsecond=0).astimezone(NY)
+    close = slot.replace(hour=13 if slot.date().isoformat() in EARLY else 16,
+                         minute=0, second=0, microsecond=0)
+    return slot, close
+
+
+def market_session(t):
+    """Clock-based label, not proof of live trading or scanner freshness."""
+    et = t.astimezone(NY)
+    day = et.date().isoformat()
+    if et.weekday() >= 5 or day in HOLIDAYS:
+        return "WEEKEND_OR_HOLIDAY"
+    if et.year not in (2026, 2027):
+        return "CALENDAR_UNVERIFIED"
+    minute = et.hour * 60 + et.minute
+    close = 13 * 60 if day in EARLY else 16 * 60
+    if 240 <= minute < 570:
+        return "PREMARKET"
+    if 570 <= minute < close:
+        return "REGULAR"
+    if close <= minute < 1200:
+        return "AFTER_HOURS"
+    return "OVERNIGHT"
+
+
+def interval_path(slot):
+    # Preserve existing names; distinguish the repeated ET hour at DST fall-back.
+    suffix = "_fold1" if slot.fold else ""
+    return Path(slot.date().isoformat()) / (slot.strftime("%H%M_ET") + suffix)
 
 
 def csv_text(fields, rows):
@@ -257,9 +291,8 @@ def collect(app, slot, close, *, budget=48, diagnostic=False):
         active = []
         for label in labels:
             if kind == "SCAN" and codes is not None and label not in codes:
-                event(kind, code=label, status="NOT_ADVERTISED", row_count=0)
-                continue
-            if time.monotonic() >= deadline or (kind == "SCAN" and not diagnostic and now() >= slot.astimezone(UTC) + timedelta(minutes=5)):
+                event("CATALOGUE_WARNING", code=label, status="NOT_ADVERTISED_ATTEMPTING", row_count=0)
+            if time.monotonic() >= deadline:
                 event(kind, **({"code": label} if kind == "SCAN" else {"ticker": label}),
                       status="SKIPPED_BUDGET_OR_LATE", row_count=0)
                 continue
@@ -276,7 +309,7 @@ def collect(app, slot, close, *, budget=48, diagnostic=False):
                 else:
                     app.reqHistoricalData(rid, ibkr.stock_contract(label),
                                           slot.astimezone(UTC).strftime("%Y%m%d-%H:%M:%S") if diagnostic else "", "1 D", "5 mins",
-                                          "TRADES", 1, 2, False, [])
+                                          "TRADES", 0, 2, False, [])
             except Exception as exc:
                 req["errors"].append({"code": "REQUEST", "message": clean(exc), "at_utc": stamp(now())})
                 req["event"].set()
@@ -298,9 +331,12 @@ def collect(app, slot, close, *, budget=48, diagnostic=False):
             request = stamp(req["started"])
             if kind == "SCAN":
                 for rank, row in sorted(req["rows"].items()):
+                    received = datetime.fromisoformat(row["received_utc"])
                     stocks.append({**base, **row, "scan_code": label, "request_utc": request,
                                    "response_state": status,
-                                   "after_close": datetime.fromisoformat(row["received_utc"]) >= close})
+                                   "after_close": received >= close.astimezone(UTC),
+                                   "market_session": market_session(received),
+                                   "late": received >= slot.astimezone(UTC) + timedelta(minutes=5)})
                 event(kind, code=label, req_id=rid, status=status, request_utc=request,
                       finished_utc=stamp(finished), row_count=len(req["rows"]), errors=req["errors"],
                       instrument="STK", location="STK.US.MAJOR", stock_type="CORP", filters=[])
@@ -316,7 +352,8 @@ def collect(app, slot, close, *, budget=48, diagnostic=False):
                                  "bar_end_utc": stamp(slot), "bar_end_uk": uk(slot),
                                  "collected_utc": stamp(finished), "collected_uk": uk(finished),
                                  **dict(zip(("open","high","low","close","volume"), values)),
-                                 "source": "IBKR_TRADES_RTH", "response_state": status})
+                                 "source": "IBKR_TRADES_EXTENDED", "response_state": status,
+                                  "market_session": market_session(target)})
                 event(kind, ticker=label, req_id=rid, status=status if valid else "MISSING_TARGET_BAR",
                       broker_state=status, request_utc=request, finished_utc=stamp(finished),
                       expected_start_utc=stamp(target), row_count=len(req["rows"]), errors=req["errors"],
@@ -430,29 +467,25 @@ def run(app, cycle_started, repo_root):
     repo = Path(repo_root).resolve()
     spool = repo.parent / "ASJR_research_logs" / "hot_sector" / "live_scan_history"
     spool.mkdir(parents=True, exist_ok=True)
-    planned = session_slot(cycle_started)
-    rel = None
-    if planned:
-        slot, close = planned
-        rel = Path(slot.date().isoformat()) / slot.strftime("%H%M_ET")
-        if not (spool / "rounds" / rel).exists():
-            try:
-                remaining = (slot.astimezone(UTC) + timedelta(minutes=5) - now()).total_seconds()
-                # Prefer point-in-time scans; preserve an explicit missed-round record.
-                files, n, b, e = collect(app, slot, close, budget=min(48, max(0, remaining - 12)))
+    slot, close = session_slot(cycle_started)
+    rel = interval_path(slot)
+    if not (spool / "rounds" / rel).exists():
+        try:
+            # Every scheduled cycle attempts IBKR, even outside market hours.
+            # Actual request/response times and late flags preserve provenance.
+            files, n, b, e = collect(app, slot, close, budget=48)
+            if n or b:
                 if bundle(spool, rel, files):
                     if "scanner_parameters.xml" in files:
                         app._hotsector_archive_capture.saved_catalogue_day = slot.date().isoformat()
                     print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | scans={n} | sector_bars={b} | issues={e}", flush=True)
-            except Exception as exc:
-                message = clean(f"{type(exc).__name__}: {exc}")
-                err = {"status":"COLLECTOR_ERROR","at_uk":uk(now()),"interval_end_utc":stamp(slot),"error":message}
-                bundle(spool, rel, {"ibkr_scan_results.csv":csv_text(SCAN_FIELDS, []),
-                    "sector_5m.csv":csv_text(BAR_FIELDS, []), "scan_rounds.jsonl":json.dumps(err)+"\n",
-                    "errors.log":json.dumps(err)+"\n"})
-                print("HOTSECTOR ARCHIVE | COLLECTOR_ERROR | " + message, flush=True)
-    # Attempt publication in this cycle even if collection was partial or failed.
-    # Outside RTH, retry any existing backlog; no new broker calls.
+            else:
+                # No usable ticker rows or exact sector candles: no data bundle.
+                print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | NO_DATA | issues={e}", flush=True)
+        except Exception as exc:
+            message = clean(f"{type(exc).__name__}: {exc}")
+            print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | COLLECTOR_ERROR | {message}", flush=True)
+    # Attempt publication on every cycle, including when there is no new data.
     try:
         status = publish(repo, spool, priority=rel)
         if status != "NO_PENDING":
@@ -473,7 +506,7 @@ def diagnostic_probe(app, repo_root):
     repo = Path(repo_root).resolve()
     spool = repo.parent / "ASJR_research_logs" / "hot_sector" / "live_scan_history"
     t = now()
-    planned = session_slot(t)
+    planned = regular_session_slot(t)
     if planned is None:
         et = t.astimezone(NY)
         for offset in range(8):

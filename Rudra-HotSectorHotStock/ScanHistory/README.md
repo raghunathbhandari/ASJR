@@ -1,6 +1,6 @@
 # Rudra-HotSectorHotStock — permanent scan history
 
-Research collection plan, 2026-11-28 UK. Collector implementation added; deployment and live validation pending. Current archive: [data/live_scan_history](../data/live_scan_history/README.md). This file is retained as the original plan.
+Research collection plan, 2026-11-28 UK. Collector implementation added; deployment and live validation pending. Current archive: [data/live_scan_history](../data/live_scan_history/README.md). This file is retained as the original plan. **Superseded 2026-11-29:** live collector now attempts all existing bot cycles 24/7, requests extended-hours sector candles, and archives only nonempty data rounds. See the current archive README for details; historical RTH-only requirements below are not current.
 
 ## Retention
 Preserve this entire tree indefinitely, until explicitly authorised manual deletion. It is outside ASJR_Analyst/DataLake and excluded from automatic cleanup. Use stable filenames, never replace past scanner snapshots with later results.

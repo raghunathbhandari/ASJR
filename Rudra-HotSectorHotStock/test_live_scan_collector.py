@@ -18,13 +18,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(m.CODES), 8)
         self.assertEqual(len(m.SECTORS), 12)
         dt = lambda s: datetime.fromisoformat(s)
-        self.assertIsNone(m.session_slot(dt("2026-11-30T14:34:59+00:00")))
+        self.assertEqual(m.session_slot(dt("2026-11-30T14:34:59+00:00"))[0].strftime("%H:%M"), "09:30")
         slot, close = m.session_slot(dt("2026-11-30T14:35:00+00:00"))
         self.assertEqual(slot.strftime("%H:%M"), "09:35")
         self.assertEqual(close.hour, 16)
-        self.assertIsNone(m.session_slot(dt("2026-12-25T15:00:00+00:00")))
+        self.assertEqual(m.market_session(dt("2026-12-25T15:00:00+00:00")), "WEEKEND_OR_HOLIDAY")
+        self.assertIsNotNone(m.session_slot(dt("2026-12-25T15:00:00+00:00")))
         self.assertEqual(m.session_slot(dt("2026-12-24T18:00:00+00:00"))[1].hour, 13)
-        self.assertIsNone(m.session_slot(dt("2026-12-24T18:05:00+00:00")))
+        self.assertIsNotNone(m.session_slot(dt("2026-12-24T18:05:00+00:00")))
+        self.assertEqual(m.market_session(dt("2026-12-24T18:05:00+00:00")), "AFTER_HOURS")
+        self.assertEqual(m.market_session(dt("2026-11-30T09:05:00+00:00")), "PREMARKET")
+        self.assertEqual(m.market_session(dt("2026-12-01T07:00:00+00:00")), "OVERNIGHT")
+        self.assertIsNotNone(m.session_slot(dt("2026-11-29T13:00:00+00:00")))
+        self.assertIsNotNone(m.session_slot(dt("2028-01-01T00:00:00+00:00")))
+        self.assertNotEqual(m.interval_path(m.session_slot(dt("2026-11-01T05:30:00+00:00"))[0]),
+                            m.interval_path(m.session_slot(dt("2026-11-01T06:30:00+00:00"))[0]))
         self.assertEqual(m.session_slot(dt("2027-03-15T13:35:00+00:00"))[0].hour, 9)
 
     def test_capture_rank_and_error(self):
@@ -60,7 +68,7 @@ class Tests(unittest.TestCase):
             app.scannerData(rid, 2, SimpleNamespace(contract=contract), "", "", "", "")
             app.scannerDataEnd(rid)
         def historical(rid, contract, end, duration, size, what, rth, fmt, update, opts):
-            self.assertEqual((size, rth, fmt), ("5 mins", 1, 2))
+            self.assertEqual((size, rth, fmt), ("5 mins", 0, 2))
             t = int(slot.timestamp()) - 300
             app.historicalData(rid, SimpleNamespace(date=str(t), open=100, high=103, low=99, close=102, volume=25))
             # A still-forming bar must not enter the archive.
@@ -87,6 +95,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(len({r["ticker"] for r in rows}), 12)
         self.assertIn("scanner_parameters.xml", files)
         self.assertEqual(files["errors.log"], "")
+
+    def test_run_every_cycle_only_archive_data(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "ASJR"
+            repo.mkdir()
+            spool = root / "ASJR_research_logs/hot_sector/live_scan_history"
+            app = SimpleNamespace()
+            cycles = [datetime.fromisoformat(s) for s in (
+                "2026-11-29T13:00:00+00:00", "2026-11-30T09:05:00+00:00",
+                "2026-11-30T14:35:00+00:00", "2026-11-30T22:00:00+00:00",
+                "2026-12-01T07:00:00+00:00")]
+            with patch.object(m, "collect", side_effect=[({}, 0, 0, 8), ({"sector_5m.csv":"bar"}, 0, 1, 8),
+                    ({"ibkr_scan_results.csv":"ticker"}, 1, 0, 12), ({}, 0, 0, 20), ({}, 0, 0, 20)]) as collect, \
+                    patch.object(m, "publish", return_value="NO_PENDING") as publish:
+                for cycle in cycles:
+                    m.run(app, cycle, repo)
+                self.assertEqual(collect.call_count, 5)
+                self.assertEqual(publish.call_count, 5)
+                for i, cycle in enumerate(cycles):
+                    rel = m.interval_path(m.session_slot(cycle)[0])
+                    self.assertEqual((spool / "rounds" / rel).exists(), i in (1, 2))
 
     def test_bundle_immutable(self):
         with tempfile.TemporaryDirectory() as td:
