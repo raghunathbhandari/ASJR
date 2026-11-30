@@ -12,6 +12,8 @@ The project is designed around a practical research loop:
 
 ## Contents
 
+- [Rudra-FirstGreenEntry — first green 5m BUY, initial SL −1%, +2% trail activation, 0.2% trailing; COHR November study](Rudra-FirstGreenEntry/README.md)
+
 - [RudraEMA5 V2/V3 — seven-stock interactive dashboard, Sep–Nov UK date-wise backtests](RudraEMA5/dashboard/README.md) · [Six-stock research report](RudraEMA5/results/RudraEMA5_6stocks_3months_RESEARCH_REPORT.md) · [Offline dashboard](RudraEMA5/dashboard-offline.html)
 
 - [Rudra-HotSectorHotStock — 9:35 ET sector ETF + IBKR stock scanner momentum strategy](Rudra-HotSectorHotStock/README.md)
