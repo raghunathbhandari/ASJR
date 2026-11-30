@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-11-30T07:34:28.210945+00:00",
+  "exit_code": 0,
+  "id": "research-1796023881011",
+  "operation": "ibkr_range_download",
+  "started_utc": "2026-11-30T07:34:07.505146+00:00",
+  "status": "SUCCESS",
+  "stderr_tail": "",
+  "stdout_tail": "{\"status\": \"SUCCESS\", \"ticker\": \"COHR\", \"rows\": 960, \"file\": \"three_candle/data/ibkr_bridge/research-1796023881011/COHR_2026-11-11_2026-11-11_1min_UTC.csv\", \"errors\": []}\n"
+}
