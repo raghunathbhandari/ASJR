@@ -35,6 +35,8 @@
 - [Data coverage audit and bridge download job IDs](12_MONTH_DATA_AUDIT.md)
 - [24-hour coverage audit: regular/extended/overnight](24H_COVERAGE_AUDIT.md)
 - [Read-only IBKR directed overnight 5m data availability probe](overnight_data_probe.py)
+- [SPY green + Gann Dynamic H touch: matched-sample test and caveats](SPY_GANN_DYNAMIC_H_RESEARCH.md)
+- [Read-only SPY/Gann opening filter backtest script](spy_gann_dynamic_h_filter.py)
 - [Repeatable monthly backtest runner](monthly_report.py)
 
 11 missing-month COHR 5-minute exports were requested from IBKR on 30 November 2026. **Do not treat queued data as completed.** November's result currently ends 27 November; December 2025 has been analysed separately.
