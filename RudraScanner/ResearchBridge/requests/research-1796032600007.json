@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "research-1796032600007",
+  "operation": "ibkr_range_download",
+  "batch": null,
+  "ticker": "SMH",
+  "start_date": "2026-04-01",
+  "end_date": "2026-04-30",
+  "timeframe": "5min"
+}
