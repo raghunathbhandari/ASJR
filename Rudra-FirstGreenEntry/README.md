@@ -29,6 +29,14 @@
 - A subsequent decline may trigger the stop, potentially with slippage. Trailing orders **do not guarantee** that fill.
 - **No fixed TP at +2%** in the selected strategy.
 
+## Twelve-month test (December 2025–November 2026)
+
+- [Monthly results and pending-data status](12_MONTH_RESULTS.md)
+- [Data coverage audit and bridge download job IDs](12_MONTH_DATA_AUDIT.md)
+- [Repeatable monthly backtest runner](monthly_report.py)
+
+11 missing-month COHR 5-minute exports were requested from IBKR on 30 November 2026. **Do not treat queued data as completed.** November's result currently ends 27 November; December 2025 has been analysed separately.
+
 ## November 2026: latest COHR comparison
 
 Period **2–27 November 2026**, **19 US trading sessions** (26 Nov Thanksgiving closure). First-candle test has **7 qualifying green days** and **12 skipped red/non-green days**. The early close on **27 Nov** ends at **13:00 ET**.
