@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "research-1796023881011",
+  "operation": "ibkr_range_download",
+  "batch": null,
+  "ticker": "COHR",
+  "start_date": "2026-11-11",
+  "end_date": "2026-11-11",
+  "timeframe": "1min"
+}
