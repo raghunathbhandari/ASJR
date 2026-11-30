@@ -79,7 +79,7 @@ def main() -> int:
             "status": "BARS_RETURNED" if results else "NO_OVERNIGHT_HISTORY",
             "ticker": args.ticker, "venue": args.venue,
             "bar_size": "5min",
-            "count": len(results), "expected_slots": 96,
+            "count": len(results), "expected_slots": 94,
             "first_utc": results[0]["Datetime_UTC"] if results else None,
             "last_utc": results[-1]["Datetime_UTC"] if results else None,
             "note": "No trades or limited permissions can cause empty intervals; do not synthesize bars.",
