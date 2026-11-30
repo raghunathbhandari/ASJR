@@ -1,42 +1,63 @@
-# Rudra-FirstGreenEntry: SPY green + ASJR Gann Dynamic H touch — initial research
+# COHR + SPY Green + ASJR Square-of-9 Dynamic H Touch — 12-month backtest
 
-**Research date:** 30 November 2026 (UK). **Status:** PRELIMINARY matched-data comparison; missing SPY October/November 2026 exports are being retrieved via read-only VPS bridge. **No live trading.**
+**Status: FULL MATCHED 12-MONTH REPLAY VERIFIED (through Friday, November 27, 2026).** Researched November 30, 2026. No simulated entry for November 30, because the US market had not opened.
 
-## Specification, fixed before evaluation
+## Specification
 
-- Stock: COHR, 5-minute regular US session.
-- Entry: first 09:30–09:35 ET candle GREEN (Close > Open), buy at its reference Close at 09:35 ET.
-- SPY filter: *same 09:30–09:35 ET 5-minute bar* GREEN. Never use the closing outcome of the whole session at 09:35.
-- Gann filter: the COHR **first 5-minute candle's wick/range** encompasses at least one level of **Gann Ideas/ASJR_Gann_Ideas_V15.pine**: *Square of 9 Dynamic H*. Settings: Chart=5-minute, pivotLen=3 confirmed left/right bars, automatic angle density=45 degrees, source=5-minute.
-- Pine formula: `swingHigh = request.security(..., f_lastSwingHigh(3), lookahead=barmerge.lookahead_on)`; `f_lastSwingHigh(3)` uses `ta.valuewhen(not na(ta.pivothigh(high,3,3)), ph,0)[1]`, so historical simulation uses the last **previously confirmed** high, not a later hindsight swing high.
-- Levels: `(sqrt(swingHigh) + k * 0.25)^2`, integers k between -80 and +80, positive root only, rounded to the assumed $0.01 tick. Touch: candle Low ≤ level ≤ candle High.
-- The indicator's historical drawn lines extend left from the **latest** anchor; touching a line visible on an old candle is **not necessarily a level known at that historical time**. This replay uses time-causal anchors, approximating TradingView pivot equal-high tie behaviour.
-- Historical chart session assumption: Regular trading hours only (RTH) when calculating the 5m confirmed swing high. A sensitivity case includes 04:00–20:00 extended-hours bars; it produces **materially different** results.
-- Exits unchanged: initial price stop -1%; on reaching +2% activate 0.2% trailing stop; no fixed TP; end-of-RTH flatten. Two possible continuous OHLC intrabar sequences; no trading costs.
-- Early session close in simulation: 2025-12-24 and 2026-11-27 at 13:00 ET.
+Frozen reference strategy: [`Rudra-FirstGreenEntry`](README.md), first 09:30–09:35 ET regular-session five-minute COHR candle green (`Close > Open`); long from reference candle Close; 1% initial stop, on +2% arm 0.2% trailing from highest reached, flatten at actual regular-session close, including the Dec 24 2025 / Nov 27 2026 13:00 ET early closes.
 
-## Preliminary *like-for-like* results — SPY source only through 2 Oct 2026
+Added filters examined independently and jointly:
 
-The local existing full-year SPY 5m CSV `Backtesting/BacktestData/IBKR/MarketData/5m/SPY_5m.csv` ends **2 October 2026**, so 10 otherwise eligible COHR green-signal dates between 8 Oct and 27 Nov have no matching SPY first bar in the existing repository dataset. Do not score these as SPY red and do not claim full 12-month filtered coverage yet.
+1. **SPY first 09:30–09:35 ET 5-minute candle is green** (`SPY Close > SPY Open`). This is known at the COHR entry time. Do **not** substitute SPY's eventually green daily candle (look-ahead bias).
+2. **COHR opening 5-minute candle low-to-high range touches any ASJR Square of 9 Dynamic H horizontal line.** Exact indicator source: [`Gann Ideas/ASJR_Gann_Ideas_V15.pine`](../Gann%20Ideas/ASJR_Gann_Ideas_V15.pine). Settings for this test: chart/source 5m, pivotLen=3, Dynamic H enabled, Auto angle spacing = 45°, 80 intervals per side, tick round $0.01.
+3. Level formula is `(sqrt(last_confirmed_swing_high) + k * 0.25)^2` with positive root and integer k. The reference swing high uses `ta.pivothigh(high,3,3)` with a previous completed-source-bar offset `[1]`. To avoid historical hindsight, each entry is matched against the **last swing high confirmed before its 09:30–09:35 candle**, not the anchor of a later-rendered Gann line extending left across history.
+4. Main case computes confirmed pivots from **regular-session-only** COHR 5m bars. A sensitivity check using COHR's extended-hours (04:00–20:00) high pivots gives different results; your TradingView extended-hours chart/source setting therefore matters. Pine `ta.pivothigh` tie handling is approximated for equal highs.
 
-| Conditions | Trades | Winners | Win rate | Sum gross trade returns (not account P/L) |
+## Full 12-month result summary
+
+| Filter conditions | Trades | Winning trades | Win rate | Gross summed price-return % |
 |---|---:|---:|---:|---:|
-| COHR first 5m green, **all COHR dates** | 115 | 40 | 34.8% | +21.29% to +35.74% |
-| COHR first 5m green, **only SPY-covered dates** | 105 | 35 | 33.3% | +13.10% to +26.25% |
-| + SPY first 5m green | 61 | 20 | 32.8% | +7.90% to +12.77% |
-| + Dynamic H **RTH** line touch (SPY data available; regardless of SPY direction) | 87 | 30 | 34.5% | +11.97% to +25.12% |
-| **All three: COHR green + SPY green + Dynamic H RTH touch** | **52** | **17** | **32.7%** | **+5.22% to +10.09%** |
-| **All three, extended-hours Gann pivot anchor (sensitivity)** | **54** | **16** | **29.6%** | **−1.78% to +3.09%** |
+| COHR first 5m green — original baseline | 115 | 40 | 34.8% | +21.29% to +35.74% |
+| COHR first 5m green + SPY first 5m green | 69 | 25 | 36.2% | +18.09% to +24.26% |
+| COHR first 5m green + Gann Dynamic H touch (RTH chart) | 96 | 35 | 36.5% | +21.16% to +35.61% |
+| **COHR green + SPY green + Dynamic H touch (RTH chart)** | **60** | **22** | **36.7%** | **+15.41% to +21.58%** |
+| COHR green + SPY green + Dynamic H touch (extended-hours chart) | 60 | 20 | 33.3% | +7.48% to +13.65% |
 
-Gann Dynamic H (RTH variant) touches 87/105 = **82.9%** of first-green candles in the matched sample. A generic “any level touched” test therefore acts as a broad filter; it does **not** show a winning edge beyond the baseline. The win-rate comparison must be made with the **same 105 SPY-covered days** (33.3% vs 32.7%), not against 115 all-history days.
+### Month-wise result for ALL THREE filters, RTH Gann anchor
 
-Results represent a 5m OHLC path envelope, not exact tick-by-tick execution; a trailing stop activated intrabar is especially path-sensitive. Position sizing, spread, latency, commissions, and slippage are not modelled.
+| Month | COHR green days | SPY green of those | Gann touched of those | Trades (all 3) | Wins | Win rate | Gross trade return sum |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2025-12 | 8 | 4 | 6 | 3 | 1 | 33.3% | +0.69% to +1.18% |
+| 2026-01 | 12 | 10 | 9 | 8 | 2 | 25.0% | −1.54% to −1.54% |
+| 2026-02 | 9 | 5 | 8 | 5 | 2 | 40.0% | +2.63% to +2.69% |
+| 2026-03 | 13 | 6 | 9 | 4 | 0 | 0.0% | −4.00% to −4.00% |
+| 2026-04 | 15 | 6 | 13 | 5 | 1 | 20.0% | −2.19% to −2.19% |
+| 2026-05 | 9 | 5 | 9 | 5 | 2 | 40.0% | +1.62% to +2.03% |
+| 2026-06 | 6 | 5 | 6 | 5 | 3 | 60.0% | +5.64% to +6.90% |
+| 2026-07 | 11 | 11 | 10 | 10 | 4 | 40.0% | +3.48% to +4.43% |
+| 2026-08 | 10 | 5 | 8 | 4 | 1 | 25.0% | −1.14% to +0.52% |
+| 2026-09 | 11 | 3 | 8 | 2 | 0 | 0.0% | −2.00% to −2.00% |
+| 2026-10 | 4 | 4 | 4 | 4 | 2 | 50.0% | +1.97% to +1.99% |
+| 2026-11 (through 27th) | 7 | 5 | 6 | 5 | 4 | 80.0% | +10.26% to +11.56% |
+| **Total** | **115** | **69** | **96** | **60** | **22** | **36.7%** | **+15.41% to +21.58%** |
 
-## Pending source exports for completing the 12-month comparison
+## Interpretation
 
-- SPY October: `RudraScanner/ResearchBridge/requests/research-1796031730000.json` — already returned SUCCESS and uploaded `three_candle/data/ibkr_bridge/research-1796031730000/SPY_2026-10-01_2026-10-31_5min_UTC.csv`.
-- SPY November 1–27: `RudraScanner/ResearchBridge/requests/research-1796031730001.json` — awaiting completion at this report snapshot.
-- [Read-only reproducible Python study](spy_gann_dynamic_h_filter.py) merges these exports once available, checks complete COHR RTH sessions, and reports both RTH and extended-hours Gann pivot interpretations.
-- [Original selected backtest](backtest.py), [12-month baseline](12_MONTH_RESULTS.md), [Gann V15 code](../Gann%20Ideas/ASJR_Gann_Ideas_V15.pine).
+- The generic Gann touch is not selective: **96 of 115 (83.5%)** first-green opening candles already touched a Dynamic H price line. A wick crossing **any** 45-degree level need not indicate a supportive bounce or a sustained breakout.
+- Adding SPY green improved historical win rate from 34.8% to **36.2%**; adding Gann touch on top of SPY improved it only from 36.2% to **36.7%** (0.4 percentage points). This difference is too small to support a reliable edge.
+- The 9 SPY-green trades removed by the Gann touch filter included 3 winners. Gross summed returns dropped from **+18.09% to +24.26%** to **+15.41% to +21.58%** with fewer trades. A lower total alone isn't proof of lower risk; compare equal-size risk, account equity, drawdown, implementation costs and out-of-sample results.
+- There are **4 profitable November 2026 trades out of 5 qualifying** (+10.26% to +11.56% summed gross), but November is a partial month and performance did not hold consistently in March, April, August or September.
+- **Chart setting sensitivity:** RTH vs 04:00–20:00 confirmed swing highs produced 36.7% vs 33.3% win rate. A new test on 15m Dynamic H source levels, or touch *from below and close above* vs simple wick overlap, must be specified and evaluated separately.
 
-**Assessment:** The preliminary data do not support adding the naive “any Gann Dynamic H line touched” + SPY first-green filter as an edge enhancer. A more selective test (e.g. *support bounce* vs *resistance touch*) must be separately specified before comparing performance to avoid retrospective optimisation.
+## Data evidence and reproducibility
+
+- COHR IBKR Gateway 5m monthly exports: [December 2025](../three_candle/data/ibkr_bridge/research-1796026023000/COHR_2025-12-01_2025-12-31_5min_UTC.csv) through [October 2026](../three_candle/data/ibkr_bridge/research-1796026023010/COHR_2026-10-01_2026-10-31_5min_UTC.csv), plus [November 2–27](../three_candle/data/ibkr_bridge/research-1795805412345/COHR_2026-11-01_2026-11-27_5min_UTC.csv).
+- SPY historical 5m: [`Backtesting/BacktestData/IBKR/MarketData/5m/SPY_5m.csv`](../Backtesting/BacktestData/IBKR/MarketData/5m/SPY_5m.csv) plus successful IBKR bridge October job [`research-1796031730000`](../RudraScanner/ResearchBridge/results/research-1796031730000.json) and November job [`research-1796031730001`](../RudraScanner/ResearchBridge/results/research-1796031730001.json). All eligible COHR entry dates have a matching SPY 09:30 ET 5m candle: **0 unmatched**.
+- [Reproducible read-only Python runner](spy_gann_dynamic_h_filter.py) and [original V1 replay engine](backtest.py). Script is committed for local or future VPS replay; calculations above were performed from the linked repository data in the research session, not from an independently audited tick-replay engine.
+
+## Limitations
+
+- No spread, commission, slippage, partial fills, borrow or market impact included. All returns are **un-compounded sums of unleveraged share-price percentages**, not account net P/L.
+- A five-minute candle does not reveal whether an initial stop or a +2% trigger fired first on the exact intra-candle path; figures show the conservative/optimistic OHLC path envelope and are **not guaranteed mathematical bounds on real fills**.
+- The study tests one stock, and rules were selected retrospectively. The small 36.2% vs 36.7% win-rate difference could be noise; test additional symbols and time periods without further retrospective tuning before attributing predictive value to the Gann touch.
+- The report assumes SPY/COHR same 09:30 ET bar and RTH-only confirmed 5m source. An actual TradingView chart with extended hours, a 15-minute Gann source, or future-updated horizontal lines can differ materially.
