@@ -1,0 +1,12 @@
+{
+  "source": "IBKR Gateway",
+  "port": 4002,
+  "ticker": "SMH",
+  "start": "2026-01-01",
+  "end": "2026-01-31",
+  "timeframe": "5min",
+  "rows": 3840,
+  "errors": [],
+  "timezone": "UTC",
+  "verified_complete": false
+}
