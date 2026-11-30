@@ -51,7 +51,7 @@ Period **2–27 November 2026**, **19 US trading sessions** (26 Nov Thanksgiving
 - [IBKR COHR 1m 19 Nov, from 18–20 Nov batch](../three_candle/data/ibkr_bridge/research-1796023881018/COHR_2026-11-18_2026-11-20_1min_UTC.csv)
 - Other 1m audits exist for 5, 6, 11 and 24 Nov in the IBKR bridge archive.
 
-See [November research and learning log](NOVEMBER_2026_LEARNINGS.md) for alternative entry experiments, individual trial explanations and risk lessons.
+See [November research and learning log](NOVEMBER_2026_LEARNINGS.md) for alternative entry experiments, individual trial explanations and risk lessons. [Seven-trade machine-readable results](NOVEMBER_2026_7_TRADES.csv) preserve the per-day entries and exit estimates.
 
 ## Reproduce and extend
 
