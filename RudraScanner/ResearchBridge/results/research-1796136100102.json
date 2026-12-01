@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-01T14:43:25.920666+00:00",
+  "exit_code": 0,
+  "id": "research-1796136100102",
+  "operation": "yahoo_range_download",
+  "started_utc": "2026-12-01T14:43:03.337432+00:00",
+  "status": "SUCCESS",
+  "stderr_tail": "",
+  "stdout_tail": "{\"status\": \"SUCCESS\", \"ticker\": \"STX\", \"rows\": 54, \"file\": \"three_candle/data/yahoo_bridge/research-1796136100102/STX_2026-12-01_2026-12-01_5min_UTC.csv\"}\n"
+}
