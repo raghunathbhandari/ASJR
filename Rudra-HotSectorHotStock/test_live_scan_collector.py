@@ -52,7 +52,7 @@ class Tests(unittest.TestCase):
         app.error(99, 321, "other")
         self.assertEqual(len(calls), 1)
 
-    def test_collect_exact_sector_bar_and_all_native_scans(self):
+    def test_collect_all_native_scans_without_sector_requests(self):
         fixed = datetime.fromisoformat("2026-11-30T14:36:00+00:00")
         slot, close = m.session_slot(fixed)
         app = SimpleNamespace(next_id=0)
@@ -67,16 +67,9 @@ class Tests(unittest.TestCase):
             contract = SimpleNamespace(symbol="TEST", conId=123, exchange="SMART")
             app.scannerData(rid, 2, SimpleNamespace(contract=contract), "", "", "", "")
             app.scannerDataEnd(rid)
-        def historical(rid, contract, end, duration, size, what, rth, fmt, update, opts):
-            self.assertEqual((size, rth, fmt), ("5 mins", 0, 2))
-            t = int(slot.timestamp()) - 300
-            app.historicalData(rid, SimpleNamespace(date=str(t), open=100, high=103, low=99, close=102, volume=25))
-            # A still-forming bar must not enter the archive.
-            app.historicalData(rid, SimpleNamespace(date=str(t+300), open=102, high=105, low=100, close=104, volume=30))
-            app.historicalDataEnd(rid, "", "")
         app.reqScannerParameters = params
         app.reqScannerSubscription = scan
-        app.reqHistoricalData = historical
+        app.reqHistoricalData = lambda *a: self.fail("Sector historical request must be disabled")
         app.cancelScannerSubscription = lambda rid: None
         app.cancelHistoricalData = lambda rid: None
         analyst = ModuleType("ASJR_Analyst")
@@ -88,15 +81,16 @@ class Tests(unittest.TestCase):
         with patch.dict(sys.modules, {"ASJR_Analyst":analyst, "ASJR_Analyst.Utils":utils,
                                       "ibapi":api, "ibapi.scanner":scanner}), patch.object(m, "now", return_value=fixed):
             files, n, b, e = m.collect(app, slot, close)
-        self.assertEqual((n,b,e), (8,12,0))
+        self.assertEqual((n,b,e), (8,0,0))
+        self.assertEqual(app.next_id, 8)
         self.assertEqual({r["scan_code"] for r in csv.DictReader(io.StringIO(files["ibkr_scan_results.csv"]))}, set(m.CODES))
-        rows = list(csv.DictReader(io.StringIO(files["sector_5m.csv"])))
-        self.assertTrue(all(r["close"] == "102.0" for r in rows))
-        self.assertEqual(len({r["ticker"] for r in rows}), 12)
+        self.assertNotIn("sector_5m.csv", files)
+        scans = [json.loads(x) for x in files["scan_rounds.jsonl"].splitlines() if x]
+        self.assertEqual(len([x for x in scans if x.get("type") == "SCAN"]), 8)
         self.assertIn("scanner_parameters.xml", files)
         self.assertEqual(files["errors.log"], "")
 
-    def test_run_every_cycle_only_archive_data(self):
+    def test_run_every_cycle_archives_scanner_status_even_without_rows(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             repo = root / "ASJR"
@@ -107,16 +101,24 @@ class Tests(unittest.TestCase):
                 "2026-11-29T13:00:00+00:00", "2026-11-30T09:05:00+00:00",
                 "2026-11-30T14:35:00+00:00", "2026-11-30T22:00:00+00:00",
                 "2026-12-01T07:00:00+00:00")]
-            with patch.object(m, "collect", side_effect=[({}, 0, 0, 8), ({"sector_5m.csv":"bar"}, 0, 1, 8),
-                    ({"ibkr_scan_results.csv":"ticker"}, 1, 0, 12), ({}, 0, 0, 20), ({}, 0, 0, 20)]) as collect, \
+            scans = []
+            for i in range(len(cycles)):
+                count = 1 if i == 2 else 0
+                record = {"type": "SCAN", "code": "MOST_ACTIVE",
+                          "status": "SUCCESS" if count else "TIMEOUT", "row_count": count}
+                scans.append(({"scan_rounds.jsonl": json.dumps(record)+"\\n",
+                               "ibkr_scan_results.csv": "header\\n", "errors.log": ""}, count, 0, 0 if count else 1))
+            with patch.object(m, "collect", side_effect=scans) as collect, \\
                     patch.object(m, "publish", return_value="NO_PENDING") as publish:
                 for cycle in cycles:
                     m.run(app, cycle, repo)
                 self.assertEqual(collect.call_count, 5)
                 self.assertEqual(publish.call_count, 5)
-                for i, cycle in enumerate(cycles):
+                for cycle in cycles:
                     rel = m.interval_path(m.session_slot(cycle)[0])
-                    self.assertEqual((spool / "rounds" / rel).exists(), i in (1, 2))
+                    path = spool / "rounds" / rel
+                    self.assertTrue((path / "scan_rounds.jsonl").exists())
+                    self.assertFalse((path / "sector_5m.csv").exists())
 
     def test_bundle_immutable(self):
         with tempfile.TemporaryDirectory() as td:
