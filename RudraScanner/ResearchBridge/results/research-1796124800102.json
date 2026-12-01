@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-01T11:35:31.885714+00:00",
+  "exit_code": 1,
+  "id": "research-1796124800102",
+  "operation": "yahoo_range_download",
+  "started_utc": "2026-12-01T11:35:31.093155+00:00",
+  "status": "FAILED",
+  "stderr_tail": "$BEAM: possibly delisted; no price data found  (5m 2026-12-01 -> 2026-12-02)\n\n1 Failed download:\n['BEAM']: possibly delisted; no price data found  (5m 2026-12-01 -> 2026-12-02)\nTraceback (most recent call last):\n  File \"/root/trading/ASJR/three_candle/yahoo_bridge_range_download.py\", line 134, in <module>\n    main()\n  File \"/root/trading/ASJR/three_candle/yahoo_bridge_range_download.py\", line 95, in main\n    raise RuntimeError(\"Yahoo returned no candles; nothing published\")\nRuntimeError: Yahoo returned no candles; nothing published\n",
+  "stdout_tail": ""
+}
