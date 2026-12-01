@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-01T08:21:09.415909+00:00",
+  "exit_code": 0,
+  "id": "research-1796113016102",
+  "operation": "yahoo_range_download",
+  "started_utc": "2026-12-01T08:20:45.031760+00:00",
+  "status": "SUCCESS",
+  "stderr_tail": "",
+  "stdout_tail": "{\"status\": \"SUCCESS\", \"ticker\": \"BEAM\", \"rows\": 93, \"file\": \"three_candle/data/yahoo_bridge/research-1796113016102/BEAM_2026-11-30_2026-12-01_5min_UTC.csv\"}\n"
+}
