@@ -287,90 +287,59 @@ def collect(app, slot, close, *, budget=48, diagnostic=False):
         codes = None
         event("CATALOGUE", status="ERROR", error=clean(exc))
 
-    def run_batch(labels, kind):
+    def run_scans(labels):
         active = []
         for label in labels:
-            if kind == "SCAN" and codes is not None and label not in codes:
+            if codes is not None and label not in codes:
                 event("CATALOGUE_WARNING", code=label, status="NOT_ADVERTISED_ATTEMPTING", row_count=0)
             if time.monotonic() >= deadline:
-                event(kind, **({"code": label} if kind == "SCAN" else {"ticker": label}),
-                      status="SKIPPED_BUDGET_OR_LATE", row_count=0)
+                event("SCAN", code=label, status="SKIPPED_BUDGET_OR_LATE", row_count=0)
                 continue
             rid = ibkr._next_req_id(app)
             req = capture.request(rid, label)
             active.append((rid, req))
             try:
-                if kind == "SCAN":
-                    sub = ScannerSubscription()
-                    sub.instrument, sub.locationCode, sub.stockTypeFilter = "STK", "STK.US.MAJOR", "CORP"
-                    sub.scanCode, sub.numberOfRows = label, 50
-                    # No hidden fundamental or price constraints; archive raw native ranks.
-                    app.reqScannerSubscription(rid, sub, [], [])
-                else:
-                    app.reqHistoricalData(rid, ibkr.stock_contract(label),
-                                          slot.astimezone(UTC).strftime("%Y%m%d-%H:%M:%S") if diagnostic else "", "1 D", "5 mins",
-                                          "TRADES", 0, 2, False, [])
+                sub = ScannerSubscription()
+                sub.instrument, sub.locationCode, sub.stockTypeFilter = "STK", "STK.US.MAJOR", "CORP"
+                sub.scanCode, sub.numberOfRows = label, 50
+                app.reqScannerSubscription(rid, sub, [], [])
             except Exception as exc:
                 req["errors"].append({"code": "REQUEST", "message": clean(exc), "at_utc": stamp(now())})
                 req["event"].set()
-        batch_end = min(deadline, time.monotonic() + (5 if kind == "SCAN" else 7))
+        batch_end = min(deadline, time.monotonic() + 5)
         for _, req in active:
             req["event"].wait(max(0, batch_end - time.monotonic()))
         for rid, req in active:
-            # Remove ownership atomically before cancel; late callbacks are ignored.
             req = capture.finish(rid)
             finished = now()
             try:
-                if kind == "SCAN":
-                    app.cancelScannerSubscription(rid)
-                elif not req["done"]:
-                    app.cancelHistoricalData(rid)
+                app.cancelScannerSubscription(rid)
             except Exception as exc:
                 req["errors"].append({"code": "CANCEL", "message": clean(exc), "at_utc": stamp(now())})
             label, status = req["label"], state(req)
             request = stamp(req["started"])
-            if kind == "SCAN":
-                for rank, row in sorted(req["rows"].items()):
-                    received = datetime.fromisoformat(row["received_utc"])
-                    stocks.append({**base, **row, "scan_code": label, "request_utc": request,
-                                   "response_state": status,
-                                   "after_close": received >= close.astimezone(UTC),
-                                   "market_session": market_session(received),
-                                   "late": received >= slot.astimezone(UTC) + timedelta(minutes=5)})
-                event(kind, code=label, req_id=rid, status=status, request_utc=request,
-                      finished_utc=stamp(finished), row_count=len(req["rows"]), errors=req["errors"],
-                      instrument="STK", location="STK.US.MAJOR", stock_type="CORP", filters=[])
-            else:
-                target = slot.astimezone(UTC) - timedelta(minutes=5)
-                values = req["rows"].get(target)
-                valid = (values is not None and all(math.isfinite(v) and abs(v) < 1e20 for v in values)
-                         and min(values[:4]) > 0 and values[4] >= 0 and
-                         values[1] >= max(values[0], values[3], values[2]) and
-                         values[2] <= min(values[0], values[3], values[1]))
-                if valid:
-                    bars.append({"session_date": day, "ticker": label, "bar_start_utc": stamp(target),
-                                 "bar_end_utc": stamp(slot), "bar_end_uk": uk(slot),
-                                 "collected_utc": stamp(finished), "collected_uk": uk(finished),
-                                 **dict(zip(("open","high","low","close","volume"), values)),
-                                 "source": "IBKR_TRADES_EXTENDED", "response_state": status,
-                                  "market_session": market_session(target)})
-                event(kind, ticker=label, req_id=rid, status=status if valid else "MISSING_TARGET_BAR",
-                      broker_state=status, request_utc=request, finished_utc=stamp(finished),
-                      expected_start_utc=stamp(target), row_count=len(req["rows"]), errors=req["errors"],
-                      latest_bar_utc=stamp(max(req["rows"])) if req["rows"] else None)
+            for rank, row in sorted(req["rows"].items()):
+                received = datetime.fromisoformat(row["received_utc"])
+                stocks.append({**base, **row, "scan_code": label, "request_utc": request,
+                               "response_state": status,
+                               "after_close": received >= close.astimezone(UTC),
+                               "market_session": market_session(received),
+                               "late": received >= slot.astimezone(UTC) + timedelta(minutes=5)})
+            event("SCAN", code=label, req_id=rid, status=status, request_utc=request,
+                  finished_utc=stamp(finished), row_count=len(req["rows"]), errors=req["errors"],
+                  instrument="STK", location="STK.US.MAJOR", stock_type="CORP", filters=[])
+
+    # Scanner-only mode: no historical data or sector ETF requests.
     for offset in range(0, len(CODES), 3):
-        run_batch(CODES[offset:offset + 3], "SCAN")
-    for offset in range(0, len(SECTORS), 4):
-        run_batch(SECTORS[offset:offset + 4], "SECTOR")
+        run_scans(CODES[offset:offset + 3])
     errors = [e for e in events if e["status"] not in ("SUCCESS", "RECEIVED") or e.get("errors")]
     files = {"ibkr_scan_results.csv": csv_text(SCAN_FIELDS, stocks),
-             "sector_5m.csv": csv_text(BAR_FIELDS, bars),
              "scan_rounds.jsonl": "".join(json.dumps(e, default=str) + "\n" for e in events),
              "errors.log": "".join(e["at_uk"] + " | " + json.dumps(e, default=str) + "\n" for e in errors)}
     # Save exact XML once per session (first available interval), not on every round.
     if capture.params and getattr(capture, "saved_catalogue_day", None) != day:
         files["scanner_parameters.xml"] = capture.params
-    return files, len(stocks), len(bars), len(errors)
+    return files, len(stocks), 0, len(errors)
 
 
 def git(cwd, *args, env=None, timeout=12):
@@ -471,17 +440,21 @@ def run(app, cycle_started, repo_root):
     rel = interval_path(slot)
     if not (spool / "rounds" / rel).exists():
         try:
-            # Every scheduled cycle attempts IBKR, even outside market hours.
-            # Actual request/response times and late flags preserve provenance.
-            files, n, b, e = collect(app, slot, close, budget=48)
-            if n or b:
+            # Retain all eight scanner statuses, even when there are zero ticker rows.
+            # No sector ETF requests or historical market-data calls.
+            files, n, _unused, e = collect(app, slot, close, budget=48)
+            if files.get("scan_rounds.jsonl"):
                 if bundle(spool, rel, files):
                     if "scanner_parameters.xml" in files:
                         app._hotsector_archive_capture.saved_catalogue_day = slot.date().isoformat()
-                    print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | scans={n} | sector_bars={b} | issues={e}", flush=True)
+                    reports = []
+                    for line in files["scan_rounds.jsonl"].splitlines():
+                        record = json.loads(line)
+                        if record.get("type") == "SCAN":
+                            reports.append(f'{record.get("code")}={record.get("status")}:{record.get("row_count", 0)}')
+                    print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | scans={n} | issues={e} | codes={','.join(reports)}", flush=True)
             else:
-                # No usable ticker rows or exact sector candles: no data bundle.
-                print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | NO_DATA | issues={e}", flush=True)
+                print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | NO_SCAN_LOG | issues={e}", flush=True)
         except Exception as exc:
             message = clean(f"{type(exc).__name__}: {exc}")
             print(f"HOTSECTOR ARCHIVE | {uk(now())} | {rel} | COLLECTOR_ERROR | {message}", flush=True)
@@ -523,14 +496,14 @@ def diagnostic_probe(app, repo_root):
     slot, close = planned
     rel = Path("diagnostics") / (t.strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8])
     meta = {"kind": "MANUAL_DIAGNOSTIC_NOT_RESEARCH", "scan_time_utc": stamp(t),
-            "scan_time_uk": uk(t), "sector_historical_target_end_utc": stamp(slot),
-            "warning": "Live scanner response at actual request time; may be empty/stale outside RTH. Sector bars may be historical. Never use this bundle in point-in-time backtests."}
+            "scan_time_uk": uk(t),
+            "warning": "Live scanner response at actual request time; may be empty/stale outside RTH. No sector data requested. Never use this bundle in point-in-time backtests."}
     try:
         files, n, b, e = collect(app, slot, close, diagnostic=True)
     except Exception as exc:
         err = {**meta, "status": "COLLECTOR_ERROR", "error": clean(f"{type(exc).__name__}: {exc}")}
         files = {"errors.log": json.dumps(err)+"\n", "scan_rounds.jsonl": json.dumps(err)+"\n",
-                 "ibkr_scan_results.csv": csv_text(SCAN_FIELDS, []), "sector_5m.csv": csv_text(BAR_FIELDS, [])}
+                 "ibkr_scan_results.csv": csv_text(SCAN_FIELDS, [])}
         n, b, e = 0, 0, 1
     files["diagnostic.json"] = json.dumps(meta, indent=2)+"\n"
     bundle(spool, rel, files)
@@ -538,7 +511,7 @@ def diagnostic_probe(app, repo_root):
         record = json.loads(line)
         if record.get("type") == "SCAN":
             print("HOTSECTOR PROBE |", record.get("code"), record.get("status"), "rows=", record.get("row_count"), flush=True)
-    print(f"HOTSECTOR PROBE | DIAGNOSTIC ONLY | scan_rows={n} | sector_bars={b}/12 | issues={e}", flush=True)
+    print(f"HOTSECTOR PROBE | DIAGNOSTIC ONLY | scan_rows={n} | issues={e} | sector_requests=0", flush=True)
     print("HOTSECTOR PROBE | ARCHIVE |", ARCHIVE / rel, flush=True)
     try:
         status = publish(repo, spool, priority=rel)
@@ -549,4 +522,4 @@ def diagnostic_probe(app, repo_root):
         print("HOTSECTOR PROBE | PUBLISH_PENDING |", msg, flush=True)
         return 2
     print("HOTSECTOR PROBE |", status, flush=True)
-    return 0 if b == 12 and n > 0 and not e else 2
+    return 0 if n > 0 and not e else 2
