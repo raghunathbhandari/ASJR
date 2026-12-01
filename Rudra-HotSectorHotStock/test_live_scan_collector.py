@@ -106,9 +106,9 @@ class Tests(unittest.TestCase):
                 count = 1 if i == 2 else 0
                 record = {"type": "SCAN", "code": "MOST_ACTIVE",
                           "status": "SUCCESS" if count else "TIMEOUT", "row_count": count}
-                scans.append(({"scan_rounds.jsonl": json.dumps(record)+"\\n",
-                               "ibkr_scan_results.csv": "header\\n", "errors.log": ""}, count, 0, 0 if count else 1))
-            with patch.object(m, "collect", side_effect=scans) as collect, \\
+                scans.append(({"scan_rounds.jsonl": json.dumps(record)+"\n",
+                               "ibkr_scan_results.csv": "header\n", "errors.log": ""}, count, 0, 0 if count else 1))
+            with patch.object(m, "collect", side_effect=scans) as collect, \
                     patch.object(m, "publish", return_value="NO_PENDING") as publish:
                 for cycle in cycles:
                     m.run(app, cycle, repo)
