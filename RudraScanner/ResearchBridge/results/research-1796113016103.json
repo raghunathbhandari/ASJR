@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-01T08:22:39.736620+00:00",
+  "exit_code": 0,
+  "id": "research-1796113016103",
+  "operation": "yahoo_range_download",
+  "started_utc": "2026-12-01T08:22:15.887765+00:00",
+  "status": "SUCCESS",
+  "stderr_tail": "",
+  "stdout_tail": "{\"status\": \"SUCCESS\", \"ticker\": \"GOOGL\", \"rows\": 192, \"file\": \"three_candle/data/yahoo_bridge/research-1796113016103/GOOGL_2026-11-30_2026-12-01_5min_UTC.csv\"}\n"
+}
