@@ -1,0 +1,176 @@
+"use strict";
+const el=id=>document.getElementById(id);
+let chart,series,overlay=el("overlay"),latest=null,lastKey="",lines=[],busy=false,chosen="",generation=0;
+const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
+const money=n=>n==null?"—":Number(n).toFixed(2);
+const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
+const ukClock=t=>new Date(t*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});
+// Keep the native series for coordinates, autoscaling, time axis and crosshair.
+// In footprint mode the visible OHLC body is drawn once on our canvas.
+function applyMode(){
+ if(!series)return;
+ const fp=el("mode").value==="footprint", clear="rgba(0,0,0,0)";
+ series.applyOptions({upColor:fp?clear:"#bfc4c7",downColor:fp?clear:"#3975cb",
+   wickUpColor:fp?clear:"#bfc4c7",wickDownColor:fp?clear:"#3975cb",
+   wickVisible:!fp,borderVisible:false,priceLineColor:"#aab0b5"});
+}
+function recent(){
+ if(!chart||!latest?.bars.length)return;
+ const n=latest.bars.length;
+ // Keep space for side profiles rather than putting candles underneath them.
+ const plot=el("chartbox").clientWidth-chart.priceScale("right").width();
+ const side=Math.min(145,plot*.22);
+ const count=Math.max(1,Math.min(6,Math.floor((plot-2*side)/122)));
+ chart.timeScale().setVisibleLogicalRange({from:n-count-1.5,to:n+.5});
+}
+function boot(){
+ if(!window.LightweightCharts){el("empty").textContent="Chart library not installed. See docs/05_VPS_BOT.md.";return;}
+ const L=window.LightweightCharts;
+ chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:"#111315"},textColor:"#9da3aa",attributionLogo:true},
+  grid:{vertLines:{color:"#212529"},horzLines:{color:"#272b2e"}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
+  timeScale:{timeVisible:true,secondsVisible:false,barSpacing:128,minBarSpacing:3,rightOffset:1,borderColor:"#303437",tickMarkFormatter:t=>typeof t==="number"?ukClock(t):null},
+  localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true});
+ applyMode();
+ el("fit").onclick=()=>chart.timeScale().fitContent();
+ setInterval(draw,100);
+}
+function draw(){
+ if(!chart||!series||!latest)return;
+ const box=el("chartbox"),w=box.clientWidth,h=box.clientHeight,dpr=window.devicePixelRatio||1;
+ if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);}
+ const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+ const right=w-chart.priceScale("right").width(), bottom=h-chart.timeScale().height();
+ if(right<=0||bottom<=0)return;
+ ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
+ const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
+ const colW=Math.min(145,right*.22);
+ const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
+ for(const r of rows){
+  const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
+  if(y==null||y2==null)continue;
+  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.85));
+  ctx.fillStyle=latest.levels&&r.price===latest.levels.poc?"#d1b879":"#858b93";ctx.globalAlpha=.60;
+  ctx.fillRect(2,y-bh/2,colW*r.volume/maxV,bh);
+  ctx.fillStyle=r.delta>=0?"#72b6a7":"#b57898";ctx.globalAlpha=.80;
+  const dw=colW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
+ }
+ ctx.globalAlpha=1;
+ // Footprint mode: independent sell column | narrow OHLC | buy column.
+ if(el("mode").value==="footprint"){
+  const bars=latest.bars, base=latest.bin_cents||10, ts=chart.timeScale();
+  const coords=bars.map(b=>ts.timeToCoordinate(b.time));
+  let spacing=Number(ts.options().barSpacing)||128;
+  for(let i=1;i<coords.length;i++){
+   if(coords[i]!=null&&coords[i-1]!=null){spacing=Math.abs(coords[i]-coords[i-1]);break;}
+  }
+  const close=bars.at(-1)?.close;
+  const y0=close==null?null:series.priceToCoordinate(close);
+  const y1=close==null?null:series.priceToCoordinate(close+base/100);
+  let group=1, pixel=(y0==null||y1==null)?0:Math.abs(y1-y0);
+  while(pixel>0&&pixel*group<16&&group<1024)group*=2;
+  const rowStep=base*group, enough=spacing>=94&&pixel>0&&pixel*group>=12;
+  el("fpinfo").textContent=enough?"Footprint row $"+(rowStep/100).toFixed(2)+" · inferred":"Zoom in for footprint numbers";
+  const half=Math.min(57,(spacing-12)/2), edge=colW+5;
+  const bodyWidth=Math.max(1,Math.min(6,spacing*.22));
+  const short=n=>n===0?"—":n>=10000?(n/1000).toFixed(1)+"k":n>=1000?(n/1000).toFixed(2)+"k":fmt(n);
+  ctx.font="11px ui-monospace, SFMono-Regular, Consolas, monospace";
+  ctx.textBaseline="middle";
+  // Draw only in the center region so profile bars and candles never overlap.
+  ctx.save();ctx.beginPath();ctx.rect(edge,0,Math.max(0,right-2*edge),bottom);ctx.clip();
+  for(let i=0;i<bars.length;i++){
+   const b=bars[i],x=coords[i];
+   if(x==null||x<edge||x>right-edge)continue;
+   const yo=series.priceToCoordinate(b.open),yc=series.priceToCoordinate(b.close);
+   const yh=series.priceToCoordinate(b.high),yl=series.priceToCoordinate(b.low);
+   if([yo,yc,yh,yl].some(v=>v==null||!Number.isFinite(v)))continue;
+   if(enough&&x-half>=edge&&x+half<=right-edge){
+    const grouped=new Map();
+    for(const r of b.footprint||[]){
+     const k=Math.floor(r.cents/rowStep)*rowStep;
+     const a=grouped.get(k)||{buy:0,sell:0,unknown:0};
+     a.buy+=r.buy;a.sell+=r.sell;a.unknown+=r.unknown;grouped.set(k,a);
+    }
+    let peak=-1,peakVolume=-1;
+    for(const [k,r] of grouped){const v=r.buy+r.sell+r.unknown;if(v>peakVolume){peak=k;peakVolume=v;}}
+    for(const [k,r] of grouped){
+     const y=series.priceToCoordinate((k+(rowStep-base)/2)/100);
+     if(y==null||y<8||y>bottom-8)continue;
+     const left=x-half,rightCell=x+12, cellW=half-12;
+     // Separate table cells. The center lane is always empty.
+     ctx.fillStyle="#181b1e";
+     ctx.fillRect(left,y-6,cellW,12);ctx.fillRect(rightCell,y-6,cellW,12);
+     if(k===peak){
+      ctx.strokeStyle="#81858a";ctx.lineWidth=.7;
+      ctx.strokeRect(left,y-6,cellW,12);ctx.strokeRect(rightCell,y-6,cellW,12);
+     }
+     ctx.textAlign="right";ctx.fillStyle=r.sell?"#e27578":"#666c72";
+     ctx.fillText(short(r.sell),x-14,y,cellW-4);
+     ctx.textAlign="left";ctx.fillStyle=r.buy?"#6bc49c":"#666c72";
+     ctx.fillText(short(r.buy),x+14,y,cellW-4);
+     // Neutral marker is outside the candle and both numeric cells.
+     if(r.unknown){ctx.fillStyle="#989ca1";ctx.beginPath();ctx.arc(x-8,y,1.6,0,Math.PI*2);ctx.fill();}
+    }
+   }
+   // Draw the real OHLC wick and a fixed-width body, never a wide native body.
+   const c=b.close>=b.open?"#bfc4c7":"#3975cb";
+   ctx.strokeStyle=c;ctx.lineWidth=1;ctx.beginPath();
+   ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
+   ctx.fillStyle=c;ctx.fillRect(x-bodyWidth/2,Math.min(yo,yc),bodyWidth,Math.max(1,Math.abs(yc-yo)));
+  }
+  ctx.restore();
+ }else el("fpinfo").textContent="Classic candles";
+ ctx.restore();
+}
+function paint(s){
+ latest=s;
+ const sel=el("ticker"),before=sel.value;
+ if([...sel.options].map(o=>o.value).join(",")!==s.watchlist.join(",")){
+  sel.replaceChildren(...s.watchlist.map(v=>new Option(v,v)));
+ }
+ sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
+ if(before&&!s.watchlist.includes(before))chosen=s.symbol;
+ el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("trades").textContent=fmt(s.trades);
+ const v=s.volumes,total=v.buy+v.sell+v.unknown;
+ el("delta").textContent=fmt(v.buy-v.sell);
+ el("unknown").textContent=total?((v.unknown/total)*100).toFixed(1)+"%":"—";
+ const b=s.bars.at(-1);el("price").textContent=money(b?.close);
+ el("poc").textContent=money(s.levels?.poc);el("va").textContent=money(s.levels?.vah)+" / "+money(s.levels?.val);
+ el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Captured data only; gaps may exist.";
+ el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
+ if(!chart)return;
+ el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
+ const key=s.symbol+"/"+el("tf").value;
+ series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ if(key!==lastKey&&s.bars.length){recent();lastKey=key;}
+ lines.forEach(l=>series.removePriceLine(l));lines=[];
+ if(s.levels)for(const [label,p] of Object.entries(s.levels)){
+  lines.push(series.createPriceLine({price:p,color:label==="poc"?"#d1b879":"#a78bce",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:label.toUpperCase()}));
+ }
+ draw();
+}
+async function refresh(){
+ if(busy)return;busy=true;
+ const token=generation;
+ try{
+  const q=new URLSearchParams({symbol:chosen,minutes:el("tf").value});
+  let r=await fetch("/api/state?"+q,{cache:"no-store"});
+  if(r.status===400&&chosen){chosen="";r=await fetch("/api/state?minutes="+el("tf").value,{cache:"no-store"});}
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const s=await r.json();if(token===generation){chosen=s.symbol;paint(s);}
+ }catch(e){el("status").textContent="WEB FEED OFFLINE";el("error").textContent=String(e);}
+ finally{busy=false;}
+}
+el("ticker").onchange=async()=>{
+ const s=el("ticker").value;generation++;chosen=s;latest=null;
+ if(series){series.setData([]);lines.forEach(l=>series.removePriceLine(l));lines=[];}
+ try{const r=await fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:s})});if(!r.ok)throw Error("Selection failed: "+r.status);}
+ catch(e){el("error").textContent=String(e);}
+ refresh();
+};
+el("tf").onchange=()=>{generation++;refresh();};
+el("mode").onchange=()=>{applyMode();if(el("mode").value==="footprint")recent();draw();};
+el("focus").onclick=()=>{recent();draw();};
+boot();refresh();setInterval(refresh,1000);
