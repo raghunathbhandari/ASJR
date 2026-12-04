@@ -177,12 +177,12 @@ function draw(){
   ctx.restore();
  }else el("fpinfo").textContent="Classic candles";
  // Source marker: no candle recolouring, no invented trade bubbles.
- ctx.globalAlpha=1;ctx.fillStyle="#d3a85f";
+ ctx.globalAlpha=1;ctx.fillStyle="rgba(211,168,95,0.34)";
  for(const b of latest.bars){
   if(b.source!=="historical"&&b.source!=="mixed")continue;
   const x=chart.timeScale().timeToCoordinate(b.time), y=series.priceToCoordinate(b.high);
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
-  ctx.beginPath();ctx.arc(x,y-7,2.3,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
  ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,Number(el("tf").value)*60);
  ctx.restore();
