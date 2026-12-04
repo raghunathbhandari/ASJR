@@ -166,7 +166,7 @@ def view():
     def home():
         with sqlite3.connect(DB) as d:
             days=[r[0] for r in d.execute("SELECT DISTINCT day FROM jobs ORDER BY day DESC")]
-        html=(ROOT/"web/index.html").read_text()
+        html=(ROOT/"web/history_index.html").read_text()
         opts="".join(f'<option value="{day}">{day}</option>' for day in days)
         html=html.replace("Today's watchlist","Ticker").replace(
           '<button id="fit">','<label>Session <select id="historyDay">'+opts+'</select></label><button id="fit">')

@@ -7,6 +7,8 @@ import os
 import re
 import sqlite3
 import time
+from datetime import datetime, time as day_time, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from engine import Flow, classify
 
@@ -37,6 +39,7 @@ class Collector:
         self.db = sqlite3.connect(self.runtime / "ticks.sqlite")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY, run_id INTEGER, symbol TEXT, kind TEXT, ts INTEGER, received REAL, price REAL, size REAL, bid REAL, ask REAL, bid_size REAL, ask_size REAL, side TEXT, exchange TEXT, conditions TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ticks_symbol_kind_ts ON ticks(symbol,kind,ts)")
         self.db.commit()
         self.run_id = time.time_ns()
         self.demo = demo
@@ -63,7 +66,25 @@ class Collector:
 
     def flow(self, s):
         if s not in self.flows:
-            self.flows[s] = Flow(self.bin_cents,self.big_size)
+            flow = Flow(self.bin_cents,self.big_size)
+            if not self.demo:
+                # Restore previous captured trades, not quotes or freshness.
+                # raw() inserts before flow().add(); exclude this process's rows.
+                et = ZoneInfo("America/New_York")
+                today = datetime.now(et).date()
+                start = int(datetime.combine(today, day_time.min, et).timestamp())
+                stop = int(datetime.combine(today + timedelta(days=1), day_time.min, et).timestamp())
+                runs = set()
+                for run, ts, price, size, side in self.db.execute(
+                    "SELECT run_id,ts,price,size,side FROM ticks WHERE symbol=? AND kind='trade' "
+                    "AND ts>=? AND ts<? AND run_id<>? ORDER BY ts,id",
+                    (s,start,stop,self.run_id)):
+                    flow.add(ts,price,size,side if side in ("buy","sell","unknown") else "unknown")
+                    runs.add(run)
+                flow.gaps = len(runs)
+                if flow.trades:
+                    LOG.info("Restored captured %s trades=%d",s,flow.trades)
+            self.flows[s] = flow
         return self.flows[s]
 
     def desired(self):

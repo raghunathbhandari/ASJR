@@ -50,6 +50,7 @@ class Flow:
     trades: int = 0
     volumes: dict = field(default_factory=lambda: dict(buy=0., sell=0., unknown=0.))
     bars: dict = field(default_factory=dict)
+    footprint: dict = field(default_factory=dict)
     bins: dict = field(default_factory=lambda: defaultdict(lambda: dict(buy=0., sell=0., unknown=0.)))
     bubbles: deque = field(default_factory=lambda: deque(maxlen=1000))
     gaps: int = 0
@@ -64,6 +65,7 @@ class Flow:
             self.day, self.first_ts, self.last_ts, self.trades = day, ts, 0, 0
             self.volumes = dict(buy=0., sell=0., unknown=0.)
             self.bars.clear()
+            self.footprint.clear()
             self.bins.clear()
             self.bubbles.clear()
             self.gaps = 0
@@ -84,12 +86,17 @@ class Flow:
         b["delta"] += size if side == "buy" else -size if side == "sell" else 0
         b["unknown"] += size if side == "unknown" else 0
         cents = int(price * 100 + 0.5)
-        self.bins[cents // self.bin_cents * self.bin_cents][side] += size
+        price_bin = cents // self.bin_cents * self.bin_cents
+        self.bins[price_bin][side] += size
+        rows = self.footprint.setdefault(bucket, {})
+        row = rows.setdefault(price_bin, dict(buy=0., sell=0., unknown=0.))
+        row[side] += size
         if size >= self.big_size:
             self.bubbles.append(dict(time=ts, price=price, size=size, side=side))
 
     def snapshot(self, minutes=5):
         bars = {}
+        footprints = {}
         for _, b in sorted(self.bars.items()):
             key = b["time"] // (minutes*60) * minutes*60
             if key not in bars:
@@ -100,9 +107,16 @@ class Flow:
                 a["high"], a["low"], a["close"] = max(a["high"],b["high"]), min(a["low"],b["low"]), b["close"]
                 for k in ("volume","delta","unknown"):
                     a[k] += b[k]
+            target = footprints.setdefault(key, {})
+            for p, v in self.footprint.get(b["time"], {}).items():
+                a = target.setdefault(p, dict(buy=0., sell=0., unknown=0.))
+                for side in a:
+                    a[side] += v[side]
+        for key, bar in bars.items():
+            bar["footprint"] = [dict(cents=p, **v) for p, v in sorted(footprints[key].items())]
         rows = [dict(price=k/100, volume=sum(v.values()), delta=v["buy"]-v["sell"], **v)
                 for k,v in sorted(self.bins.items())]
         return dict(day=self.day, first_ts=self.first_ts, last_ts=self.last_ts,
                     trades=self.trades, volumes=self.volumes,
                     bars=list(bars.values()), profile=rows, levels=value_area(rows),
-                    bubbles=list(self.bubbles), gaps=self.gaps)
+                    bubbles=list(self.bubbles), gaps=self.gaps, bin_cents=self.bin_cents)
