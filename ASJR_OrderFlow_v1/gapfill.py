@@ -163,4 +163,13 @@ class GapFill:
         if self.tickfill:
             s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
         s.update(self.reference.snapshot(symbol,flow.bin_cents))
+        # Keep PDH/PDL/OVH/OVL; never expose stale D-1-only estimates as swing levels.
+        refs={k:v for k,v in s["reference_levels"].items() if not k.endswith("_est")}
+        swing=self.reference.swing_profile(symbol,flow,recovered,minutes)
+        s["swing_profile"]=swing
+        s["reference_levels"]=refs
+        if swing:
+            refs.update({k+"_est":swing[k] for k in ("poc","vah","val")})
+        s["reference_status"]=s["reference_status"].replace("VP estimate: minute WAP",
+            "VP estimate: full swing, 100 rows, 70% VA")
         return merge_chart_history(s,self.reference.chart_history(symbol,minutes))

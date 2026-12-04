@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 from zoneinfo import ZoneInfo
 from engine import value_area
+from swingprofile import full_swing_profile
 
 ET=ZoneInfo("America/New_York")
 LOG=logging.getLogger("orderflow")
@@ -91,6 +92,7 @@ class ReferenceFill:
         """)
         self.cache={}
         self.chart_cache={}
+        self.swing_cache={}
         self.retry={}
 
     def session(self,symbol,day):
@@ -187,7 +189,7 @@ class ReferenceFill:
             self.db.executemany("INSERT OR REPLACE INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",rows)
             self.db.execute("INSERT OR REPLACE INTO reference_windows VALUES(?,?,?,?,?,?)",
                 (symbol,day,seg,lo,hi,len(rows)))
-        for cache in (self.chart_cache,self.cache):
+        for cache in (self.chart_cache,self.cache,self.swing_cache):
             for key in list(cache):
                 if key[0]==symbol:
                     del cache[key]
@@ -236,6 +238,38 @@ class ReferenceFill:
         for k in list(self.chart_cache):
             if k[0]==symbol and k[1]!=day:
                 del self.chart_cache[k]
+        return result
+
+    def swing_profile(self,symbol,flow,recovered,minutes,now=None):
+        """Previous RTH open through latest closed chart bar, including extended hours."""
+        now=int(time.time()) if now is None else int(now)
+        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        session=self.session(symbol,day)
+        if not session:return None
+        prev,start,_=session
+        cutoff=now//(minutes*60)*(minutes*60)
+        key=(symbol,day,minutes)
+        sig=(session,cutoff,flow.day,len(flow.bars),len(recovered))
+        cached=self.swing_cache.get(key)
+        if cached and cached[0]==sig:return cached[1]
+        # Official historical reference minutes win in their covered range.
+        # Live captured and OHLCV-recovered D0 minutes supply the developing session.
+        data={}
+        if flow.day==day:
+            for ts,b in {**recovered,**flow.bars}.items():
+                if start<=ts<cutoff:
+                    data[ts]=(b["high"],b["low"],b["volume"])
+        for ts,h,l,v in self.db.execute("""SELECT ts,high,low,volume FROM reference_bars
+                WHERE symbol=? AND day IN (?,?) AND ts>=? AND ts<? ORDER BY ts""",
+                (symbol,prev,day,start,cutoff)):
+            data[ts]=(h,l,v)
+        result=full_swing_profile(list(data.values()))
+        if result:
+            result.update(anchor=start,cutoff=cutoff,minutes=minutes,
+                          method="ASJR OF v1.7 full swing; 100 rows; 70% VA; OHLCV range allocation")
+        self.swing_cache[key]=(sig,result)
+        for k in list(self.swing_cache):
+            if k[0]==symbol and k[1]!=day:del self.swing_cache[k]
         return result
 
     def read(self,symbol,day,lo,hi):

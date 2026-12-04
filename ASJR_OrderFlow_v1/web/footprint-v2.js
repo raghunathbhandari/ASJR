@@ -111,9 +111,10 @@ function paint(s){
  el("delta").textContent=fmt(v.buy-v.sell);
  el("unknown").textContent=total?((v.unknown/total)*100).toFixed(1)+"%":"—";
  const b=s.bars.at(-1);el("price").textContent=money(b?.close);
- el("poc").textContent=money(s.levels?.poc);el("va").textContent=money(s.levels?.vah)+" / "+money(s.levels?.val);
+ const vp=s.swing_profile||s.levels;
+ el("poc").textContent=money(vp?.poc);el("va").textContent=money(vp?.vah)+" / "+money(vp?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Captured data only; gaps may exist.";
- if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold dots = historical/mixed OHLCV; VP & delta use available ticks only.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
@@ -128,7 +129,7 @@ function paint(s){
  }
  lastHistoryCount=historyCount;
  lines.forEach(l=>series.removePriceLine(l));lines=[];referenceLabels=[];
- // Prefer fixed D-1 estimated value-area references; developing VP stays in metrics/profile.
+ // Full-swing estimated levels match the Pine anchor; side profiles remain observed ticks.
  const refs=s.reference_levels||{}, fixed=Number.isFinite(refs.poc_est);
  const chartLevels=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:Object.assign({},s.levels||{});
  for(const k of ["pdh","pdl","ovh","ovl"])if(Number.isFinite(refs[k]))chartLevels[k]=refs[k];

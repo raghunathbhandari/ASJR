@@ -35,3 +35,6 @@ The existing reference_bars table now supplies D-1 regular/postmarket and D0 pre
 
 ## True overnight chart recovery
 D-1 and D0 trading dates now also request overnight OHLCV via a copied contract with exchange OVERNIGHT, and D-1 premarket via SMART. Regular overnight bounds are 20:00–03:50 ET; Monday queries Sunday from 18:00 to cover any earlier Sunday trades. No synthetic candles or delta. OVH/OVL withheld if the true overnight request has not returned data. Historical OVERNIGHT access depends on IBKR and has not been verified on this paper account. Source: https://www.interactivebrokers.com/campus/?p=201561 and https://www.interactivebrokers.com/en/trading/us-overnight-trading.php .
+
+## TradingView full-swing VP level parity
+Port of ASJR Order Flow Tracking Pine v1.7 default total-volume profile: anchor previous RTH open, include all available extended hours and D0 through last closed selected-timeframe bar, 100 adaptive $0.01-rounded rows, distribute each positive-volume minute proportionally over its high-low range, 70% contiguous VA with upward tie preference and edge VAH/VAL. Metrics and reference VP labels use this estimate; side volume/delta histograms and bubbles still use actual available ticks (different coverage). No artificial price adjustment or guarantee of exact match across data feeds. Test: python -m unittest test_swingprofile.
