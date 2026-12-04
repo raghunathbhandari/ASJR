@@ -38,10 +38,10 @@ function boot(){
  if(!window.LightweightCharts){el("empty").textContent="Chart library not installed. See docs/05_VPS_BOT.md.";return;}
  const L=window.LightweightCharts;
  chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:"#111315"},textColor:"#9da3aa",attributionLogo:true},
-  grid:{vertLines:{color:"#212529"},horzLines:{color:"#272b2e"}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
+  grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
   timeScale:{timeVisible:true,secondsVisible:false,barSpacing:90,borderColor:"#303437",tickMarkFormatter:t=>typeof t==="number"?ukClock(t):null},
   localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
- series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
  el("fit").onclick=()=>chart.timeScale().fitContent();
  setInterval(draw,100);
 }
@@ -134,7 +134,7 @@ function paint(s){
  if(key!==lastKey&&s.bars.length){const n=s.bars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}
  lines.forEach(l=>series.removePriceLine(l));lines=[];
  if(s.levels)for(const [label,p] of Object.entries(s.levels)){
-  lines.push(series.createPriceLine({price:p,color:label==="poc"?"#d1b879":"#a78bce",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:label.toUpperCase()}));
+  lines.push(series.createPriceLine({price:p,color:label==="poc"?"#c5ac76":"#8e7fae",lineWidth:1,lineStyle:label==="poc"?0:2,axisLabelVisible:true,title:label.toUpperCase()}));
  }
  draw();
 }
