@@ -62,16 +62,48 @@ def make_app(watchlist, runtime, demo):
         except ValueError as exc:
             raise HTTPException(400,str(exc))
         return {"selected":c.selected,"desired":c.desired()}
+    @app.post("/api/watchlist")
+    async def add_watchlist_ticker(request:Request):
+        expected="http://"+request.headers.get("host","")
+        if request.headers.get("origin")!=expected:
+            raise HTTPException(403,"Same-origin browser required")
+        if not request.headers.get("content-type","").startswith("application/json"):
+            raise HTTPException(415,"JSON required")
+        try:
+            payload=await request.json()
+        except ValueError:
+            raise HTTPException(400,"Invalid JSON")
+        if not isinstance(payload,dict) or not isinstance(payload.get("symbol"),str):
+            raise HTTPException(400,"Ticker required")
+        c=request.app.state.collector
+        try:
+            names=c.add_ticker(payload["symbol"])
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
+        except OSError:
+            logging.getLogger("orderflow").exception("Watchlist write failed")
+            raise HTTPException(500,"Could not save watchlist")
+        return {"selected":c.selected,"watchlist":names,"desired":c.desired()}
+
     return app
 
 if __name__=="__main__":
     import uvicorn
     p=argparse.ArgumentParser()
-    p.add_argument("--watchlist",default=str(ROOT/"TodayWatchlist.csv"))
+    p.add_argument("--watchlist",default=None,help="Override private runtime watchlist CSV")
     p.add_argument("--runtime",default=os.getenv("OF_RUNTIME","/root/trading/ASJR_OrderFlow_runtime"))
     p.add_argument("--port",type=int,default=8765)
     p.add_argument("--demo",action="store_true",help="Synthetic data only, separate database")
     args=p.parse_args()
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s %(message)s")
     runtime=Path(args.runtime)/("demo" if args.demo else "live")
-    uvicorn.run(make_app(args.watchlist,runtime,args.demo),host="127.0.0.1",port=args.port,workers=1,loop="asyncio")
+    runtime.mkdir(parents=True,exist_ok=True,mode=0o700)
+    watchlist=Path(args.watchlist) if args.watchlist else runtime/"TodayWatchlist.csv"
+    if args.watchlist is None and not watchlist.exists():
+        # Seed once from the currently deployed CSV; future Git pulls do not reset it.
+        try:
+            with watchlist.open("x",encoding="utf-8") as f:
+                f.write((ROOT/"TodayWatchlist.csv").read_text(encoding="utf-8-sig"))
+        except FileExistsError:
+            pass
+    uvicorn.run(make_app(watchlist,runtime,args.demo),host="127.0.0.1",port=args.port,workers=1,loop="asyncio")

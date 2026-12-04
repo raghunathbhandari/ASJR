@@ -6,6 +6,7 @@ import math
 import os
 import re
 import sqlite3
+import tempfile
 import time
 from datetime import datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
@@ -107,6 +108,36 @@ class Collector:
         if s not in self.watchlist:
             raise ValueError("Symbol not in Today's Watchlist")
         self.selected = s
+
+    def add_ticker(self, symbol):
+        """Atomically update the local CSV; select the requested ticker."""
+        s = symbol.strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", s):
+            raise ValueError("Enter one US ticker, e.g. COHR")
+        names = read_watchlist(self.path)
+        if s not in names:
+            if len(names) >= 5:
+                raise ValueError("Watchlist is full (maximum 5 tickers)")
+            names.append(s)
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8",
+                        dir=self.path.parent, prefix=".watchlist-", delete=False) as f:
+                    tmp = Path(f.name)
+                    w = csv.writer(f, lineterminator="\n")
+                    w.writerow(["ticker"])
+                    w.writerows([[name] for name in names])
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, self.path)
+                tmp = None
+            finally:
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
+        self.watchlist = names
+        self.selected = s
+        self.watch_error = ""
+        return names
 
     def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
             bid_size=None, ask_size=None, side=None, exchange="", conditions=""):

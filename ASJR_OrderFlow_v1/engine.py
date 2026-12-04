@@ -10,6 +10,13 @@ ET = ZoneInfo("America/New_York")
 def day_et(ts):
     return datetime.fromtimestamp(ts, timezone.utc).astimezone(ET).date().isoformat()
 
+def session_start(flow):
+    """Regular US session open, retaining earlier live premarket coverage if present."""
+    if not flow.day or not flow.bars:
+        return 0
+    d=datetime.fromisoformat(flow.day).replace(hour=9,minute=30,tzinfo=ET)
+    return min(min(flow.bars),int(d.timestamp()))
+
 def classify(price, bid, ask, quote_age, max_age=2.0):
     """Quote-rule inference. Do not invent a side for inside-spread/stale trades."""
     if (not all(isfinite(x) for x in (price, bid, ask, quote_age))

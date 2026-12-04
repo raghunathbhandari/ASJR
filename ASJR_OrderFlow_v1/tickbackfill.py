@@ -5,7 +5,7 @@ import logging
 import math
 import time
 from datetime import datetime, timezone
-from engine import Flow, classify, day_et, value_area
+from engine import Flow, classify, day_et, value_area, session_start
 
 LOG=logging.getLogger("orderflow")
 PAGE=1000
@@ -39,8 +39,8 @@ class TickBackfill:
         now=int(time.time()) if now is None else now
         if not flow.bars or flow.day!=day_et(now):
             return set()
-        lo,hi=min(flow.bars),max(flow.bars)
-        return {ts for ts in recovered if lo<ts<hi and ts not in flow.bars
+        lo,hi=session_start(flow),max(flow.bars)
+        return {ts for ts in recovered if lo<=ts<hi and ts not in flow.bars
                 and ts//WINDOW*WINDOW+WINDOW<=now//60*60}
 
     def schedule(self,symbol,flow,recovered,now=None):
@@ -170,9 +170,9 @@ class TickBackfill:
 def merge_tick_data(s,flow,recovered,ready,minutes):
     # Only use historical ticks for minutes missing from the live tick flow.
     # Official recovered OHLCV remains authoritative for displayed candles.
-    lo=min(flow.bars) if flow.bars else 0
+    lo=session_start(flow)
     hi=max(flow.bars) if flow.bars else 0
-    valid={ts:d for ts,d in ready.items() if lo<ts<hi and ts in recovered and ts not in flow.bars}
+    valid={ts:d for ts,d in ready.items() if lo<=ts<hi and ts in recovered and ts not in flow.bars}
     s["tick_backfilled_minutes"]=len(valid)
     s["tick_pending_minutes"]=max(0,s.get("backfilled_minutes",0)-len(valid))
     s["historical_trades"]=sum(d["trades"] for d in valid.values())

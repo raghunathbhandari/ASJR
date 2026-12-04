@@ -6,7 +6,7 @@ import os
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from engine import day_et
+from engine import day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data
 
 LOG = logging.getLogger("orderflow")
@@ -16,8 +16,8 @@ def missing_minutes(flow, recovered, now=None):
     now = int(time.time()) if now is None else now
     if not flow.bars or flow.day != day_et(now):
         return set()
-    lo, hi = min(flow.bars), min(max(flow.bars), now//60*60)
-    return {ts for ts in range(lo+60,hi,60)
+    lo, hi = session_start(flow), min(max(flow.bars), now//60*60)
+    return {ts for ts in range(lo,hi,60)
             if ts not in flow.bars and ts not in recovered
             and 4 <= datetime.fromtimestamp(ts,ET).hour < 20}
 
@@ -25,8 +25,8 @@ def merge_snapshot(flow, recovered, minutes, now=None):
     s = flow.snapshot(minutes)
     if not flow.bars:
         return dict(s,backfilled_minutes=0,missing_minutes=0,backfill_volume=0.)
-    lo,hi=min(flow.bars),max(flow.bars)
-    recovered={ts:b for ts,b in recovered.items() if lo<ts<hi and ts not in flow.bars}
+    lo,hi=session_start(flow),max(flow.bars)
+    recovered={ts:b for ts,b in recovered.items() if lo<=ts<hi and ts not in flow.bars}
     groups={}
     for ts,b in sorted({**recovered,**flow.bars}.items()):
         groups.setdefault(ts//(minutes*60)*(minutes*60),[]).append((ts,b))
