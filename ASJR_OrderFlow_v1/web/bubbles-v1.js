@@ -45,7 +45,11 @@ function draw(){
   const c=b.side==="buy"?"#73c5ad":b.side==="sell"?"#c07b9f":"#a0a3a8";
   ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=c;ctx.globalAlpha=.25;ctx.fill();
   ctx.globalAlpha=.9;ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke();ctx.fillStyle=c;
-  ctx.font="11px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size),x,y);
+  ctx.globalAlpha=1;ctx.font="600 12px system-ui, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+  const label=b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
+  ctx.lineJoin="round";ctx.strokeStyle="#111315";ctx.lineWidth=2.8;
+  ctx.strokeText(label,x,y);ctx.fillStyle=b.side==="buy"?"#a5eed6":b.side==="sell"?"#f3b4d3":"#e3e5e8";
+  ctx.fillText(label,x,y);
  }
  ctx.restore();
 }
