@@ -135,6 +135,19 @@ class TestDiscordServerCommands(unittest.TestCase):
         self.assertIn("DENIED", self.run_command(
             "!runSCommand help", allowed_ids=set()))
 
+    @patch.object(c, "_run", return_value=(0, "OK"))
+    def test_orderflow_fixed_lifecycle(self, shell):
+        for action in ("start", "migrate", "off", "status", "logs"):
+            self.assertIn("exit=0", self.run_command("!runSCommand orderflow-"+action))
+            self.assertEqual(shell.call_args.args[0], ["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", action])
+        for action in ("start", "status"):
+            self.assertIn("exit=0", self.run_command("!runSCommand gateway-"+action))
+            self.assertEqual(shell.call_args.args[0], ["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", action])
+        shell.reset_mock()
+        self.assertIn("DENIED", self.run_command("!runSCommand orderflow-start", "999"))
+        self.assertIn("DENIED", self.run_command("!runSCommand gateway-start arbitrary"))
+        shell.assert_not_called()
+
     def test_generic_command_help(self):
         self.assertIn("Read-only", self.run_command("!runSCommand help"))
 

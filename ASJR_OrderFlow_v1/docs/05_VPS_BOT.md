@@ -22,20 +22,21 @@ $P server.py --demo --port 8766
 ```
 Inspect the downloaded pinned third-party asset/provenance before using it for live data. Demo writes synthetic data to a separate runtime directory. Stop demo with Ctrl-C. From PC terminal: ssh -N -L 8766:127.0.0.1:8766 YOUR_VPS_SSH_ALIAS . Browser http://127.0.0.1:8766 . Never expose ports 4002, 8765, 8766 publicly.
 
-After demo and permission checks, install independent service as administrator:
-```bash
-sudo install -m 0644 asjr-orderflow-v1.service /etc/systemd/system/asjr-orderflow-v1.service
-sudo systemctl daemon-reload
-sudo bash bot.sh start
-sudo bash bot.sh status
-sudo bash bot.sh logs
-curl -fsS http://127.0.0.1:8765/api/state
-```
-PC: ssh -N -L 8765:127.0.0.1:8765 YOUR_VPS_SSH_ALIAS . Browser http://127.0.0.1:8765 . Mobile needs a trusted SSH tunnel or later authenticated private HTTPS deployment. No public Pages or open port. Stop with sudo bash bot.sh off. Not enabled on boot by default; only enable after acceptance. Logs in journal. Runtime /root/trading/ASJR_OrderFlow_runtime/live/ticks.sqlite outside repo. To update watchlist, change the tracked CSV via approved Git flow or set a separate runtime watchlist using server --watchlist and a service override. Valid changes are hot-read; invalid lists retain previous valid state. Atomic edit recommended.
+## Preferred live startup: Discord → VPS tmux
+The user requires detached internal VPS sessions, not a foreground SSH process. Existing authenticated !runSCommand interface now accepts:
+- !runSCommand gateway-status / gateway-start (no duplicate Gateway; uses IBC paper configuration and existing memory slice if a new start is needed).
+- !runSCommand orderflow-migrate (stop only legacy OrderFlow systemd service if active, then start tmux orderflow_bot).
+- !runSCommand orderflow-start / orderflow-off / orderflow-status / orderflow-logs.
 
-Optional Discord adapter handle_orderflow accepts only !ofstart, !ofoff, !ofstatus, !oflogs, using existing admin + allowlisted user/channel policy. Import into external on_message only after reviewing actual current bot source and service permissions. Run blocking call using asyncio.to_thread. No arbitrary shell or ticker argument. Do not grant general sudo. The current external start/off command page was not found in this repo; adapter is not yet wired. No existing service restarted.
+The existing Gateway systemd service may remain active; no need to restart a healthy instance. If Gateway is down, gateway-start starts tmux ibgateway, with a foreground IBC process in its memory-limited scope; does not call the old broad pkill launcher. Never assume port listening proves login or API readiness. Version 1045.1 must be upgraded before 15 Dec 2026. Do not start the legacy and tmux OrderFlow simultaneously.
+
+Deployment: !gitpull using existing Discord admin command. The external message bot imports the admin module once; it must reload/restart using its normal VPS procedure to recognize new commands. If the message bot itself is stopped, Discord cannot start it; recover that service via the existing operator method. Do not invent a remote command for that. No changes to external message_bot.py have been made.
+
+OrderFlow uses shared VENV, fixed loopback paper port 4002 and API client ID 182. Runtime database and private logs stay outside Git. Discord status exposes operational information only, not prices, trade sizes or account holdings. The new tmux service is not automatically restarted after exit or VPS reboot. The existing systemd unit remains as legacy rollback reference, not the preferred startup. Check status after each launch. PC: ssh -N -L 8765:127.0.0.1:8765 YOUR_VPS_SSH_ALIAS . Browser http://127.0.0.1:8765 . Never expose ports publicly. Use SSH only as the private web tunnel, not the normal bot launcher.
+ 
+Optional Discord adapter handle_orderflow accepts only !ofstart, !ofoff, !ofstatus, !oflogs, using existing admin + allowlisted user/channel policy. Import into external on_message only after reviewing actual current bot source and service permissions. Run blocking call using asyncio.to_thread. No arbitrary shell or ticker argument. Do not grant general sudo. The current external start/off command page was not found in this repo; adapter is not yet wired. No existing service restarted by the Git commit.
 
 Operator-approved first test: stop only the existing trading bot via its normal stop procedure before starting OrderFlow, leaving IB Gateway and the Discord message bot available. Verify the trading bot has stopped and Gateway is still listening. Do not assume the collector starts or stops other processes. This avoids competing subscriptions during the pilot; coexistence is a later acceptance test.
 
 ## Live startup compatibility fix (2026-12-04)
-The first live test hit `Future attached to a different loop` inside ib_insync.connectAsync while Uvicorn was running. Use Uvicorn's standard asyncio loop explicitly and bind the running loop to the current thread policy in lifespan, rather than uninstalling uvloop or changing the shared VENV. The demo had passed because it did not connect to IBKR. Restart only asjr-orderflow-v1.service after safe Git sync. Validate journal, actual COHR BidAsk/Last subscriptions and increasing trade count; connection and market data permissions remain unverified until the VPS retest.
+The first live test hit `Future attached to a different loop` inside ib_insync.connectAsync while Uvicorn was running. Use Uvicorn's standard asyncio loop explicitly and bind the running loop to the current thread policy in lifespan, rather than uninstalling uvloop or changing the shared VENV. The demo had passed because it did not connect to IBKR. Restart only the OrderFlow process after safe Git sync. Validate private logs, actual COHR BidAsk/Last subscriptions and increasing trade count; connection and market data permissions remain unverified until the VPS retest.

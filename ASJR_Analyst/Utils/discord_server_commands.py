@@ -33,7 +33,10 @@ HELP = (
     "!runSCommand logs [all|rvol|errors] [1..50]\n"
     "!runSCommand files [reports|raw|processed|state]\n"
     "!runSCommand bridge-start | bridge-status\n"
-    "Read-only tools/tests only. Git pull/push remain !gitpull / !gitpush."
+    "!runSCommand gateway-start | gateway-status\n"
+    "!runSCommand orderflow-start | orderflow-migrate | orderflow-off\n"
+    "!runSCommand orderflow-status | orderflow-logs\n"
+    "Read-only tools/tests plus fixed lifecycle operations. Git pull/push remain !gitpull / !gitpush."
 )
 SECRET = re.compile(
     r"(?i)(password|passphrase|secret|api[_-]?key|auth[_-]?token|"
@@ -179,6 +182,13 @@ def _execute(tokens, root):
     python = str(PYTHON)
     scan = "RudraScanner/scan_now.py"
     commands = {
+        "gateway-start": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "start"], 20),
+        "gateway-status": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "status"], 10),
+        "orderflow-start": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "start"], 20),
+        "orderflow-migrate": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "migrate"], 45),
+        "orderflow-off": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "off"], 25),
+        "orderflow-status": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "status"], 15),
+        "orderflow-logs": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "logs"], 15),
         "bridge-start": ([python, "RudraScanner/ResearchBridge/install_bridge.py"], 45),
         "bridge-status": (["systemctl", "is-active", "asjr-research-bridge.service"], 10),
         "uptime": (["uptime"], 10),

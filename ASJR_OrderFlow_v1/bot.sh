@@ -1,10 +1,57 @@
 #!/usr/bin/env bash
 set -euo pipefail
-unit=asjr-orderflow-v1.service
+umask 077
+ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
+RUNTIME=/root/trading/ASJR_OrderFlow_runtime
+P=/root/trading/venv_new/bin/python
+SESSION=orderflow_bot
+UNIT=asjr-orderflow-v1.service
+mkdir -p "$RUNTIME"
+exec 9>"$RUNTIME/bot-control.lock"
+flock -w 10 9
+session_exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
+port_listens() { ss -H -ltn 'sport = :8765' | grep -q .; }
+start_bot() {
+    if session_exists; then echo "ORDERFLOW | ALREADY RUNNING | tmux $SESSION"; return; fi
+    if systemctl is-active --quiet "$UNIT"; then
+        echo "ORDERFLOW | REFUSED | legacy systemd service active; use migrate"; return 1
+    fi
+    if port_listens; then echo "ORDERFLOW | REFUSED | port 8765 occupied"; return 1; fi
+    if ! ss -H -ltn 'sport = :4002' | grep -q .; then
+        echo "ORDERFLOW | REFUSED | Gateway port 4002 not listening"; return 1
+    fi
+    if tmux has-session -t '=trading_bot' 2>/dev/null; then
+        echo "ORDERFLOW | REFUSED | stop existing trading_bot first for pilot"; return 1
+    fi
+    test -x "$P"
+    test -s "$ROOT/web/vendor/lightweight-charts.standalone.production.js"
+    # Start a fresh shell in a detached VPS tmux session. No dependency on SSH.
+    # Close the control lock FD before tmux starts a persistent server.
+    tmux new-session -d -s "$SESSION" -c "$ROOT" /bin/bash "$ROOT/run_tmux.sh" 9>&-
+    sleep 2
+    if session_exists; then echo "ORDERFLOW | STARTED | tmux $SESSION | API readiness pending"
+    else echo "ORDERFLOW | FAILED | inspect private VPS logs"; return 1; fi
+}
 case "${1:-}" in
-  start) systemctl start "$unit" ;;
-  off|stop) systemctl stop "$unit" ;;
-  status) systemctl status "$unit" --no-pager ;;
-  logs) journalctl -u "$unit" -n 50 --no-pager ;;
-  *) echo "Usage: bash bot.sh start|off|status|logs"; exit 2 ;;
+    start) start_bot ;;
+    migrate)
+        if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
+        start_bot ;;
+    off|stop)
+        if session_exists; then
+            tmux send-keys -t "=$SESSION" C-c
+            for i in {1..10}; do session_exists || break; sleep 1; done
+            if session_exists; then echo "ORDERFLOW | STOP PENDING | no forced kill"; exit 1; fi
+        fi
+        echo "ORDERFLOW | TMUX STOPPED" ;;
+    status)
+        if session_exists; then echo "ORDERFLOW | TMUX RUNNING"; else echo "ORDERFLOW | TMUX STOPPED"; fi
+        if systemctl is-active --quiet "$UNIT"; then echo "ORDERFLOW | LEGACY SYSTEMD ACTIVE"; fi
+        "$P" "$ROOT/health.py" ;;
+    logs)
+        # Only fixed operational messages, no portfolio/account values or raw market data.
+        if [[ -f "$RUNTIME/orderflow.log" ]]; then
+            grep -E 'API connection ready|Subscribed [A-Z0-9.]+ (BidAsk|Last)|Collector failed|IBKR (10089|10189|10197) req=|Uvicorn running|Application startup complete' "$RUNTIME/orderflow.log" | tail -15 || true
+        else echo "ORDERFLOW | No tmux log yet"; fi ;;
+    *) echo "Usage: bash bot.sh start|migrate|off|status|logs"; exit 2 ;;
 esac

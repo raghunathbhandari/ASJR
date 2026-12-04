@@ -12,3 +12,5 @@ Private, read-only US equity order-flow dashboard. V1 = COHR live-data proof of 
 Git stores code, the watchlist CSV and documentation. Private data and logs stay on the VPS outside the repository. Default gateway 127.0.0.1:4002, client ID 182 (verify unused). Web server binds to 127.0.0.1:8765 only. Use SSH forwarding; do not expose market data or API publicly. See deployment instructions before running. No automatic start on git pull.
 
 Status: initial implementation, live permissions and VPS/browser acceptance tests pending. Data derived from the received trades, not guaranteed complete exchange order flow. No historical backfill in V1; profiles are for the captured NY calendar day in the current process, not a complete session or prior-day profile. Paper Gateway is a connection mode, not a guarantee of real-time entitlement.
+
+Preferred live lifecycle: existing Discord admin commands → detached VPS tmux orderflow_bot; gateway-start/status separate. Existing systemd OrderFlow unit is legacy only; use orderflow-migrate once. See VPS guide. No public raw market data or portfolio logs.
