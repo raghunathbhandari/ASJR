@@ -27,7 +27,7 @@ case "${1:-}" in
    if [[ -f "$R/download.log" ]]; then grep '^HISTORY |' "$R/download.log" | tail -12 || true; fi ;;
  off)
    for s in orderflow_history_download orderflow_history_view; do
-     if tmux has-session -t "=$s" 2>/dev/null; then tmux send-keys -t "=$s" C-c; fi
+     if tmux has-session -t "=$s" 2>/dev/null; then tmux send-keys -t "=$s:" C-c; fi
    done
    echo "HISTORY | stop requested; live BOT untouched" ;;
  *) echo "Usage: history.sh start|status|off"; exit 2 ;;

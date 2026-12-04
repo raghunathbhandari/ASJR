@@ -41,7 +41,7 @@ case "${1:-}" in
     off|stop)
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         if session_exists; then
-            tmux send-keys -t "=$SESSION" C-c
+            tmux send-keys -t "=$SESSION:" C-c
             for i in {1..10}; do session_exists || break; sleep 1; done
             if session_exists; then echo "ORDERFLOW | STOP PENDING | no forced kill"; exit 1; fi
         fi
