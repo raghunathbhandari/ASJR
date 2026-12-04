@@ -25,16 +25,20 @@ function draw(){
  if(right<=0||bottom<=0)return;
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
- const colW=Math.min(145,right*.22);
+ const vpW=Math.min(190,right*.24), deltaW=Math.min(165,right*.22), colW=Math.max(vpW,deltaW);
  const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
  for(const r of rows){
   const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
   if(y==null||y2==null)continue;
-  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.85));
-  ctx.fillStyle=latest.levels&&r.price===latest.levels.poc?"#d1b879":"#858b93";ctx.globalAlpha=.60;
-  ctx.fillRect(2,y-bh/2,colW*r.volume/maxV,bh);
+  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.94));
+  // Total-volume width is preserved; classified buys/sells are stacked, unknown stays grey.
+  let vx=2;ctx.globalAlpha=.67;
+  for(const [vol,color] of [[r.buy,"#72b6a7"],[r.sell,"#b57883"],[r.unknown,"#858b93"]]){
+   const vw=vpW*Math.max(0,Number(vol)||0)/maxV;
+   if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
+  }
   ctx.fillStyle=r.delta>=0?"#72b6a7":"#b57898";ctx.globalAlpha=.80;
-  const dw=colW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
+  const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
  }
  ctx.globalAlpha=1;
  const tf=Number(el("tf").value)*60;
