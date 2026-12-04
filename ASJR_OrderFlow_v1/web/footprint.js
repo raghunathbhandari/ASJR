@@ -6,10 +6,20 @@ const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
 const ukClock=t=>new Date(t*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});
 // Keep the native series for coordinates, autoscaling, time axis and crosshair.
-// In footprint mode the visible OHLC body is drawn once on our canvas.
+// Non-classic modes draw a narrow OHLC body once on the overlay.
+const modeNames=["classic","footprint","bubbles","bars","zones"];
+const initialMode=new URLSearchParams(window.location.search).get("view");
+if(modeNames.includes(initialMode))el("mode").value=initialMode;
+const compact=n=>Math.abs(n)>=1000?(n/1000).toFixed(1)+"k":fmt(n);
+const signed=n=>(n>0?"+":"")+compact(n);
+function modeLegend(){
+ const mode=el("mode").value;
+ el("modelegend").textContent={classic:"Classic OHLC candles",footprint:"Red sell × green buy · grey dot = unknown · outlined = highest volume",bubbles:"Top positive and negative net-delta rows per candle · area scaled by magnitude",bars:"Net delta by price row · red left / green right · total candle delta below",zones:"Strongest absolute net-delta price row per candle · signed value"}[mode];
+}
 function applyMode(){
  if(!series)return;
- const fp=el("mode").value==="footprint", clear="rgba(0,0,0,0)";
+ const fp=el("mode").value!=="classic", clear="rgba(0,0,0,0)";
+ modeLegend();
  series.applyOptions({upColor:fp?clear:"#bfc4c7",downColor:fp?clear:"#3975cb",
    wickUpColor:fp?clear:"#bfc4c7",wickDownColor:fp?clear:"#3975cb",
    wickVisible:!fp,borderVisible:false,priceLineColor:"#aab0b5"});
@@ -57,7 +67,8 @@ function draw(){
  }
  ctx.globalAlpha=1;
  // Footprint mode: independent sell column | narrow OHLC | buy column.
- if(el("mode").value==="footprint"){
+ if(el("mode").value!=="classic"){
+  const mode=el("mode").value;
   const bars=latest.bars, base=latest.bin_cents||10, ts=chart.timeScale();
   const coords=bars.map(b=>ts.timeToCoordinate(b.time));
   let spacing=Number(ts.options().barSpacing)||128;
@@ -70,7 +81,7 @@ function draw(){
   let group=1, pixel=(y0==null||y1==null)?0:Math.abs(y1-y0);
   while(pixel>0&&pixel*group<16&&group<1024)group*=2;
   const rowStep=base*group, enough=spacing>=94&&pixel>0&&pixel*group>=12;
-  el("fpinfo").textContent=enough?"Footprint row $"+(rowStep/100).toFixed(2)+" · inferred":"Zoom in for footprint numbers";
+  el("fpinfo").textContent=enough?(mode==="footprint"?"Footprint":"Delta")+" row $"+(rowStep/100).toFixed(2)+" · inferred":"Zoom in for order-flow details";
   const half=Math.min(57,(spacing-12)/2), edge=colW+5;
   const bodyWidth=Math.max(1,Math.min(6,spacing*.22));
   const short=n=>n===0?"—":n>=10000?(n/1000).toFixed(1)+"k":n>=1000?(n/1000).toFixed(2)+"k":fmt(n);
@@ -93,7 +104,7 @@ function draw(){
     }
     let peak=-1,peakVolume=-1;
     for(const [k,r] of grouped){const v=r.buy+r.sell+r.unknown;if(v>peakVolume){peak=k;peakVolume=v;}}
-    for(const [k,r] of grouped){
+    if(mode==="footprint")for(const [k,r] of grouped){
      const y=series.priceToCoordinate((k+(rowStep-base)/2)/100);
      if(y==null||y<8||y>bottom-8)continue;
      const left=x-half,rightCell=x+12, cellW=half-12;
@@ -110,6 +121,47 @@ function draw(){
      ctx.fillText(short(r.buy),x+14,y,cellW-4);
      // Neutral marker is outside the candle and both numeric cells.
      if(r.unknown){ctx.fillStyle="#989ca1";ctx.beginPath();ctx.arc(x-8,y,1.6,0,Math.PI*2);ctx.fill();}
+    }
+    if(mode!=="footprint"){
+     const points=[...grouped].map(([k,r])=>({k,d:r.buy-r.sell,y:series.priceToCoordinate((k+(rowStep-base)/2)/100)}))
+      .filter(p=>p.d!==0&&p.y!=null&&Number.isFinite(p.y)&&p.y>=8&&p.y<=bottom-8);
+     const maxAbs=Math.max(1,...points.map(p=>Math.abs(p.d)));
+     const lane=Math.min(half-7,45), green="#6bc49c", red="#e27578";
+     if(mode==="bars"){
+      for(const p of points){
+       const width=Math.max(1,lane*Math.abs(p.d)/maxAbs);
+       ctx.fillStyle=p.d>0?green:red;
+       ctx.globalAlpha=.8;
+       ctx.fillRect(p.d>0?x+7:x-7-width,p.y-4,width,8);
+      }
+      ctx.globalAlpha=1;
+      if(yl+14<bottom){
+       ctx.textAlign="center";ctx.fillStyle=b.delta>0?green:b.delta<0?red:"#9da3aa";
+       ctx.fillText(signed(b.delta),x,yl+12,2*half);
+      }
+     }else{
+      // Pick only one positive and one negative price row (or a single dominant row).
+      const rank=points.slice().sort((a,b)=>Math.abs(b.d)-Math.abs(a.d));
+      const picks=mode==="zones"?rank.slice(0,1):[rank.find(p=>p.d>0),rank.find(p=>p.d<0)].filter(Boolean);
+      for(const p of picks){
+       const c=p.d>0?green:red, sign=p.d>0?1:-1;
+       if(mode==="bubbles"){
+        const maxR=Math.min(19,(lane-3)/2), radius=Math.max(7,maxR*Math.sqrt(Math.abs(p.d)/maxAbs));
+        const cx=x+sign*(radius+8);
+        // Opposite signs occupy disjoint lanes, with no circle on the OHLC body.
+        if(p.y-radius<0||p.y+radius>bottom)continue;
+        ctx.beginPath();ctx.arc(cx,p.y,radius,0,Math.PI*2);
+        ctx.fillStyle=c;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=.9;ctx.strokeStyle=c;ctx.lineWidth=1;ctx.stroke();
+        ctx.globalAlpha=1;ctx.fillStyle=c;ctx.textAlign="center";ctx.fillText(compact(Math.abs(p.d)),cx,p.y,Math.max(1,2*radius-4));
+       }else{
+        const width=lane, left=p.d>0?x+7:x-7-width;
+        if(p.y-7<0||p.y+7>bottom)continue;
+        ctx.fillStyle=c;ctx.globalAlpha=.18;ctx.fillRect(left,p.y-7,width,14);
+        ctx.globalAlpha=.85;ctx.strokeStyle=c;ctx.lineWidth=1;ctx.strokeRect(left,p.y-7,width,14);
+        ctx.globalAlpha=1;ctx.fillStyle=c;ctx.textAlign="center";ctx.fillText(signed(p.d),left+width/2,p.y,width-4);
+       }
+      }
+     }
     }
    }
    // Draw the real OHLC wick and a fixed-width body, never a wide native body.
@@ -171,6 +223,6 @@ el("ticker").onchange=async()=>{
  refresh();
 };
 el("tf").onchange=()=>{generation++;refresh();};
-el("mode").onchange=()=>{applyMode();if(el("mode").value==="footprint")recent();draw();};
+el("mode").onchange=()=>{const u=new URL(window.location.href);u.searchParams.set("view",el("mode").value);window.history.replaceState(null,"",u);applyMode();if(el("mode").value!=="classic")recent();draw();};
 el("focus").onclick=()=>{recent();draw();};
 boot();refresh();setInterval(refresh,1000);
