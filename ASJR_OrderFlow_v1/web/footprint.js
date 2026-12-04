@@ -1,6 +1,6 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],busy=false,chosen="",generation=0;
+let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen="",generation=0;
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
@@ -184,6 +184,7 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-7,2.3,0,Math.PI*2);ctx.fill();
  }
+ ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,Number(el("tf").value)*60);
  ctx.restore();
 }
 function paint(s){
@@ -217,7 +218,7 @@ function paint(s){
   else{if(key!==lastKey&&s.bars.length){recent();lastKey=key;}}
  }
  lastHistoryCount=historyCount;
- lines.forEach(l=>series.removePriceLine(l));lines=[];
+ lines.forEach(l=>series.removePriceLine(l));lines=[];referenceLabels=[];
  // Prefer fixed D-1 estimated value-area references; developing VP stays in metrics/profile.
  const refs=s.reference_levels||{}, fixed=Number.isFinite(refs.poc_est);
  const chartLevels=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:Object.assign({},s.levels||{});
@@ -227,7 +228,8 @@ function paint(s){
   const key=label.replace("_est",""), high=key==="pdh"||key==="ovh", low=key==="pdl"||key==="ovl";
   const color=high?"#b87979":low?"#70a38c":key==="poc"?"#c5ac76":"#8e7fae";
   const name=label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
-  lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"?0:key.startsWith("ov")?1:2,axisLabelVisible:true,title:name}));
+  referenceLabels.push({price:p,color,name});
+  lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
  }
  draw();
 }
