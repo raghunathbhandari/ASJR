@@ -1,0 +1,14 @@
+{
+  "source": "Yahoo Finance yfinance",
+  "ticker": "ARCT",
+  "start": "2026-11-04",
+  "end": "2026-12-04",
+  "timeframe": "5min",
+  "rows": 1602,
+  "first_utc": "2026-11-04T10:55:00+00:00",
+  "last_utc": "2026-12-03T21:50:00+00:00",
+  "zero_volume_rows": 66,
+  "timezone": "UTC",
+  "verified_complete": false,
+  "notes": "Yahoo intraday availability is limited; do not infer full session coverage."
+}
