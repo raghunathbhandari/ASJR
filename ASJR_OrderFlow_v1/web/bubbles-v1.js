@@ -103,14 +103,15 @@ function paint(s){
  // Full-swing estimated levels match the Pine anchor; side profiles remain observed ticks.
  const refs=s.reference_levels||{}, fixed=Number.isFinite(refs.poc_est);
  const chartLevels=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:Object.assign({},s.levels||{});
- for(const k of ["pdh","pdl","ovh","ovl"])if(Number.isFinite(refs[k]))chartLevels[k]=refs[k];
+ for(const k of ["pdh","pdl","ovh","ovl","rthh","rthl"])if(Number.isFinite(refs[k]))chartLevels[k]=refs[k];
  for(const [label,p] of Object.entries(chartLevels)){
   if(!Number.isFinite(p))continue;
   const key=label.replace("_est",""), high=key==="pdh"||key==="ovh", low=key==="pdl"||key==="ovl";
-  const color=high?"#b87979":low?"#70a38c":key==="poc"?"#c5ac76":"#8e7fae";
-  const name=label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
+  const isRth=key==="rthh"||key==="rthl";
+  const color=isRth?"#c5ac76":high?"#b87979":low?"#70a38c":key==="poc"?"#c5ac76":"#8e7fae";
+  const name=isRth?(key==="rthh"?"RTH H":"RTH L"):label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
   referenceLabels.push({price:p,color,name});
-  lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
+  lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
  }
  draw();
 }

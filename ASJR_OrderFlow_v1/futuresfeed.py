@@ -53,6 +53,13 @@ def ranges(schedule,now):
     days=sorted({d for d,a,b in out})[-2:]
     return sorted(set((d,a,b) for d,a,b in out if d in days))
 
+def rth_bounds(day):
+    d=datetime.fromisoformat(day).replace(tzinfo=ET)
+    return int(d.replace(hour=9,minute=30).timestamp()),int(d.replace(hour=16).timestamp())
+
+def completed_rth_day(days,now):
+    return max((day for day in days if rth_bounds(day)[1]<=now),default=None)
+
 class FuturesFill:
     def __init__(self,db):
         self.db=db
@@ -60,6 +67,9 @@ class FuturesFill:
         CREATE TABLE IF NOT EXISTS future_contracts(root TEXT PRIMARY KEY, storage_key TEXT, local_symbol TEXT, expiry TEXT);
         CREATE TABLE IF NOT EXISTS future_bars(storage_key TEXT,ts INTEGER,open REAL,high REAL,low REAL,close REAL,volume REAL,PRIMARY KEY(storage_key,ts));
         CREATE TABLE IF NOT EXISTS future_windows(storage_key TEXT,start INTEGER,stop INTEGER,PRIMARY KEY(storage_key,start));
+        CREATE TABLE IF NOT EXISTS future_fixed_levels(
+            storage_key TEXT,kind TEXT,day TEXT,source_day TEXT,high REAL,low REAL,
+            PRIMARY KEY(storage_key,kind,day));
         """)
         self.schedules={};self.attempt={};self.cache={}
     def register(self,root,contract):
@@ -82,10 +92,20 @@ class FuturesFill:
             saved=self.db.execute("SELECT stop FROM future_windows WHERE storage_key=? AND start=?",(key,a)).fetchone()
             lo=max(a,saved[0]) if saved else a
             if lo<end and time.monotonic()-self.attempt.get((key,a),-1e9)>=300:return ("bars",a,lo,end)
+        # A dedicated regular-hours repair request if the full CME download
+        # has not yet supplied all 390 official one-minute bars.
+        day=completed_rth_day({d for d,a,b in old[1]},now)
+        if day:
+            a,b=rth_bounds(day)
+            if not self.fixed(key,"rth",day):
+                count=self.db.execute("SELECT count(*) FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,a,b)).fetchone()[0]
+                if count<390 and time.monotonic()-self.attempt.get((key,"rth",a),-1e9)>=300:
+                    return ("rth",a,a,b)
         return None
     async def recover(self,ib,contract,key,job):
         kind,a,lo,hi=job
-        self.attempt[(key,"schedule" if kind=="schedule" else a)]=time.monotonic()
+        attempt_key=(key,"rth",a) if kind=="rth" else (key,"schedule" if kind=="schedule" else a)
+        self.attempt[attempt_key]=time.monotonic()
         if kind=="schedule":
             schedule=await asyncio.wait_for(ib.reqHistoricalScheduleAsync(contract,10,useRTH=False),25)
             found=ranges(schedule,int(time.time()))
@@ -105,7 +125,8 @@ class FuturesFill:
         if rows:
             with self.db:
                 self.db.executemany("INSERT OR REPLACE INTO future_bars VALUES(?,?,?,?,?,?,?)",rows)
-                self.db.execute("INSERT OR REPLACE INTO future_windows VALUES(?,?,?)",(key,a,min(hi,max(r[1] for r in rows)+60)))
+                if kind!="rth":
+                    self.db.execute("INSERT OR REPLACE INTO future_windows VALUES(?,?,?)",(key,a,min(hi,max(r[1] for r in rows)+60)))
             self.cache.pop(key,None)
         LOG.info("FUTFILL | %s | candles=%d",key,len(rows))
     def history(self,key):
@@ -113,6 +134,46 @@ class FuturesFill:
             rows=list(self.db.execute("SELECT ts,open,high,low,close,volume FROM future_bars WHERE storage_key=? ORDER BY ts DESC LIMIT 4000",(key,)))
             self.cache[key]={r[0]:dict(time=r[0],open=r[1],high=r[2],low=r[3],close=r[4],volume=r[5]) for r in rows}
         return self.cache[key]
+    def fixed(self,key,kind,day):
+        return self.db.execute("SELECT high,low,source_day FROM future_fixed_levels WHERE storage_key=? AND kind=? AND day=?",(key,kind,day)).fetchone()
+
+    def latch(self,key,kind,day,source_day,rows):
+        if not rows:return None
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO future_fixed_levels VALUES(?,?,?,?,?,?)",
+                (key,kind,day,source_day,max(b["high"] for b in rows),min(b["low"] for b in rows)))
+        return self.fixed(key,kind,day)
+
+    def fixed_references(self,key,days,now):
+        """PDH/PDL frozen per CME trading day; RTHH/RTHL frozen per completed 09:30–16 ET session."""
+        refs={}
+        hist=self.history(key)
+        pd_day=days[-1] if days else None
+        prev=days[-2] if len(days)>=2 else None
+        pd=self.fixed(key,"pd",pd_day) if pd_day else None
+        if not pd and prev:
+            # Wait for the broker's previous session windows to finish downloading.
+            windows=[(a,b) for d,a,b in self.schedules.get(key,(0,[]))[1] if d==prev]
+            def covered(a,b):
+                row=self.db.execute("SELECT stop FROM future_windows WHERE storage_key=? AND start=?",(key,a)).fetchone()
+                return bool(row and row[0]>=b)
+            if windows and all(covered(a,b) for a,b in windows):
+                rows=[v for t,v in hist.items() if trade_day(t)==prev]
+                pd=self.latch(key,"pd",pd_day,prev,rows)
+        if pd:refs.update(pdh=pd[0],pdl=pd[1])
+        rth_day=completed_rth_day(days,now)
+        rth=self.fixed(key,"rth",rth_day) if rth_day else None
+        count=0
+        if rth_day and not rth:
+            a,b=rth_bounds(rth_day)
+            rows=[hist[t] for t in range(a,b,60) if t in hist]
+            count=len(rows)
+            if count==390:rth=self.latch(key,"rth",rth_day,rth_day,rows)
+        if rth:refs.update(rthh=rth[0],rthl=rth[1])
+        status=("PDH/PDL fixed "+pd[2] if pd else "PDH/PDL awaiting prior CME coverage")
+        status+=" | "+("RTH H/L fixed "+rth[2] if rth else ("RTH H/L pending "+str(count)+"/390" if rth_day else "RTH H/L pending"))
+        return refs,status
+
     def tick_inputs(self,key,flow):
         hist=self.history(key)
         day=max({trade_day(t) for t in hist}|({flow.day} if flow.day else set()),default="")
@@ -138,13 +199,14 @@ class FuturesFill:
                      volume=sum(b["volume"] for _,b in parts),source="historical" if n==len(parts) else "mixed" if n else "captured")
             a.setdefault("delta",None);a.setdefault("unknown",None);a.setdefault("footprint",[])
             result.append(a)
-        cutoff=int(time.time())//(minutes*60)*(minutes*60)
+        now=int(time.time())
+        cutoff=now//(minutes*60)*(minutes*60)
         vp=full_swing_profile([(b["high"],b["low"],b["volume"]) for t,b in {**hist,**flow.bars}.items() if t<cutoff],tick=.25)
         refs={k+"_est":vp[k] for k in ("poc","vah","val")} if vp else {}
-        prior=[b for t,b in hist.items() if len(days)==2 and trade_day(t)==days[0]]
-        if prior:refs.update(pdh=max(b["high"] for b in prior),pdl=min(b["low"] for b in prior))
+        fixed,status=self.fixed_references(key,days,now)
+        refs.update(fixed)
         s.update(bars=result,reference_levels=refs,swing_profile=vp,reference_chart_bars=sum(b["source"]=="historical" for b in result),
-                 reference_status="CME futures OHLCV; VP estimated; equity OVH/OVL not applied",
+                 reference_status="CME futures OHLCV; VP estimated; "+status,
                  reference_day=days[0] if len(days)==2 else None)
         base,recovered=self.tick_inputs(key,flow)
         s["backfilled_minutes"]=len(recovered)
