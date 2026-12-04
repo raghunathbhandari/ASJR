@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from engine import day_et
+from tickbackfill import TickBackfill, merge_tick_data
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -60,6 +61,7 @@ class GapFill:
         self.db.commit()
         self.cache={}
         self.last_attempt={}
+        self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
 
     def rows(self,symbol,day):
         key=(symbol,day)
@@ -107,13 +109,20 @@ class GapFill:
                 flow=collector.flows.get(symbol)
                 if flow is None:
                     continue
-                wanted=missing_minutes(flow,self.rows(symbol,flow.day))
-                if not wanted:
-                    continue
+                recovered=self.rows(symbol,flow.day)
+                wanted=missing_minutes(flow,recovered)
                 now=time.monotonic()
-                if now-self.last_attempt.get(symbol,-1e9)<300:
+                candle_due=bool(wanted) and now-self.last_attempt.get(symbol,-1e9)>=300
+                job=None
+                if self.tickfill:
+                    starts=self.tickfill.schedule(symbol,flow,recovered)
+                    self.tickfill.build(symbol,flow,starts)
+                    if not candle_due:
+                        job=self.tickfill.next_job(symbol,flow,recovered)
+                if not candle_due and job is None:
                     continue
-                self.last_attempt[symbol]=now
+                if candle_due:
+                    self.last_attempt[symbol]=now
                 historical=IB()
                 historical.RaiseRequestErrors=True
                 try:
@@ -122,18 +131,20 @@ class GapFill:
                         int(os.getenv("OF_IB_PORT","4002")),
                         clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
                         timeout=10,readonly=True)
-                    # Request ends at the gap boundary, not the ongoing minute.
-                    # One request may cover multiple gaps; save missing minutes only.
-                    end=max(wanted)+60
-                    span=end-min(wanted)
-                    duration="1 D" if span>3600 else "3600 S"
-                    bars=await historical.reqHistoricalDataAsync(
-                        contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
-                        durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
-                        useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
-                    if collector.flows.get(symbol) is flow:
-                        n=self.store(symbol,flow,bars)
-                        LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                    if candle_due:
+                        # OHLCV has priority; no concurrent history requests.
+                        end=max(wanted)+60
+                        span=end-min(wanted)
+                        duration="1 D" if span>3600 else "3600 S"
+                        bars=await historical.reqHistoricalDataAsync(
+                            contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
+                            durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
+                            useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
+                        if collector.flows.get(symbol) is flow:
+                            n=self.store(symbol,flow,bars)
+                            LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                    elif job is not None:
+                        await self.tickfill.one_page(historical,contract,job)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -144,4 +155,8 @@ class GapFill:
             await asyncio.sleep(5)
 
     def snapshot(self,symbol,flow,minutes):
-        return merge_snapshot(flow,self.rows(symbol,flow.day),minutes)
+        recovered=self.rows(symbol,flow.day)
+        s=merge_snapshot(flow,recovered,minutes)
+        if self.tickfill:
+            s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
+        return s
