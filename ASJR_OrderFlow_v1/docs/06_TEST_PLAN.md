@@ -28,3 +28,5 @@ Operator screenshots/log excerpts (not independently queried by AI):
 5. Browser zoom/pan, price alignment, countdown, label separation, 1/5/15m, mobile, version links. No stock style changes. Check futures coverage label undefined issue.
 6. Monitor disk, memory, CPU, SQLite WAL and historical pacing; verify entitlement, account-wide subscriptions, gateway upgrade and safe private access. No raw cleanup until retention implementation tested.
 7. Research strategy with historical replay and out-of-sample sessions; no order placement until separately designed and approved.
+
+Mobile security regression: `python -m unittest test_mobile_access -v` exercises actual ASGI host/origin gates without connecting to broker. Exact configured HTTPS hostname accepted; other hostnames/wildcards rejected, cross-origin/missing-origin writes rejected, existing loopback HTTP works, demo stays loopback-only. Operator test needed after deployment; do not claim mobile browser passed until verified.

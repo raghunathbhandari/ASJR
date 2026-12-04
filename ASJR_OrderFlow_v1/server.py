@@ -1,9 +1,10 @@
-"""Loopback-only read-only web application. Access through SSH tunnel."""
+"""Loopback-only dashboard; SSH tunnel or explicitly configured private HTTPS proxy."""
 import argparse
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import logging
 import os
+import re
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -11,7 +12,36 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
 
+def mobile_host(runtime, demo):
+    # Keep the private hostname in operator-owned runtime, not the Git tree.
+    if demo:
+        return None
+    path=Path(runtime).parent/"mobile_https_host"
+    try:
+        host=path.read_text(encoding="ascii").strip().lower()
+    except FileNotFoundError:
+        return None
+    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net",host) or len(host)>253:
+        raise ValueError("mobile_https_host must contain one exact Tailscale DNS hostname")
+    return host
+
+def require_browser_json(request, https_host):
+    host=request.headers.get("host","")
+    # Explicit HTTPS origin for the configured proxy hostname. Never trust
+    # arbitrary forwarded host/proto headers or widen to all *.ts.net hosts.
+    if https_host and host in (https_host,https_host+":443"):
+        expected="https://"+https_host
+    elif host.split(":",1)[0] in ("localhost","127.0.0.1"):
+        expected="http://"+host
+    else:
+        expected=None
+    if not expected or request.headers.get("origin")!=expected:
+        raise HTTPException(403,"Same-origin browser required")
+    if not request.headers.get("content-type","").startswith("application/json"):
+        raise HTTPException(415,"JSON required")
+
 def make_app(watchlist, runtime, demo):
+    https_host=mobile_host(runtime,demo)
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -28,7 +58,7 @@ def make_app(watchlist, runtime, demo):
             c.close()
 
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"]+([https_host] if https_host else []),www_redirect=False)
     app.mount("/static",StaticFiles(directory=ROOT/"web"),name="static")
 
     @app.get("/")
@@ -48,11 +78,7 @@ def make_app(watchlist, runtime, demo):
     @app.post("/api/select")
     async def select(request:Request):
         # No public access, no CORS. Explicit same-origin guard for state change.
-        expected="http://"+request.headers.get("host","")
-        if request.headers.get("origin")!=expected:
-            raise HTTPException(403,"Same-origin browser required")
-        if not request.headers.get("content-type","").startswith("application/json"):
-            raise HTTPException(415,"JSON required")
+        require_browser_json(request,https_host)
         payload=await request.json()
         if not isinstance(payload,dict) or not isinstance(payload.get("symbol"),str):
             raise HTTPException(400,"Symbol required")
@@ -68,11 +94,7 @@ def make_app(watchlist, runtime, demo):
 
     @app.post("/api/watchlist")
     async def add_watchlist_ticker(request:Request):
-        expected="http://"+request.headers.get("host","")
-        if request.headers.get("origin")!=expected:
-            raise HTTPException(403,"Same-origin browser required")
-        if not request.headers.get("content-type","").startswith("application/json"):
-            raise HTTPException(415,"JSON required")
+        require_browser_json(request,https_host)
         try:
             payload=await request.json()
         except ValueError:

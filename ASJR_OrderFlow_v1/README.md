@@ -40,3 +40,5 @@ Private browser: SSH tunnel `ssh -N -o ExitOnForwardFailure=yes -L 8765:127.0.0.
 - Private raw data/logs remain on VPS outside Git. No raw data or prices in Discord operational summaries. No data deletion or retention automation implemented.
 
 See handoff for known gaps and next actions. Never infer full data coverage from chart continuity.
+
+Mobile: Tailscale Serve private HTTPS may proxy to live loopback 8765. Configure one exact hostname in the private runtime file `mobile_https_host`; see VPS guide. SSH access stays supported. Never enable Funnel/public access.

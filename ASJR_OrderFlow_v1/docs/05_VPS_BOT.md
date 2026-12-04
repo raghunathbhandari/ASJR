@@ -65,3 +65,14 @@ Requirements pinned ib_insync==0.9.86; FastAPI >=0.115,<1; Uvicorn >=0.30,<1. Ex
 Demo: `$P server.py --demo --port 8766`, separate runtime demo/, synthetic only; stop Ctrl+C. Probe: stop trading/OrderFlow first, leave Gateway; `bash probe.sh start` / status, detached orderflow_probe, ID 182; checks both live streams, no raw prices. Legacy independent historical preview: `bash history.sh start|status|off` (choose one), port 8767, ID 183, normally OFF; separate history/cohr.sqlite and fixed cutoff, not merged into live. Do not run concurrent legacy downloader during normal recovery. No auto restart after host reboot.
 
 Environment: run_tmux.sh sets host/port/client/limit/runtime/TZ. OF_GAPFILL=0 disables lazy recovery, OF_TICK_BACKFILL=0 disables tick recovery; OF_BACKFILL_CLIENT_ID default 184; OF_BIN_CENTS 10, OF_BIG_SHARES 500; OF_MES_BIG_CONTRACTS 20, OF_MNQ_BIG_CONTRACTS 10. Changes require controlled process restart and review.
+
+## Mobile private HTTPS (Tailscale)
+Operator installed Tailscale on AlmaLinux and iOS on Dec 4; both devices joined the same tailnet. Serve configured with `tailscale serve --bg 8765`, status reported tailnet-only proxy to 127.0.0.1:8765. Initial mobile browser reached app but returned Invalid host header (old loopback-only allowlist).
+Configure the exact hostname displayed by `tailscale serve status` (without https:// or slash) in private runtime, never commit private URL:
+```bash
+umask 077
+printf '%s\n' 'YOUR-EXACT-DEVICE.YOUR-TAILNET.ts.net' > /root/trading/ASJR_OrderFlow_runtime/mobile_https_host
+/root/trading/venv_new/bin/python -m unittest test_mobile_access -v
+bash bot.sh off && bash bot.sh start
+```
+The live app loads the file on startup, allows only that hostname in addition to localhost/127.0.0.1, and requires matching HTTPS Origin for POST select/watchlist. Demo ignores file. No wildcard, no trust in arbitrary forwarded headers, no new listening interface. Validate on iPhone (Tailscale connected, Exit Node None), open HTTPS URL + /static/v1.2.html, test read and selection/watchlist, Wi-Fi and cellular. Restrict tailnet permissions to authorized devices/users; no Funnel, no public firewall opening. Remove file and restart BOT to revoke app hostname; `tailscale serve --https=443 off` disables proxy. Tailscale service starts at boot; app still requires normal BOT lifecycle. Mobile browser acceptance pending.

@@ -35,3 +35,5 @@ GET /api/state?symbol=COHR&minutes=5 (1/5/15); returns status, watchlist, enable
 
 ## Change procedure
 Inspect exact current source, keep stock paths unchanged where possible, add targeted tests, run syntax/test validation and document limitations. Atomic Git commit on latest expected main SHA, never force push. User deploys on VPS with safe fast-forward and restarts only if Python changed. Check code map and handoff after substantial changes.
+
+`server.py` optionally reads runtime-root `mobile_https_host` (live only); exact Tailscale hostname, HTTPS origin guard, unchanged loopback bind. `test_mobile_access.py` exercises host and POST-origin isolation without starting collector.
