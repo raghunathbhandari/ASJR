@@ -1,0 +1,37 @@
+# 09 — Source and script inventory
+
+| Source | Responsibility |
+|---|---|
+| engine.py | Flow, day_et, quote classification, tick-based value area, 1m aggregates |
+| collector.py | Watchlist CSV, live subscriptions, replay raw ticks, instrument flags, snapshots |
+| gapfill.py | Serial historical worker client 184, stock OHLCV merge, dispatch futures/reference/tick jobs |
+| referencefill.py | Broker D-1 schedule, stock RTH/pre/post/overnight minutes, chart history, swing profile anchor |
+| swingprofile.py | Pure 100-row adaptive OHLCV overlap allocation and 70% value area |
+| tickbackfill.py | Historical tick page cursors, pacing, both-stream completion, minute payloads, merge |
+| futuresfeed.py | CME dated contracts, date/session bounds, OHLCV, latest-session tick inputs, fixed levels |
+| server.py | FastAPI lifespan, static pages, state/select/watchlist API, private loopback, demo |
+| health.py | Operational-only status, no raw price output |
+| history.py | Legacy separate historical COHR downloader/preview |
+| tick_probe.py | Standalone live Last/BidAsk diagnostic |
+| discord_adapter.py | Optional fixed command adapter, not wired here |
+| requirements.txt | ib_insync, FastAPI, Uvicorn |
+| TodayWatchlist.csv | Seed only, not live configuration |
+
+| Script | Use |
+|---|---|
+| bot.sh | start/migrate/off/status/logs; detached tmux guard |
+| run_tmux.sh | Python process, env, private log |
+| gateway.sh | status/start; refuse duplicate |
+| run_gateway_tmux.sh | IBC paper 1045, Xvfb, memory scope |
+| probe.sh | start/status (requires other collectors stopped) |
+| history.sh | start/status/off separate preview; normally off |
+| deploy_v2.sh | Older deployment helper; prefer current safe pull/test/restart runbook |
+| asjr-orderflow-v1.service | Legacy systemd unit, not concurrent |
+
+Web: v1/v1.1/v1.2 HTML + corresponding bubbles JS; v2/v2.1 footprint HTML/JS; index.html + footprint.js V3 modes; futures.html uses V1.2 renderer with market default. Shared watchlist.js, timeframe.js, price-labels.js, style.css. Legacy app.js/history.js/history_index.html for earlier preview; vendor Lightweight Charts locally served. Tests: tests/test_engine.py, test_gapfill.py, test_referencefill.py, test_tickbackfill.py, test_swingprofile.py, test_watchlist.py, test_futuresfeed.py, test_futures_tick.py.
+
+## API contract
+GET /api/state?symbol=COHR&minutes=5 (1/5/15); returns status, watchlist, enabled/futures maps, selected/active/desired, contract, big_trade_min, volume_unit, age, bars, profile, levels, reference_levels, swing_profile, bubbles and coverage. GET /api/watchlist for settings; POST /api/watchlist JSON {symbol, futures} add/type update or {symbol, enabled} toggle; POST /api/select JSON {symbol}. State changes require matching Origin and JSON. No order API. Runtime config persisted outside Git.
+
+## Change procedure
+Inspect exact current source, keep stock paths unchanged where possible, add targeted tests, run syntax/test validation and document limitations. Atomic Git commit on latest expected main SHA, never force push. User deploys on VPS with safe fast-forward and restarts only if Python changed. Check code map and handoff after substantial changes.

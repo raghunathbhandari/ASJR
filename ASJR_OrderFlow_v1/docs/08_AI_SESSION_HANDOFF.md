@@ -1,0 +1,32 @@
+# 08 — AI session handoff (2026-12-04, ~21:48 UK)
+
+## Start here
+Project: private raghunathbhandari/ASJR main → ASJR_OrderFlow_v1. Baseline code `3d6bd32e01d0be624bb73b034c0b0b38376a01b8`. Read README and docs 01–09 first; inspect Git HEAD before editing. User requests concise English, practical commands, preserve working stocks, separate major UI versions. Work on this folder only. No direct VPS access assumed; Git connector can commit code/docs, operator pulls/restarts. Do not claim VPS execution without tool evidence. No background promises.
+
+## Current operator-observed state
+COHR and MES enabled, MESZ6 CME live; two active streams. V1.2 zoomed bubbles approved. Futures page added; no further styling change requested. Chart at 21:40 confirmed RTH H 7383.75/L 7278.25 match TV; keep PDH/PDL fixed today (7431.75/7315.50), separate gold RTH H/L, no hardcoded levels. Swing estimate near TV. Futures tick recovery 10/1329m at that screenshot; gradually recovering, not verified complete. Latest screenshot 21:41 23/24 large trades visible. User then asked delta calculation and six example patterns; docs 03/07 capture them.
+
+## Non-negotiable constraints
+Private read-only paper connection 4002, live client 182, history 184, no duplicate Gateway, no broker orders. Repo /root/trading/ASJR, VENV /root/trading/venv_new/bin/python, runtime outside repo /root/trading/ASJR_OrderFlow_runtime. Live 8765 loopback, demo 8766, legacy history 8767 off. SSH tunnel from PC; do not publish credentials/address/account data or raw trades. No Git push of live SQLite, no Discord prices or holdings. Existing trading bot off during pilot; legacy systemd off; message bot reload status unknown. No changing unrelated services. Check Gateway upgrade requirement before Dec 15 2026 (launcher 1045). User intends separate execution; no assumption of approved futures trading permission.
+
+## Recent commits (before documentation refresh)
+- cc7157c: merge D-1 reference chart candles.
+- 86a05889: actual OVERNIGHT contract and D-1 premarket.
+- 2074ef5f: packed labels, active candle countdown.
+- 4d449cba: Pine full-swing profile parity.
+- a37c4ac6: persistent enable/disable + stop ticker backfill.
+- 2c1c8b29: direct timeframe buttons.
+- 9b33452a: CME futures checkbox and dated contract pilot.
+- fbd83c53: subtle historical dots.
+- b9787a31: separate futures chart, thresholds, latest-session tick recovery.
+- 3d6bd32e: fixed futures PDH/PDL, separate completed RTH H/L.
+
+## Next priorities (do not automatically act)
+1. Check latest status/pending recovery via operator VPS; ensure worker continues when chart changes if both still active. No guarantee of full historical ticks; latest session only. Fix cosmetic futures Unfilled undefined if requested.
+2. Run/capture full Python regression suite; inspect any failed test before restart. JS syntax checks passed previously, real browser acceptance incomplete. No claims MNQ live, rollover, holiday or disabled-history behavior fully verified.
+3. Assess backfill empty/last-page handling, interior gaps, partial live minutes, tick coverage vs official volumes, performance/SQLite growth. Current futures scheduling may spend a long time on high-volume quote pages; do not promise completion duration.
+4. Retention design 30-day raw, permanent minute footprint/OHLCV/daily summaries, verified archive before prune is agreed but not implemented. Do not delete raw data or upload it. Consider separate DB for history.
+5. Strategy study: absorption/exhaustion and fixed reference tests, no look-ahead, no trade automation. Keep UI approved, compare reference calculations not merely labels.
+
+## Known implementation limitations
+Observed tick histogram and swing VP differ in coverage/method. Futures VP anchor not exact equity Pine anchor. POC may be half-tick midpoint. RTH 390-minute rule withholds shortened session; full CME window marked by returned end not proof interior completeness. Earlier stock reference windows mark nonempty returns; can hide gaps. Disabled view latest saved only, not arbitrary historical browser. Futures old expiry data retained but no selector. Backfill cancellation/restore and long-term memory/disk behavior not comprehensively tested. Current browser selection shared. Historical tick classification strictly earlier quote; no direct aggressor flag. No full exchange capture or order execution.
