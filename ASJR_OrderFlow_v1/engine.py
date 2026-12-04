@@ -61,11 +61,12 @@ class Flow:
     bins: dict = field(default_factory=lambda: defaultdict(lambda: dict(buy=0., sell=0., unknown=0.)))
     bubbles: deque = field(default_factory=lambda: deque(maxlen=1000))
     gaps: int = 0
+    day_fn: object = day_et
 
     def add(self, ts, price, size, side):
         if not (isfinite(price) and isfinite(size) and price > 0 and size > 0):
             return
-        day = day_et(ts)
+        day = self.day_fn(ts)
         if self.day and day < self.day:
             return
         if day != self.day:

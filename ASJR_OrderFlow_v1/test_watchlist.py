@@ -49,3 +49,16 @@ class WatchlistTest(unittest.TestCase):
             c.set_enabled("COHR",True)
             self.assertEqual(c.desired(),["COHR"])
             c.close()
+
+    def test_future_flag_existing_symbol(self):
+        from collector import read_watchlist_settings
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"TodayWatchlist.csv"
+            p.write_text("ticker\nCOHR\nMES\n")
+            c=Collector(p,Path(d)/"live",demo=True)
+            c.add_ticker("MES",True)
+            self.assertTrue(c.futures["MES"])
+            self.assertEqual(c.flow("MES").bin_cents,25)
+            c.set_enabled("MES",False)
+            self.assertEqual(read_watchlist_settings(p,True)[1],{"COHR":False,"MES":True})
+            c.close()

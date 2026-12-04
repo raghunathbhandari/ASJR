@@ -11,18 +11,20 @@ import time
 from datetime import datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from engine import Flow, classify
+from engine import Flow, classify, day_et
 from gapfill import GapFill
+from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent
 
-def read_watchlist_settings(path):
+def read_watchlist_settings(path, include_types=False):
     with Path(path).open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        if reader.fieldnames not in (["ticker"], ["ticker","enabled"]):
+        if reader.fieldnames not in (["ticker"], ["ticker","enabled"], ["ticker","enabled","futures"]):
             raise ValueError("CSV header must be ticker or ticker,enabled")
         entries = {}
+        types = {}
         for row in reader:
             symbol = row["ticker"].strip().upper()
             if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", symbol):
@@ -31,9 +33,13 @@ def read_watchlist_settings(path):
             if enabled not in ("1","0","true","false"):
                 raise ValueError("Invalid enabled flag for "+symbol)
             entries.setdefault(symbol,enabled in ("1","true"))
+            flag=row.get("futures","0").strip().lower()
+            if flag not in ("0","1","true","false"):
+                raise ValueError("Invalid futures flag for "+symbol)
+            types.setdefault(symbol,flag in ("1","true"))
     if not 1 <= len(entries) <= 5:
         raise ValueError("Watchlist must contain 1–5 distinct tickers")
-    return entries
+    return (entries,types) if include_types else entries
 
 def read_watchlist(path):
     return list(read_watchlist_settings(path))
@@ -51,7 +57,7 @@ class Collector:
         self.run_id = time.time_ns()
         self.demo = demo
         self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db)
-        self.enabled = read_watchlist_settings(self.path)
+        self.enabled,self.futures = read_watchlist_settings(self.path,True)
         self.watchlist = list(self.enabled)
         self.selected = next((s for s in self.watchlist if self.enabled[s]),self.watchlist[0])
         self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
@@ -62,6 +68,10 @@ class Collector:
         if self.bin_cents <= 0 or not math.isfinite(self.big_size) or self.big_size <= 0:
             raise ValueError("Invalid profile bin or Big Trade threshold")
         self.flows = {}
+        self.future_fill=FuturesFill(self.db)
+        self.future_keys={s:info[0] for s in self.watchlist if self.futures.get(s) and (info:=self.future_fill.info(s))}
+        self.future_resolved_day={}
+
         self.quotes = {}
         self.last_trade = {}
         self.active = {}
@@ -73,26 +83,34 @@ class Collector:
         self.watch_error = ""
         self.ib = None
 
+    def storage_key(self,s):
+        return self.future_keys.get(s,"FUT:"+s+":unresolved") if self.futures.get(s) else s
+
     def flow(self, s):
         if s not in self.flows:
-            flow = Flow(self.bin_cents,self.big_size)
+            is_future=self.futures.get(s,False)
+            key=self.storage_key(s)
+            flow = Flow(25 if is_future else self.bin_cents,self.big_size,day_fn=trade_day if is_future else day_et)
             if not self.demo:
                 # Restore previous captured trades, not quotes or freshness.
                 # raw() inserts before flow().add(); exclude this process's rows.
                 et = ZoneInfo("America/New_York")
                 today = datetime.now(et).date()
+                last=None
                 if not self.enabled.get(s,False):
                     # Disabled symbols can be viewed after midnight/restart.
-                    last=self.db.execute("SELECT max(ts) FROM ticks WHERE symbol=? AND kind='trade'",(s,)).fetchone()[0]
+                    last=self.db.execute("SELECT max(ts) FROM ticks WHERE symbol=? AND kind='trade'",(key,)).fetchone()[0]
                     if last is not None:
                         today=datetime.fromtimestamp(last,et).date()
                 start = int(datetime.combine(today, day_time.min, et).timestamp())
                 stop = int(datetime.combine(today + timedelta(days=1), day_time.min, et).timestamp())
+                if is_future:
+                    start,stop=bounds(trade_day(last if last is not None else int(time.time())))
                 runs = set()
                 for run, ts, price, size, side in self.db.execute(
                     "SELECT run_id,ts,price,size,side FROM ticks WHERE symbol=? AND kind='trade' "
                     "AND ts>=? AND ts<? AND run_id<>? ORDER BY ts,id",
-                    (s,start,stop,self.run_id)):
+                    (key,start,stop,self.run_id)):
                     flow.add(ts,price,size,side if side in ("buy","sell","unknown") else "unknown")
                     runs.add(run)
                 flow.gaps = len(runs)
@@ -106,14 +124,14 @@ class Collector:
         return [s for s in ordered if self.enabled.get(s,False)][:self.limit]
 
     def watchlist_state(self):
-        return dict(watchlist=self.watchlist,enabled=self.enabled.copy(),selected=self.selected,
+        return dict(watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),selected=self.selected,
                     desired=self.desired(),active=list(self.active),limit=self.limit)
 
     def reload(self):
         try:
-            settings=read_watchlist_settings(self.path)
-            if settings!=self.enabled:
-                self.apply_watchlist(settings)
+            settings,types=read_watchlist_settings(self.path,True)
+            if settings!=self.enabled or types!=self.futures:
+                self.apply_watchlist(settings,types)
             self.watch_error = ""
         except (OSError, ValueError, AttributeError) as exc:
             self.watch_error = str(exc)[:200] # retain previous valid list
@@ -123,8 +141,18 @@ class Collector:
             raise ValueError("Symbol not in Today's Watchlist")
         self.selected = s
 
-    def apply_watchlist(self,settings):
+    def apply_watchlist(self,settings,types=None):
         before=self.enabled
+        types=dict(self.futures if types is None else types)
+        for s in settings:
+            if types.get(s,False)!=self.futures.get(s,False):
+                if s in self.active:self.cancel(s)
+                if self.gapfill:self.gapfill.cancel_symbol(s)
+                self.flows.pop(s,None);self.failed.pop(s,None);self.errors.pop(s,None);self.requested.pop(s,None)
+                self.future_keys.pop(s,None);self.future_resolved_day.pop(s,None)
+                info=self.future_fill.info(s) if types.get(s) else None
+                if info:self.future_keys[s]=info[0]
+        self.futures=types
         self.enabled=dict(settings)
         self.watchlist=list(settings)
         if self.selected not in settings:
@@ -136,45 +164,47 @@ class Collector:
                 LOG.info("WATCHLIST | %s | DISABLED",s)
         self.watch_error=""
 
-    def save_watchlist(self,settings):
+    def save_watchlist(self,settings,types=None):
+        types=self.futures if types is None else types
         tmp=None
         try:
             with tempfile.NamedTemporaryFile(mode="w",newline="",encoding="utf-8",
                     dir=self.path.parent,prefix=".watchlist-",delete=False) as f:
                 tmp=Path(f.name)
                 w=csv.writer(f,lineterminator="\n")
-                w.writerow(["ticker","enabled"])
-                w.writerows([[s,int(enabled)] for s,enabled in settings.items()])
+                w.writerow(["ticker","enabled","futures"])
+                w.writerows([[s,int(enabled),int(types.get(s,False))] for s,enabled in settings.items()])
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp,self.path)
             tmp=None
         finally:
             if tmp is not None:tmp.unlink(missing_ok=True)
-        self.apply_watchlist(settings)
+        self.apply_watchlist(settings,types)
 
-    def add_ticker(self,symbol):
+    def add_ticker(self,symbol,futures=False):
         s=symbol.strip().upper()
         if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}",s):
             raise ValueError("Enter one US ticker, e.g. COHR")
-        settings=read_watchlist_settings(self.path)
+        if type(futures) is not bool or (futures and s not in ROOTS):
+            raise ValueError("Futures pilot supports MES and MNQ only")
+        settings,types=read_watchlist_settings(self.path,True)
         if s not in settings:
             if len(settings)>=5:
                 raise ValueError("Watchlist is full (maximum 5 tickers)")
             settings[s]=True
-            self.save_watchlist(settings)
-        else:
-            self.apply_watchlist(settings)
+        types[s]=futures
+        self.save_watchlist(settings,types)
         self.selected=s
         return self.watchlist
 
     def set_enabled(self,symbol,enabled):
         s=symbol.strip().upper()
-        settings=read_watchlist_settings(self.path)
+        settings,types=read_watchlist_settings(self.path,True)
         if s not in settings or type(enabled) is not bool:
             raise ValueError("Saved ticker and boolean enabled flag required")
         settings[s]=enabled
-        self.save_watchlist(settings)
+        self.save_watchlist(settings,types)
         LOG.info("WATCHLIST | %s | %s",s,"ENABLED" if enabled else "DISABLED")
         return self.watchlist_state()
 
@@ -194,7 +224,7 @@ class Collector:
     def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
             bid_size=None, ask_size=None, side=None, exchange="", conditions=""):
         self.db.execute("INSERT INTO ticks(run_id,symbol,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (self.run_id,s,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions))
+                        (self.run_id,self.storage_key(s),kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions))
 
     def quote(self,s,ts,bid,ask,bs,az):
         if not all(math.isfinite(x) for x in (bid,ask,bs,az)):
@@ -218,7 +248,7 @@ class Collector:
         from ib_insync.objects import TickByTickAllLast, TickByTickBidAsk
         for t in tickers:
             s = t.contract.symbol
-            if s not in self.active or not self.enabled.get(s,False):
+            if s not in self.active or not self.enabled.get(s,False) or t.contract.conId!=self.active[s][0].conId:
                 continue
             for tick in t.tickByTicks:
                 ts = int(tick.time.timestamp())
@@ -259,7 +289,8 @@ class Collector:
         from ib_insync import Stock
         desired = self.desired()
         for s in list(self.active):
-            if s not in desired or s in self.failed:
+            if s not in desired or s in self.failed or (self.futures.get(s) and self.future_resolved_day.get(s)!=day_et(time.time())):
+                if self.gapfill:self.gapfill.cancel_symbol(s)
                 self.cancel(s)
         for s in desired:
             now = time.monotonic()
@@ -271,13 +302,30 @@ class Collector:
             if now-self.requested.get(s,-10000)<16:
                 continue
             if s not in self.active:
-                contracts = await asyncio.wait_for(self.ib.qualifyContractsAsync(Stock(s,"SMART","USD")),10)
+                is_future=self.futures.get(s,False)
+                try:
+                    if is_future:
+                        if s not in ROOTS:raise ValueError("Unsupported futures root")
+                        future=await resolve(self.ib,s)
+                        contracts=[future] if future else []
+                    else:
+                        contracts=await asyncio.wait_for(self.ib.qualifyContractsAsync(Stock(s,"SMART","USD")),10)
+                except Exception as exc:
+                    self.errors[s]="Contract resolution: "+type(exc).__name__
+                    self.failed[s]=now
+                    continue
                 if not contracts:
                     self.errors[s]="Contract qualification failed"
                     self.failed[s]=now
                     continue
-                if s not in self.desired():
+                if s not in self.desired() or is_future!=self.futures.get(s,False):
                     continue
+                if is_future:
+                    key=self.future_fill.register(s,contracts[0])
+                    if self.future_keys.get(s)!=key:self.flows.pop(s,None)
+                    self.future_keys[s]=key
+                    self.future_resolved_day[s]=day_et(time.time())
+                    LOG.info("FUTURES | %s | contract=%s expiry=%s",s,contracts[0].localSymbol,contracts[0].lastTradeDateOrContractMonth)
                 self.active[s]=(contracts[0],[])
                 self.errors.pop(s,None)
             contract,kinds=self.active[s]
@@ -374,11 +422,13 @@ class Collector:
         else:
             status="WAITING / STALE"
         flow=self.flow(s)
+        is_future=self.futures.get(s,False)
+        info=self.future_fill.info(s) if is_future else None
         asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
-        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),selected=self.selected,active=active,
+        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
                     age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
-                    **(self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
+                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):
         self.db.commit()

@@ -85,7 +85,7 @@ def make_app(watchlist, runtime, demo):
                 if type(payload["enabled"]) is not bool:
                     raise ValueError("Enabled must be true or false")
                 return c.set_enabled(payload["symbol"],payload["enabled"])
-            c.add_ticker(payload["symbol"])
+            c.add_ticker(payload["symbol"],payload.get("futures",False))
         except ValueError as exc:
             raise HTTPException(400,str(exc))
         except OSError:

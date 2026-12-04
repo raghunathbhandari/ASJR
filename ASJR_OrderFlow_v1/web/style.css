@@ -18,3 +18,5 @@
 .ticker-entry strong{font-size:14px!important}.ticker-entry span{font-size:11px}.ticker-on,.ticker-enable{color:#6bc49c}.ticker-off{color:#92999e}.ticker-disable{color:#d0a1a1}.ticker-entry button{font-size:12px;padding:6px 8px}
 
 .timeframe-control{display:inline-flex;align-items:center;gap:4px}.timeframe-control button{min-width:40px;padding:7px 10px;font-weight:500;font-variant-numeric:tabular-nums;color:#a4abb2;background:#181b1e;border:1px solid #353b41}.timeframe-control button[aria-pressed="true"]{background:#293c52;color:#e3ebf5;border-color:#577ba8}.timeframe-control button:hover{border-color:#75899e}.timeframe-control button:focus-visible{outline:2px solid #8eb9f1;outline-offset:2px}
+
+.future-check{display:flex;align-items:center;gap:8px;font-size:13px;color:#c4c8cc}.future-check input{accent-color:#577ba8;width:16px;height:16px}

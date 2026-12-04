@@ -9,7 +9,7 @@
   state=data;list.replaceChildren();
   for(const symbol of data.watchlist){
    const row=document.createElement("div");row.className="ticker-entry";
-   const name=document.createElement("strong");name.textContent=symbol;
+   const name=document.createElement("strong");name.textContent=symbol+(data.futures?.[symbol]?" · FUT":"");
    const flag=document.createElement("span");const enabled=data.enabled?.[symbol]!==false;
    flag.className=enabled?"ticker-on":"ticker-off";
    flag.textContent=enabled?(data.desired.includes(symbol)?"Enabled":"Enabled · queued"):"Disabled";
@@ -20,7 +20,7 @@
    row.append(name,flag,button);list.append(row);
   }
  }
- function locked(value){pending=value;save.disabled=value;close.disabled=value;input.disabled=value;if(state)render(state);}
+ function locked(value){pending=value;save.disabled=value;close.disabled=value;input.disabled=value;by("isFuture").disabled=value;if(state)render(state);}
  async function update(payload){
   if(pending)return;
   locked(true);message.textContent="Saving…";
@@ -34,7 +34,7 @@
     chosen=data.selected;latest=null;
     if(series){series.setData([]);lines.forEach(l=>series.removePriceLine(l));lines=[];}
     overlay.getContext("2d").clearRect(0,0,overlay.width,overlay.height);
-    input.value="";
+    input.value="";by("isFuture").checked=false;
    }
    const sel=by("ticker");sel.replaceChildren(...data.watchlist.map(v=>new Option(v,v)));sel.value=chosen||data.selected;
    refresh();message.textContent="Saved";
@@ -56,6 +56,6 @@
   e.preventDefault();
   const symbol=input.value.trim().toUpperCase();
   if(!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)){message.textContent="Enter one US ticker, e.g. COHR";return;}
-  update({symbol});
+  update({symbol,futures:by("isFuture").checked});
  });
 })();

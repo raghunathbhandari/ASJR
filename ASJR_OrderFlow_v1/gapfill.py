@@ -116,18 +116,21 @@ class GapFill:
                         or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
                     continue
                 flow=collector.flow(symbol)
-                recovered=self.rows(symbol,flow.day)
-                wanted=missing_minutes(flow,recovered)
+                is_future=collector.futures.get(symbol,False)
+                future_key=collector.storage_key(symbol)
+                future_job=collector.future_fill.next_job(future_key) if is_future else None
+                recovered={} if is_future else self.rows(symbol,flow.day)
+                wanted=set() if is_future else missing_minutes(flow,recovered)
                 now=time.monotonic()
                 candle_due=bool(wanted) and now-self.last_attempt.get(symbol,-1e9)>=300
-                refjob=self.reference.next_job(symbol)
+                refjob=None if is_future else self.reference.next_job(symbol)
                 job=None
-                if self.tickfill:
+                if self.tickfill and not is_future:
                     starts=self.tickfill.schedule(symbol,flow,recovered)
                     self.tickfill.build(symbol,flow,starts)
                     if not candle_due and refjob is None:
                         job=self.tickfill.next_job(symbol,flow,recovered)
-                if not candle_due and refjob is None and job is None:
+                if not candle_due and refjob is None and job is None and future_job is None:
                     continue
                 if candle_due:
                     self.last_attempt[symbol]=now
@@ -142,7 +145,9 @@ class GapFill:
                             timeout=10,readonly=True)
                         if not collector.enabled.get(symbol,False):
                             return
-                        if candle_due:
+                        if is_future:
+                            await collector.future_fill.recover(historical,contract,future_key,future_job)
+                        elif candle_due:
                             # OHLCV has priority; no concurrent history requests.
                             end=max(wanted)+60
                             span=end-min(wanted)
