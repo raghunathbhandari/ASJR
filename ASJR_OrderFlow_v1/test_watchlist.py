@@ -25,3 +25,27 @@ class WatchlistTest(unittest.TestCase):
             c=Collector(p,Path(d)/"live",demo=True)
             self.assertIn("COIN",c.watchlist)
             c.close()
+
+    def test_disable_persists_and_does_not_subscribe(self):
+        import time
+        from collector import read_watchlist_settings
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"TodayWatchlist.csv"
+            p.write_text("ticker\nCOHR\nCOIN\n")
+            c=Collector(p,Path(d)/"live",demo=True)
+            c.trade("COHR",int(time.time()),100,600)
+            c.set_enabled("COHR",False)
+            self.assertEqual(c.desired(),["COIN"])
+            c.select("COHR")
+            self.assertEqual(c.desired(),["COIN"])
+            self.assertEqual(c.snapshot("COHR",5)["status"],"DISABLED")
+            self.assertEqual(c.snapshot("COHR",5)["trades"],1)
+            c.set_enabled("COIN",False)
+            self.assertEqual(c.desired(),[])
+            c.close()
+            c=Collector(p,Path(d)/"live",demo=True)
+            self.assertEqual(c.desired(),[])
+            self.assertEqual(read_watchlist_settings(p),{"COHR":False,"COIN":False})
+            c.set_enabled("COHR",True)
+            self.assertEqual(c.desired(),["COHR"])
+            c.close()

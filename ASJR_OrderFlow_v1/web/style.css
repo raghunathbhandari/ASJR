@@ -12,3 +12,7 @@
 #tickerMessage{color:#e39898;font-size:13px;margin:0;min-height:16px}
 .ticker-actions{display:flex;justify-content:flex-end;gap:8px}
 #saveTicker{color:#6bc49c;border-color:#426a56}
+
+#tickerEntries{display:grid;gap:7px;margin-bottom:8px}
+.ticker-entry{display:grid;grid-template-columns:minmax(48px,1fr) minmax(80px,1.4fr) auto;align-items:center;gap:6px;border-bottom:1px solid #303437;padding:6px 0}
+.ticker-entry strong{font-size:14px!important}.ticker-entry span{font-size:11px}.ticker-on,.ticker-enable{color:#6bc49c}.ticker-off{color:#92999e}.ticker-disable{color:#d0a1a1}.ticker-entry button{font-size:12px;padding:6px 8px}

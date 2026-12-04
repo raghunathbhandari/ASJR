@@ -17,21 +17,26 @@ from gapfill import GapFill
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent
 
-def read_watchlist(path):
+def read_watchlist_settings(path):
     with Path(path).open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        if reader.fieldnames != ["ticker"]:
-            raise ValueError("CSV header must be ticker")
-        names = []
+        if reader.fieldnames not in (["ticker"], ["ticker","enabled"]):
+            raise ValueError("CSV header must be ticker or ticker,enabled")
+        entries = {}
         for row in reader:
             symbol = row["ticker"].strip().upper()
             if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", symbol):
                 raise ValueError("Invalid US ticker: " + symbol)
-            if symbol not in names:
-                names.append(symbol)
-    if not 1 <= len(names) <= 5:
+            enabled = row.get("enabled","1").strip().lower()
+            if enabled not in ("1","0","true","false"):
+                raise ValueError("Invalid enabled flag for "+symbol)
+            entries.setdefault(symbol,enabled in ("1","true"))
+    if not 1 <= len(entries) <= 5:
         raise ValueError("Watchlist must contain 1–5 distinct tickers")
-    return names
+    return entries
+
+def read_watchlist(path):
+    return list(read_watchlist_settings(path))
 
 class Collector:
     def __init__(self, watchlist, runtime, demo=False):
@@ -46,8 +51,9 @@ class Collector:
         self.run_id = time.time_ns()
         self.demo = demo
         self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db)
-        self.watchlist = read_watchlist(self.path)
-        self.selected = self.watchlist[0]
+        self.enabled = read_watchlist_settings(self.path)
+        self.watchlist = list(self.enabled)
+        self.selected = next((s for s in self.watchlist if self.enabled[s]),self.watchlist[0])
         self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
         if not 1 <= self.limit <= 2:
             raise ValueError("OF_ACTIVE_LIMIT must be 1 or 2 for V1")
@@ -75,6 +81,11 @@ class Collector:
                 # raw() inserts before flow().add(); exclude this process's rows.
                 et = ZoneInfo("America/New_York")
                 today = datetime.now(et).date()
+                if not self.enabled.get(s,False):
+                    # Disabled symbols can be viewed after midnight/restart.
+                    last=self.db.execute("SELECT max(ts) FROM ticks WHERE symbol=? AND kind='trade'",(s,)).fetchone()[0]
+                    if last is not None:
+                        today=datetime.fromtimestamp(last,et).date()
                 start = int(datetime.combine(today, day_time.min, et).timestamp())
                 stop = int(datetime.combine(today + timedelta(days=1), day_time.min, et).timestamp())
                 runs = set()
@@ -91,15 +102,18 @@ class Collector:
         return self.flows[s]
 
     def desired(self):
-        return ([self.selected] + [s for s in self.watchlist if s != self.selected])[:self.limit]
+        ordered=[self.selected]+[s for s in self.watchlist if s!=self.selected]
+        return [s for s in ordered if self.enabled.get(s,False)][:self.limit]
+
+    def watchlist_state(self):
+        return dict(watchlist=self.watchlist,enabled=self.enabled.copy(),selected=self.selected,
+                    desired=self.desired(),active=list(self.active),limit=self.limit)
 
     def reload(self):
         try:
-            names = read_watchlist(self.path)
-            if names != self.watchlist:
-                self.watchlist = names
-                if self.selected not in names:
-                    self.selected = names[0]
+            settings=read_watchlist_settings(self.path)
+            if settings!=self.enabled:
+                self.apply_watchlist(settings)
             self.watch_error = ""
         except (OSError, ValueError, AttributeError) as exc:
             self.watch_error = str(exc)[:200] # retain previous valid list
@@ -109,35 +123,73 @@ class Collector:
             raise ValueError("Symbol not in Today's Watchlist")
         self.selected = s
 
-    def add_ticker(self, symbol):
-        """Atomically update the local CSV; select the requested ticker."""
-        s = symbol.strip().upper()
-        if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", s):
+    def apply_watchlist(self,settings):
+        before=self.enabled
+        self.enabled=dict(settings)
+        self.watchlist=list(settings)
+        if self.selected not in settings:
+            self.selected=next((s for s in settings if settings[s]),self.watchlist[0])
+        for s in before:
+            if before[s] and not settings.get(s,False):
+                if s in self.active:self.cancel(s)
+                if self.gapfill:self.gapfill.cancel_symbol(s)
+                LOG.info("WATCHLIST | %s | DISABLED",s)
+        self.watch_error=""
+
+    def save_watchlist(self,settings):
+        tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w",newline="",encoding="utf-8",
+                    dir=self.path.parent,prefix=".watchlist-",delete=False) as f:
+                tmp=Path(f.name)
+                w=csv.writer(f,lineterminator="\n")
+                w.writerow(["ticker","enabled"])
+                w.writerows([[s,int(enabled)] for s,enabled in settings.items()])
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp,self.path)
+            tmp=None
+        finally:
+            if tmp is not None:tmp.unlink(missing_ok=True)
+        self.apply_watchlist(settings)
+
+    def add_ticker(self,symbol):
+        s=symbol.strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}",s):
             raise ValueError("Enter one US ticker, e.g. COHR")
-        names = read_watchlist(self.path)
-        if s not in names:
-            if len(names) >= 5:
+        settings=read_watchlist_settings(self.path)
+        if s not in settings:
+            if len(settings)>=5:
                 raise ValueError("Watchlist is full (maximum 5 tickers)")
-            names.append(s)
-            tmp = None
-            try:
-                with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8",
-                        dir=self.path.parent, prefix=".watchlist-", delete=False) as f:
-                    tmp = Path(f.name)
-                    w = csv.writer(f, lineterminator="\n")
-                    w.writerow(["ticker"])
-                    w.writerows([[name] for name in names])
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, self.path)
-                tmp = None
-            finally:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
-        self.watchlist = names
-        self.selected = s
-        self.watch_error = ""
-        return names
+            settings[s]=True
+            self.save_watchlist(settings)
+        else:
+            self.apply_watchlist(settings)
+        self.selected=s
+        return self.watchlist
+
+    def set_enabled(self,symbol,enabled):
+        s=symbol.strip().upper()
+        settings=read_watchlist_settings(self.path)
+        if s not in settings or type(enabled) is not bool:
+            raise ValueError("Saved ticker and boolean enabled flag required")
+        settings[s]=enabled
+        self.save_watchlist(settings)
+        LOG.info("WATCHLIST | %s | %s",s,"ENABLED" if enabled else "DISABLED")
+        return self.watchlist_state()
+
+    def saved_asof(self,s,flow):
+        """Anchor disabled charts to their latest stored trading date, not tomorrow."""
+        et=ZoneInfo("America/New_York")
+        now=int(time.time())
+        days=[flow.day] if flow.day else []
+        if self.gapfill:
+            d=self.db.execute("SELECT max(target_day) FROM reference_sessions WHERE symbol=?",(s,)).fetchone()[0]
+            if d:days.append(d)
+        if not days:return now
+        day=datetime.fromisoformat(max(days)).date()
+        end=int(datetime.combine(day+timedelta(days=1),day_time.min,et).timestamp())-1
+        return min(now,end)
 
     def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
             bid_size=None, ask_size=None, side=None, exchange="", conditions=""):
@@ -166,7 +218,7 @@ class Collector:
         from ib_insync.objects import TickByTickAllLast, TickByTickBidAsk
         for t in tickers:
             s = t.contract.symbol
-            if s not in self.active:
+            if s not in self.active or not self.enabled.get(s,False):
                 continue
             for tick in t.tickByTicks:
                 ts = int(tick.time.timestamp())
@@ -305,7 +357,9 @@ class Collector:
         last=self.last_trade.get(s)
         age=None if last is None else round(now-last,1)
         fresh_quote=quote is not None and now-quote[3]<=15
-        if self.demo:
+        if not self.enabled.get(s,False):
+            status="DISABLED"
+        elif self.demo:
             status="DEMO" if s in active else "PAUSED"
         elif self.state!="CONNECTED":
             status=self.state
@@ -319,10 +373,12 @@ class Collector:
             status="RECEIVING"
         else:
             status="WAITING / STALE"
-        return dict(symbol=s,watchlist=self.watchlist,selected=self.selected,active=active,
+        flow=self.flow(s)
+        asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
+        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
                     age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
-                    **(self.gapfill.snapshot(s,self.flow(s),minutes) if self.gapfill else self.flow(s).snapshot(minutes)))
+                    **(self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):
         self.db.commit()

@@ -62,6 +62,8 @@ class GapFill:
         self.db.commit()
         self.cache={}
         self.last_attempt={}
+        self.running_symbol=None
+        self.running_task=None
         self.reference=ReferenceFill(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
 
@@ -100,13 +102,18 @@ class GapFill:
         self.cache.pop((symbol,flow.day),None)
         return len(rows)
 
+    def cancel_symbol(self,symbol):
+        if self.running_symbol==symbol and self.running_task and not self.running_task.done():
+            self.running_task.cancel()
+
     async def run(self,collector):
         # A separate async task and on-demand API client isolate historical
         # errors from the live subscription. No additional broker login.
         from ib_insync import IB
         while True:
             for symbol,(contract,kinds) in list(collector.active.items()):
-                if collector.state!="CONNECTED" or not kinds or symbol in collector.errors:
+                if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
+                        or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
                     continue
                 flow=collector.flow(symbol)
                 recovered=self.rows(symbol,flow.day)
@@ -124,52 +131,63 @@ class GapFill:
                     continue
                 if candle_due:
                     self.last_attempt[symbol]=now
-                historical=IB()
-                historical.RaiseRequestErrors=True
+                async def recover_one():
+                    historical=IB()
+                    historical.RaiseRequestErrors=True
+                    try:
+                        await historical.connectAsync(
+                            os.getenv("OF_IB_HOST","127.0.0.1"),
+                            int(os.getenv("OF_IB_PORT","4002")),
+                            clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
+                            timeout=10,readonly=True)
+                        if not collector.enabled.get(symbol,False):
+                            return
+                        if candle_due:
+                            # OHLCV has priority; no concurrent history requests.
+                            end=max(wanted)+60
+                            span=end-min(wanted)
+                            duration="1 D" if span>3600 else "3600 S"
+                            bars=await historical.reqHistoricalDataAsync(
+                                contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
+                                durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
+                                useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
+                            if collector.enabled.get(symbol,False) and collector.flows.get(symbol) is flow:
+                                n=self.store(symbol,flow,bars)
+                                LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                        elif refjob is not None:
+                            await self.reference.recover(historical,contract,symbol,refjob)
+                        elif job is not None:
+                            await self.tickfill.one_page(historical,contract,job)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        LOG.warning("GAPFILL | %s | request failed: %s",symbol,type(exc).__name__)
+                    finally:
+                        historical.disconnect()
+                self.running_symbol=symbol
+                self.running_task=asyncio.create_task(recover_one())
                 try:
-                    await historical.connectAsync(
-                        os.getenv("OF_IB_HOST","127.0.0.1"),
-                        int(os.getenv("OF_IB_PORT","4002")),
-                        clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
-                        timeout=10,readonly=True)
-                    if candle_due:
-                        # OHLCV has priority; no concurrent history requests.
-                        end=max(wanted)+60
-                        span=end-min(wanted)
-                        duration="1 D" if span>3600 else "3600 S"
-                        bars=await historical.reqHistoricalDataAsync(
-                            contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
-                            durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
-                            useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
-                        if collector.flows.get(symbol) is flow:
-                            n=self.store(symbol,flow,bars)
-                            LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
-                    elif refjob is not None:
-                        await self.reference.recover(historical,contract,symbol,refjob)
-                    elif job is not None:
-                        await self.tickfill.one_page(historical,contract,job)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    LOG.warning("GAPFILL | %s | request failed: %s",symbol,type(exc).__name__)
+                    # Cancelling a disabled ticker must not stop the parent worker.
+                    await asyncio.gather(self.running_task,return_exceptions=True)
                 finally:
-                    historical.disconnect()
+                    self.running_symbol=None
+                    self.running_task=None
                 await asyncio.sleep(15)
             await asyncio.sleep(5)
 
-    def snapshot(self,symbol,flow,minutes):
+    def snapshot(self,symbol,flow,minutes,now=None):
         recovered=self.rows(symbol,flow.day)
-        s=merge_snapshot(flow,recovered,minutes)
+        s=merge_snapshot(flow,recovered,minutes,now)
         if self.tickfill:
             s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
-        s.update(self.reference.snapshot(symbol,flow.bin_cents))
+        s.update(self.reference.snapshot(symbol,flow.bin_cents,now))
         # Keep PDH/PDL/OVH/OVL; never expose stale D-1-only estimates as swing levels.
         refs={k:v for k,v in s["reference_levels"].items() if not k.endswith("_est")}
-        swing=self.reference.swing_profile(symbol,flow,recovered,minutes)
+        swing=self.reference.swing_profile(symbol,flow,recovered,minutes,now)
         s["swing_profile"]=swing
         s["reference_levels"]=refs
         if swing:
             refs.update({k+"_est":swing[k] for k in ("poc","vah","val")})
         s["reference_status"]=s["reference_status"].replace("VP estimate: minute WAP",
             "VP estimate: full swing, 100 rows, 70% VA")
-        return merge_chart_history(s,self.reference.chart_history(symbol,minutes))
+        return merge_chart_history(s,self.reference.chart_history(symbol,minutes,now))

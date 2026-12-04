@@ -62,6 +62,10 @@ def make_app(watchlist, runtime, demo):
         except ValueError as exc:
             raise HTTPException(400,str(exc))
         return {"selected":c.selected,"desired":c.desired()}
+    @app.get("/api/watchlist")
+    async def get_watchlist(request:Request):
+        return request.app.state.collector.watchlist_state()
+
     @app.post("/api/watchlist")
     async def add_watchlist_ticker(request:Request):
         expected="http://"+request.headers.get("host","")
@@ -77,13 +81,17 @@ def make_app(watchlist, runtime, demo):
             raise HTTPException(400,"Ticker required")
         c=request.app.state.collector
         try:
-            names=c.add_ticker(payload["symbol"])
+            if "enabled" in payload:
+                if type(payload["enabled"]) is not bool:
+                    raise ValueError("Enabled must be true or false")
+                return c.set_enabled(payload["symbol"],payload["enabled"])
+            c.add_ticker(payload["symbol"])
         except ValueError as exc:
             raise HTTPException(400,str(exc))
         except OSError:
             logging.getLogger("orderflow").exception("Watchlist write failed")
             raise HTTPException(500,"Could not save watchlist")
-        return {"selected":c.selected,"watchlist":names,"desired":c.desired()}
+        return c.watchlist_state()
 
     return app
 
