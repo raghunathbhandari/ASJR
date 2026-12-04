@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-04T09:34:17.133589+00:00",
+  "exit_code": 0,
+  "id": "research-1796376424005",
+  "operation": "yahoo_range_download",
+  "started_utc": "2026-12-04T09:33:55.802355+00:00",
+  "status": "SUCCESS",
+  "stderr_tail": "",
+  "stdout_tail": "{\"status\": \"SUCCESS\", \"ticker\": \"ARCT\", \"rows\": 1602, \"file\": \"three_candle/data/yahoo_bridge/research-1796376424005/ARCT_2026-11-04_2026-12-04_5min_UTC.csv\"}\n"
+}
