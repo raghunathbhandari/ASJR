@@ -1,0 +1,261 @@
+"""Independent, read-only IBKR collector. Raw data stays outside Git."""
+import asyncio
+import csv
+import logging
+import math
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from engine import Flow, classify
+
+LOG = logging.getLogger("orderflow")
+ROOT = Path(__file__).resolve().parent
+
+def read_watchlist(path):
+    with Path(path).open(newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames != ["ticker"]:
+            raise ValueError("CSV header must be ticker")
+        names = []
+        for row in reader:
+            symbol = row["ticker"].strip().upper()
+            if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", symbol):
+                raise ValueError("Invalid US ticker: " + symbol)
+            if symbol not in names:
+                names.append(symbol)
+    if not 1 <= len(names) <= 5:
+        raise ValueError("Watchlist must contain 1–5 distinct tickers")
+    return names
+
+class Collector:
+    def __init__(self, watchlist, runtime, demo=False):
+        self.path = Path(watchlist)
+        self.runtime = Path(runtime)
+        self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.db = sqlite3.connect(self.runtime / "ticks.sqlite")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY, run_id INTEGER, symbol TEXT, kind TEXT, ts INTEGER, received REAL, price REAL, size REAL, bid REAL, ask REAL, bid_size REAL, ask_size REAL, side TEXT, exchange TEXT, conditions TEXT)")
+        self.db.commit()
+        self.run_id = time.time_ns()
+        self.demo = demo
+        self.watchlist = read_watchlist(self.path)
+        self.selected = self.watchlist[0]
+        self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
+        if not 1 <= self.limit <= 2:
+            raise ValueError("OF_ACTIVE_LIMIT must be 1 or 2 for V1")
+        self.bin_cents = int(os.getenv("OF_BIN_CENTS","10"))
+        self.big_size = float(os.getenv("OF_BIG_SHARES","500"))
+        if self.bin_cents <= 0 or not math.isfinite(self.big_size) or self.big_size <= 0:
+            raise ValueError("Invalid profile bin or Big Trade threshold")
+        self.flows = {}
+        self.quotes = {}
+        self.last_trade = {}
+        self.active = {}
+        self.requested = {}
+        self.failed = {}
+        self.errors = {}
+        self.state = "STARTING"
+        self.watch_error = ""
+        self.ib = None
+
+    def flow(self, s):
+        if s not in self.flows:
+            self.flows[s] = Flow(self.bin_cents,self.big_size)
+        return self.flows[s]
+
+    def desired(self):
+        return ([self.selected] + [s for s in self.watchlist if s != self.selected])[:self.limit]
+
+    def reload(self):
+        try:
+            names = read_watchlist(self.path)
+            if names != self.watchlist:
+                self.watchlist = names
+                if self.selected not in names:
+                    self.selected = names[0]
+            self.watch_error = ""
+        except (OSError, ValueError, AttributeError) as exc:
+            self.watch_error = str(exc)[:200] # retain previous valid list
+
+    def select(self,s):
+        if s not in self.watchlist:
+            raise ValueError("Symbol not in Today's Watchlist")
+        self.selected = s
+
+    def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
+            bid_size=None, ask_size=None, side=None, exchange="", conditions=""):
+        self.db.execute("INSERT INTO ticks(run_id,symbol,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (self.run_id,s,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions))
+
+    def quote(self,s,ts,bid,ask,bs,az):
+        if not all(math.isfinite(x) for x in (bid,ask,bs,az)):
+            return
+        now = time.time()
+        self.quotes[s] = (ts,bid,ask,time.monotonic())
+        self.raw(s,"quote",ts,now,bid=bid,ask=ask,bid_size=bs,ask_size=az)
+
+    def trade(self,s,ts,price,size,exchange="",conditions=""):
+        if not (math.isfinite(price) and math.isfinite(size) and price>0 and size>0):
+            return
+        q = self.quotes.get(s)
+        side = "unknown"
+        if q and 0 <= ts-q[0] <= 2:
+            side = classify(price,q[1],q[2],time.monotonic()-q[3])
+        self.raw(s,"trade",ts,time.time(),price,size,side=side,exchange=exchange,conditions=conditions)
+        self.flow(s).add(ts,price,size,side)
+        self.last_trade[s] = time.monotonic()
+
+    def on_ticks(self,tickers):
+        from ib_insync.objects import TickByTickAllLast, TickByTickBidAsk
+        for t in tickers:
+            s = t.contract.symbol
+            if s not in self.active:
+                continue
+            for tick in t.tickByTicks:
+                ts = int(tick.time.timestamp())
+                if isinstance(tick,TickByTickBidAsk):
+                    self.quote(s,ts,float(tick.bidPrice),float(tick.askPrice),float(tick.bidSize),float(tick.askSize))
+                elif isinstance(tick,TickByTickAllLast):
+                    # Preserve the received print and its exchange/condition; no MBO inference.
+                    self.trade(s,ts,float(tick.price),float(tick.size),tick.exchange,tick.specialConditions)
+
+    def on_error(self,req_id,code,msg,contract):
+        LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
+        if contract and getattr(contract,"symbol",None) in self.watchlist:
+            if code in (101, 162, 200, 354, 420, 10089, 10167, 10186, 10189, 10197):
+                self.errors[contract.symbol] = "%s: %s" % (code,msg)
+                self.failed[contract.symbol] = time.monotonic()
+        elif code in (1100, 1300, 10197):
+            self.state = "IBKR_ERROR"
+        elif code in (1101,1102):
+            # Force a clean resubscription after connectivity restoration.
+            if self.ib and self.ib.isConnected():
+                self.ib.disconnect()
+
+    def cancel(self,s):
+        record = self.active.pop(s,None)
+        if record and self.ib and self.ib.isConnected():
+            contract,kinds = record
+            for kind in kinds:
+                try:
+                    self.ib.cancelTickByTickData(contract,kind)
+                except Exception:
+                    LOG.exception("Cancellation failed: %s %s",s,kind)
+        self.quotes.pop(s,None)
+        self.last_trade.pop(s,None)
+        if s in self.flows:
+            self.flows[s].gaps += 1
+
+    async def reconcile(self):
+        from ib_insync import Stock
+        desired = self.desired()
+        for s in list(self.active):
+            if s not in desired or s in self.failed:
+                self.cancel(s)
+        for s in desired:
+            now = time.monotonic()
+            if s in self.failed:
+                # Bounded retry, not a rapid loop on entitlement errors.
+                if now-self.failed[s] < 60:
+                    continue
+                self.failed.pop(s,None)
+            if now-self.requested.get(s,-10000)<16:
+                continue
+            if s not in self.active:
+                contracts = await asyncio.wait_for(self.ib.qualifyContractsAsync(Stock(s,"SMART","USD")),10)
+                if not contracts:
+                    self.errors[s]="Contract qualification failed"
+                    self.failed[s]=now
+                    continue
+                if s not in self.desired():
+                    continue
+                self.active[s]=(contracts[0],[])
+                self.errors.pop(s,None)
+            contract,kinds=self.active[s]
+            if len(kinds)<2:
+                kind=("BidAsk","Last")[len(kinds)]
+                self.ib.reqTickByTickData(contract,kind,0,False)
+                kinds.append(kind)
+                self.requested[s]=time.monotonic()
+                LOG.info("Subscribed %s %s",s,kind)
+
+    async def run(self):
+        if self.demo:
+            import random
+            rng=random.Random(42)
+            prices={}
+            self.state="DEMO"
+            while True:
+                self.reload()
+                for s in self.desired():
+                    p=round(prices.get(s,252.)+rng.uniform(-.2,.2),2)
+                    prices[s]=p
+                    ts=int(time.time())
+                    self.quote(s,ts,p-.01,p+.01,100,100)
+                    self.trade(s,ts,round(p+rng.choice([-.01,.01]),2),rng.choice([20,100,600,1200]),"DEMO")
+                self.db.commit()
+                await asyncio.sleep(.5)
+        from ib_insync import IB
+        while True:
+            try:
+                self.state="CONNECTING"
+                self.ib=IB()
+                self.ib.pendingTickersEvent += self.on_ticks
+                self.ib.errorEvent += self.on_error
+                await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),
+                    int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
+                    timeout=10,readonly=True)
+                self.state="CONNECTED"
+                self.ib.reqMarketDataType(1)
+                while self.ib.isConnected():
+                    self.reload()
+                    await self.reconcile()
+                    self.db.commit()
+                    await asyncio.sleep(.5)
+                self.state="DISCONNECTED"
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.state="ERROR"
+                LOG.exception("Collector failed; retry in 20 seconds")
+            finally:
+                for s in list(self.active):
+                    self.cancel(s)
+                if self.ib and self.ib.isConnected():
+                    self.ib.disconnect()
+                self.db.commit()
+            await asyncio.sleep(20)
+
+    def snapshot(self,s,minutes):
+        if s not in self.watchlist:
+            raise ValueError("Unknown watchlist ticker")
+        now=time.monotonic()
+        active=self.desired() if self.demo else list(self.active)
+        quote=self.quotes.get(s)
+        last=self.last_trade.get(s)
+        age=None if last is None else round(now-last,1)
+        fresh_quote=quote is not None and now-quote[3]<=15
+        if self.demo:
+            status="DEMO" if s in active else "PAUSED"
+        elif self.state!="CONNECTED":
+            status=self.state
+        elif s in self.errors:
+            status="ERROR"
+        elif s not in self.desired():
+            status="PAUSED"
+        elif len(self.active.get(s,(None,[]))[1])<2:
+            status="SUBSCRIBING"
+        elif age is not None and age<=30 and fresh_quote:
+            status="RECEIVING"
+        else:
+            status="WAITING / STALE"
+        return dict(symbol=s,watchlist=self.watchlist,selected=self.selected,active=active,
+                    desired=self.desired(),status=status,connection=self.state,demo=self.demo,
+                    age=age,error=self.errors.get(s,""),watch_error=self.watch_error,
+                    **self.flow(s).snapshot(minutes))
+
+    def close(self):
+        self.db.commit()
+        self.db.close()

@@ -1,0 +1,23 @@
+[Unit]
+Description=ASJR OrderFlow v1 (read-only)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/trading/ASJR/ASJR_OrderFlow_v1
+Environment=TZ=Europe/London
+Environment=OF_IB_HOST=127.0.0.1
+Environment=OF_IB_PORT=4002
+Environment=OF_CLIENT_ID=182
+Environment=OF_ACTIVE_LIMIT=2
+Environment=OF_RUNTIME=/root/trading/ASJR_OrderFlow_runtime
+EnvironmentFile=-/etc/asjr-orderflow-v1.env
+ExecStart=/root/trading/ASJR_OrderFlow_v1_venv/bin/python /root/trading/ASJR/ASJR_OrderFlow_v1/server.py
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=25
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,75 @@
+"""Loopback-only read-only web application. Access through SSH tunnel."""
+import argparse
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import logging
+import os
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from collector import Collector, ROOT
+
+def make_app(watchlist, runtime, demo):
+    @asynccontextmanager
+    async def lifespan(app):
+        c=Collector(watchlist,runtime,demo)
+        app.state.collector=c
+        task=asyncio.create_task(c.run())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            c.close()
+
+    app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"])
+    app.mount("/static",StaticFiles(directory=ROOT/"web"),name="static")
+
+    @app.get("/")
+    async def home():
+        return FileResponse(ROOT/"web"/"index.html",headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/state")
+    async def state(request:Request,symbol:str="",minutes:int=5):
+        c=request.app.state.collector
+        if minutes not in (1,5,15):
+            raise HTTPException(400,"Invalid timeframe")
+        try:
+            return c.snapshot(symbol or c.selected,minutes)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
+
+    @app.post("/api/select")
+    async def select(request:Request):
+        # No public access, no CORS. Explicit same-origin guard for state change.
+        expected="http://"+request.headers.get("host","")
+        if request.headers.get("origin")!=expected:
+            raise HTTPException(403,"Same-origin browser required")
+        if not request.headers.get("content-type","").startswith("application/json"):
+            raise HTTPException(415,"JSON required")
+        payload=await request.json()
+        if not isinstance(payload,dict) or not isinstance(payload.get("symbol"),str):
+            raise HTTPException(400,"Symbol required")
+        c=request.app.state.collector
+        try:
+            c.select(payload["symbol"].strip().upper())
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
+        return {"selected":c.selected,"desired":c.desired()}
+    return app
+
+if __name__=="__main__":
+    import uvicorn
+    p=argparse.ArgumentParser()
+    p.add_argument("--watchlist",default=str(ROOT/"TodayWatchlist.csv"))
+    p.add_argument("--runtime",default=os.getenv("OF_RUNTIME","/root/trading/ASJR_OrderFlow_runtime"))
+    p.add_argument("--port",type=int,default=8765)
+    p.add_argument("--demo",action="store_true",help="Synthetic data only, separate database")
+    args=p.parse_args()
+    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    runtime=Path(args.runtime)/("demo" if args.demo else "live")
+    uvicorn.run(make_app(args.watchlist,runtime,args.demo),host="127.0.0.1",port=args.port,workers=1)

@@ -1,0 +1,14 @@
+# ASJR_OrderFlow_v1
+Private, read-only US equity order-flow dashboard. V1 = COHR live-data proof of concept, up to 5 symbols in Today's Watchlist CSV, maximum 2 fully subscribed at once by default. No brokerage orders, no changes to the existing trading bot.
+ 
+## Steps
+1. [Architecture and page layout](docs/01_ARCHITECTURE.md)
+2. [IBKR data collection](docs/02_DATA.md)
+3. [Order-flow calculations](docs/03_ENGINE.md)
+4. [Web UI](docs/04_UI.md)
+5. [VPS setup and bot controls](docs/05_VPS_BOT.md)
+6. [Acceptance tests](docs/06_TEST_PLAN.md)
+
+Git stores code, the watchlist CSV and documentation. Private data and logs stay on the VPS outside the repository. Default gateway 127.0.0.1:4002, client ID 182 (verify unused). Web server binds to 127.0.0.1:8765 only. Use SSH forwarding; do not expose market data or API publicly. See deployment instructions before running. No automatic start on git pull.
+
+Status: initial implementation, live permissions and VPS/browser acceptance tests pending. Data derived from the received trades, not guaranteed complete exchange order flow. No historical backfill in V1; profiles are for the captured NY calendar day in the current process, not a complete session or prior-day profile. Paper Gateway is a connection mode, not a guarantee of real-time entitlement.

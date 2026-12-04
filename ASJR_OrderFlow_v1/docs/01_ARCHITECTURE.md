@@ -1,0 +1,6 @@
+# Step 1 — Architecture
+GitHub → safe fast-forward pull → isolated service → IB Gateway read-only API (paper port 4002) → Trades + BidAsk collector → local SQLite + in-memory aggregation → FastAPI loopback HTTP snapshots → TradingView Lightweight Charts + Canvas overlays → private desktop/mobile browser.
+
+Page layout: header with connection status; today's ticker selector and timeframe (1/5/15 min), active and requested streams; metric strip for price, tick count, inferred delta, unclassified volume, POC and VAH/VAL; central candlesticks in Monk colours; left volume profile, right signed delta, candle/price aligned large print bubbles; coverage and errors below. No orders or strategy buy/sell signals in V1.
+
+Five entries in CSV is a watchlist capacity, not five simultaneous full order-flow streams. At default 100 market-data lines IBKR allows 5 tick subscriptions; two per symbol means at most two active (4), subject to other clients consuming the same allowance. UI ticker selection reprioritizes the chosen symbol and retains the first other symbol in CSV order. The other names are paused with no gap filling. Start with COHR only; test two symbols before adding more. This initial implementation uses 1-second HTTP refresh rather than WebSocket to keep the pilot simple. Browser choice is shared by all viewers; single operator only.
