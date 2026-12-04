@@ -7,9 +7,13 @@ git status -sb
 git fetch origin
 git merge --ff-only --no-overwrite-ignore origin/main
 cd ASJR_OrderFlow_v1
-python3 -m venv /root/trading/ASJR_OrderFlow_v1_venv
-P=/root/trading/ASJR_OrderFlow_v1_venv/bin/python
+P=/root/trading/venv_new/bin/python
+$P -m pip freeze > /root/trading/orderflow-preinstall-packages.txt
+$P -m pip check
+$P -m pip install --dry-run -r requirements.txt
+# Review the proposed changes first; do not proceed if existing dependencies would be replaced.
 $P -m pip install -r requirements.txt
+$P -m pip check
 mkdir -p web/vendor
 curl --fail --location --proto '=https' https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js -o web/vendor/lightweight-charts.standalone.production.js
 $P -m unittest discover -s tests -v

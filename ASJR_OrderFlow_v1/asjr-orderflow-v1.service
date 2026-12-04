@@ -12,7 +12,7 @@ Environment=OF_CLIENT_ID=182
 Environment=OF_ACTIVE_LIMIT=2
 Environment=OF_RUNTIME=/root/trading/ASJR_OrderFlow_runtime
 EnvironmentFile=-/etc/asjr-orderflow-v1.env
-ExecStart=/root/trading/ASJR_OrderFlow_v1_venv/bin/python /root/trading/ASJR/ASJR_OrderFlow_v1/server.py
+ExecStart=/root/trading/venv_new/bin/python /root/trading/ASJR/ASJR_OrderFlow_v1/server.py
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=25
