@@ -1,0 +1,10 @@
+{
+  "completed_utc": "2026-12-04T09:22:40.833980+00:00",
+  "exit_code": 1,
+  "id": "research-1796375749005",
+  "operation": "ibkr_range_download",
+  "started_utc": "2026-12-04T09:22:30.534907+00:00",
+  "status": "FAILED",
+  "stderr_tail": "recent call last):\n  File \"/root/trading/ASJR/three_candle/ibkr_bridge_range_download.py\", line 142, in <module>\n    main()\n  File \"/root/trading/ASJR/three_candle/ibkr_bridge_range_download.py\", line 87, in main\n    ib.connect(\"127.0.0.1\", 4002, clientId=79432,\n  File \"/root/trading/venv_new/lib/python3.10/site-packages/ib_insync/ib.py\", line 279, in connect\n    return self._run(self.connectAsync(\n  File \"/root/trading/venv_new/lib/python3.10/site-packages/ib_insync/ib.py\", line 318, in _run\n    return util.run(*awaitables, timeout=self.RequestTimeout)\n  File \"/root/trading/venv_new/lib/python3.10/site-packages/ib_insync/util.py\", line 341, in run\n    result = loop.run_until_complete(task)\n  File \"/usr/local/lib/python3.10/asyncio/base_events.py\", line 649, in run_until_complete\n    return future.result()\n  File \"/root/trading/venv_new/lib/python3.10/site-packages/ib_insync/ib.py\", line 1748, in connectAsync\n    await self.client.connectAsync(host, port, clientId, timeout)\n  File \"/root/trading/venv_new/lib/python3.10/site-packages/ib_insync/client.py\", line 217, in connectAsync\n    await asyncio.wait_for(self.apiStart, timeout)\n  File \"/usr/local/lib/python3.10/asyncio/tasks.py\", line 458, in wait_for\n    raise exceptions.TimeoutError() from exc\nasyncio.exceptions.TimeoutError\n",
+  "stdout_tail": ""
+}
