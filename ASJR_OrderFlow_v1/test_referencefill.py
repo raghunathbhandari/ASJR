@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from datetime import datetime,timezone
 from types import SimpleNamespace as NS
-from referencefill import ReferenceFill,parse_schedule,reference_levels,clock
+from referencefill import ReferenceFill,parse_schedule,reference_levels,clock,overnight_bounds
 
 class ReferenceTest(unittest.TestCase):
     def test_previous_trading_session_and_reference_ranges(self):
@@ -18,17 +18,24 @@ class ReferenceTest(unittest.TestCase):
         g=ReferenceFill(db)
         db.execute("INSERT INTO reference_sessions VALUES(?,?,?,?,?)",("X",day,prev,a,b))
         now=clock(day,11)
-        self.assertEqual(len(g.plan("X",now)[1]),3)
+        self.assertEqual(len(g.plan("X",now)[1]),6)
         def bar(ts,p,v):
             return NS(date=datetime.fromtimestamp(ts,timezone.utc),open=p,high=p+1,low=p-1,close=p,volume=v,average=p)
         g.store("X",prev,"rth",a,b,[bar(a,100,1000),bar(b-60,102,100)])
         g.store("X",prev,"post",b,clock(prev,20),[bar(b,104,10)])
         g.store("X",day,"pre",clock(day,4),clock(day,9,30),[bar(clock(day,4),99,10)])
+        on0,on1=overnight_bounds(day)
+        self.assertEqual(on0,clock("2026-11-29",18))
+        self.assertEqual(on1,clock(day,3,50))
+        pn0,pn1=overnight_bounds(prev)
+        g.store("X",day,"overnight",on0,on1,[bar(on0,106,10)])
+        g.store("X",prev,"overnight",pn0,pn1,[bar(pn0,97,10)])
+        g.store("X",prev,"pre",clock(prev,4),a,[bar(clock(prev,4),98,10)])
         self.assertEqual(g.plan("X",now)[1],[])
         r=g.snapshot("X",10,now)["reference_levels"]
         self.assertEqual(r["pdh"],103)
         self.assertEqual(r["pdl"],99)
-        self.assertEqual(r["ovh"],105)
+        self.assertEqual(r["ovh"],107)
         self.assertEqual(r["ovl"],98)
         self.assertEqual(r["poc_est"],100)
         self.assertNotIn("poc",r)
@@ -62,4 +69,27 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(out["reference_chart_bars"],1)
         self.assertEqual(out["profile"],snapshot["profile"])
         self.assertEqual(len(snapshot["bars"]),1)
+        db.close()
+
+    def test_missing_true_overnight_withholds_levels(self):
+        db=sqlite3.connect(":memory:")
+        g=ReferenceFill(db)
+        prev,day="2026-12-03","2026-12-04"
+        a,b=clock(prev,9,30),clock(prev,16)
+        db.execute("INSERT INTO reference_sessions VALUES(?,?,?,?,?)",("X",day,prev,a,b))
+        def bar(ts,p):
+            return NS(date=datetime.fromtimestamp(ts,timezone.utc),open=p,
+                high=p+1,low=p-1,close=p,volume=10,average=p)
+        g.store("X",prev,"rth",a,b,[bar(a,100)])
+        g.store("X",prev,"post",b,clock(prev,20),[bar(b,101)])
+        g.store("X",day,"pre",clock(day,4),clock(day,9,30),[bar(clock(day,4),99)])
+        self.assertNotIn("ovh",g.snapshot("X",10,clock(day,11))["reference_levels"])
+        lo,hi=overnight_bounds(day)
+        self.assertEqual(lo,clock(prev,20))
+        g.store("X",day,"overnight",lo,hi,[bar(lo,110)])
+        # Store can be used independently of the worker, so clear cached refs.
+        g.cache.clear()
+        self.assertEqual(g.snapshot("X",10,clock(day,11))["reference_levels"]["ovh"],111)
+        bars=g.chart_history("X",15,clock(day,11))
+        self.assertEqual([b["session"] for b in bars if b["time"]==lo],["D0 overnight"])
         db.close()

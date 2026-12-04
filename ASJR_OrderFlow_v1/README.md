@@ -32,3 +32,6 @@ Client 184 serially obtains IBKR RTH schedule metadata (10 calendar days only to
 
 ## Two-session chart display
 The existing reference_bars table now supplies D-1 regular/postmarket and D0 premarket OHLCV to the chart at the selected timeframe. Live/recovered D0 candle buckets take precedence over matching reference buckets. Profile, delta, trade totals and bubbles are unchanged; historical reference candles have no fabricated footprint. The first available history fits the chart automatically; subsequent refreshes preserve zoom. Fit chart includes both sessions; zoom in for individual bubbles. No extra historical downloads for this display change.
+
+## True overnight chart recovery
+D-1 and D0 trading dates now also request overnight OHLCV via a copied contract with exchange OVERNIGHT, and D-1 premarket via SMART. Regular overnight bounds are 20:00–03:50 ET; Monday queries Sunday from 18:00 to cover any earlier Sunday trades. No synthetic candles or delta. OVH/OVL withheld if the true overnight request has not returned data. Historical OVERNIGHT access depends on IBKR and has not been verified on this paper account. Source: https://www.interactivebrokers.com/campus/?p=201561 and https://www.interactivebrokers.com/en/trading/us-overnight-trading.php .

@@ -1,5 +1,6 @@
 """Previous-session reference recovery. Official minute bars, estimated VP only."""
 import asyncio
+from copy import copy
 import json
 import logging
 import math
@@ -17,6 +18,13 @@ def utc(ts):
 
 def clock(day,hour,minute=0):
     return int(datetime.fromisoformat(day).replace(hour=hour,minute=minute,tzinfo=ET).timestamp())
+
+def overnight_bounds(day):
+    """Overnight belongs to the following trading date, not the last RTH date."""
+    d=datetime.fromisoformat(day).date()
+    evening=(d-timedelta(days=1)).isoformat()
+    # Sunday opens earlier; request the available Sunday evening range.
+    return clock(evening,18 if d.weekday()==0 else 20),clock(day,3,50)
 
 def parse_schedule(schedule, day):
     """Use broker RTH schedule; no weekday/holiday guess for D-1."""
@@ -96,12 +104,15 @@ class ReferenceFill:
         if not session:
             return day, [("schedule",day,0,0)]
         prev,a,b=session
-        windows=[("rth",prev,a,b),("post",prev,b,clock(prev,20))]
-        # Today's premarket only; no calendar days between D-1 and D0.
-        # During premarket, refresh by completed five-minute chunks.
+        on0,on1=overnight_bounds(day)
+        pn0,pn1=overnight_bounds(prev)
+        windows=[("rth",prev,a,b),("post",prev,b,clock(prev,20)),
+                 ("overnight",day,on0,min(on1,now//300*300)),
+                 ("pre",prev,clock(prev,4),a),
+                 ("overnight",prev,pn0,pn1)]
         end=min(clock(day,9,30),now//300*300)
         if end>clock(day,4):
-            windows.append(("pre",day,clock(day,4),end))
+            windows.insert(2,("pre",day,clock(day,4),end))
         pending=[]
         for seg,d,lo,hi in windows:
             if hi<=lo:continue
@@ -135,7 +146,13 @@ class ReferenceFill:
                     LOG.info("REFFILL | %s | D-1 session=%s",symbol,session[0])
                 return
             # At most one day's minute bars; save only the requested D-1/D0 segment.
-            bars=await ib.reqHistoricalDataAsync(contract,endDateTime=utc(hi),
+            request_contract=contract
+            if seg=="overnight":
+                # IBKR documents direct OVERNIGHT routing for overnight market data.
+                # Copy, never mutate the live SMART contract.
+                request_contract=copy(contract)
+                request_contract.exchange="OVERNIGHT"
+            bars=await ib.reqHistoricalDataAsync(request_contract,endDateTime=utc(hi),
                 durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",
                 useRTH=seg=="rth",formatDate=2,keepUpToDate=False,timeout=25)
             count=self.store(symbol,day,seg,lo,hi,bars)
@@ -165,14 +182,15 @@ class ReferenceFill:
             rows.append((symbol,day,ts,o,h,l,c,v,wap))
         if not rows:
             return 0
-        # Do not overwrite known rows or mark empty responses as complete.
+        # Do not mark empty responses as downloaded. Returned bars may be sparse.
         with self.db:
             self.db.executemany("INSERT OR REPLACE INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",rows)
             self.db.execute("INSERT OR REPLACE INTO reference_windows VALUES(?,?,?,?,?,?)",
                 (symbol,day,seg,lo,hi,len(rows)))
-        for key in list(self.chart_cache):
-            if key[0]==symbol:
-                del self.chart_cache[key]
+        for cache in (self.chart_cache,self.cache):
+            for key in list(cache):
+                if key[0]==symbol:
+                    del cache[key]
         return len(rows)
 
     def chart_history(self,symbol,minutes,now=None):
@@ -188,7 +206,12 @@ class ReferenceFill:
         old=self.chart_cache.get(key)
         if old and old[0]==end and old[1]==session:
             return old[2]
-        windows=[(prev,a,clock(prev,20),"D-1"),
+        pn0,pn1=overnight_bounds(prev)
+        on0,on1=overnight_bounds(day)
+        windows=[(prev,pn0,pn1,"D-1 overnight"),
+                 (prev,clock(prev,4),a,"D-1 premarket"),
+                 (prev,a,clock(prev,20),"D-1"),
+                 (day,on0,min(on1,now//60*60),"D0 overnight"),
                  (day,clock(day,4),end,"D0 premarket")]
         groups={}
         for d,lo,hi,label in windows:
@@ -235,7 +258,9 @@ class ReferenceFill:
         reg=self.read(symbol,prev,a,b)
         post=self.read(symbol,prev,b,clock(prev,20))
         pre=self.read(symbol,day,clock(day,4),end)
-        levels=reference_levels(reg,post,pre,bin_cents)
+        on0,on1=overnight_bounds(day)
+        overnight=self.read(symbol,day,on0,min(on1,now//60*60))
+        levels=reference_levels(reg,post+overnight,pre,bin_cents)
         def covered(d,seg,lo,hi):
             row=self.db.execute("""SELECT stop FROM reference_windows WHERE symbol=? AND day=?
                 AND segment=? AND start=?""",(symbol,d,seg,lo)).fetchone()
@@ -246,11 +271,13 @@ class ReferenceFill:
         # Never present an incomplete overnight range as a confirmed level.
         if not regular_ok:
             for k in ("pdh","pdl","poc_est","vah_est","val_est"):levels.pop(k,None)
-        if not (post_ok and pre_ok):
+        overnight_ok=now>=on1 and covered(day,"overnight",on0,on1)
+        # Do not display the old incomplete OVH/OVL as full-session references.
+        if not (post_ok and pre_ok and overnight_ok):
             levels.pop("ovh",None);levels.pop("ovl",None)
         result=dict(reference_day=prev,reference_levels=levels,
-            reference_status=f"D-1 RTH bars {len(reg)} | Overnight bars {len(post)+len(pre)} | "
-            +("overnight ready" if post_ok and pre_ok else "overnight pending")
+            reference_status=f"D-1 RTH bars {len(reg)} | True overnight bars {len(overnight)} | "
+            +("overnight downloaded" if post_ok and pre_ok and overnight_ok else "overnight pending / unavailable")
             +" | VP estimate: minute WAP")
         self.cache[key]=(bin_cents,end,result)
         for old in list(self.cache):
