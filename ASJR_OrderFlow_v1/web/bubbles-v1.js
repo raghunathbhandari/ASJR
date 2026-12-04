@@ -1,6 +1,6 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let chart,series,overlay=el("overlay"),latest=null,lastKey="",lines=[],busy=false,chosen="",generation=0;
+let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],busy=false,chosen="",generation=0;
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
@@ -10,7 +10,7 @@ function boot(){
  const L=window.LightweightCharts;
  chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:"#111315"},textColor:"#9da3aa",attributionLogo:true},
   grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
-  timeScale:{timeVisible:true,secondsVisible:false,borderColor:"#303437",tickMarkFormatter:t=>typeof t==="number"?ukClock(t):null},
+  timeScale:{timeVisible:true,secondsVisible:false,borderColor:"#303437",tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},
   localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
  series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
  el("fit").onclick=()=>chart.timeScale().fitContent();
@@ -84,13 +84,18 @@ function paint(s){
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
  if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold dots = historical/mixed OHLCV; VP & delta use available ticks only.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
- if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status;
+ if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
- if(key!==lastKey&&s.bars.length){chart.timeScale().fitContent();lastKey=key;}
+ const historyCount=s.reference_chart_bars||0;
+ if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
+  if(historyCount){chart.timeScale().fitContent();lastKey=key;}
+  else{if(key!==lastKey&&s.bars.length){chart.timeScale().fitContent();lastKey=key;}}
+ }
+ lastHistoryCount=historyCount;
  lines.forEach(l=>series.removePriceLine(l));lines=[];
  // Prefer fixed D-1 estimated value-area references; developing VP stays in metrics/profile.
  const refs=s.reference_levels||{}, fixed=Number.isFinite(refs.poc_est);

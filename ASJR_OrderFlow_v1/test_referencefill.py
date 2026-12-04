@@ -33,3 +33,33 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(r["poc_est"],100)
         self.assertNotIn("poc",r)
         db.close()
+
+    def test_chart_history_aggregation_and_live_precedence(self):
+        from referencefill import merge_chart_history
+        db=sqlite3.connect(":memory:")
+        g=ReferenceFill(db)
+        prev,day="2026-12-03","2026-12-04"
+        a,b=clock(prev,9,30),clock(prev,16)
+        db.execute("INSERT INTO reference_sessions VALUES(?,?,?,?,?)",("X",day,prev,a,b))
+        def bar(ts,p,v):
+            return NS(date=datetime.fromtimestamp(ts,timezone.utc),
+                      open=p,high=p+1,low=p-1,close=p,volume=v,average=p)
+        g.store("X",prev,"rth",a,b,[bar(a,100,10),bar(a+60,101,20)])
+        pre=clock(day,4)
+        g.store("X",day,"pre",pre,clock(day,9,30),[bar(pre,103,30)])
+        hist=g.chart_history("X",5,clock(day,11))
+        self.assertEqual(len(hist),2)
+        self.assertEqual(hist[0]["open"],100)
+        self.assertEqual(hist[0]["close"],101)
+        self.assertEqual(hist[0]["volume"],30)
+        self.assertIsNone(hist[0]["delta"])
+        live=dict(time=pre,open=104,high=105,low=103,close=104,volume=40,
+                  delta=20,footprint=[],source="captured")
+        snapshot=dict(bars=[live],profile=[dict(price=104,volume=40)],volumes={"buy":40})
+        out=merge_chart_history(snapshot,hist)
+        self.assertEqual(len(out["bars"]),2)
+        self.assertEqual(out["bars"][1],live)
+        self.assertEqual(out["reference_chart_bars"],1)
+        self.assertEqual(out["profile"],snapshot["profile"])
+        self.assertEqual(len(snapshot["bars"]),1)
+        db.close()

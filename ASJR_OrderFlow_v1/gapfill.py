@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from engine import day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data
-from referencefill import ReferenceFill
+from referencefill import ReferenceFill, merge_chart_history
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -163,4 +163,4 @@ class GapFill:
         if self.tickfill:
             s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
         s.update(self.reference.snapshot(symbol,flow.bin_cents))
-        return s
+        return merge_chart_history(s,self.reference.chart_history(symbol,minutes))

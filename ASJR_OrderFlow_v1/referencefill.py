@@ -57,6 +57,16 @@ def reference_levels(regular, post, pre, bin_cents=10):
         levels.update(ovh=max(r["high"] for r in overnight),ovl=min(r["low"] for r in overnight))
     return levels
 
+def merge_chart_history(snapshot, history):
+    """Presentation only: never add reference OHLCV to the tick-derived profile."""
+    live={b["time"]:b for b in snapshot["bars"]}
+    extra={b["time"]:b for b in history if b["time"] not in live}
+    result=dict(snapshot)
+    result["d0_bar_count"]=len(live)
+    result["reference_chart_bars"]=len(extra)
+    result["bars"]=[b for _,b in sorted({**extra,**live}.items())]
+    return result
+
 class ReferenceFill:
     def __init__(self,db):
         self.db=db
@@ -72,6 +82,7 @@ class ReferenceFill:
             PRIMARY KEY(symbol,day,segment,start));
         """)
         self.cache={}
+        self.chart_cache={}
         self.retry={}
 
     def session(self,symbol,day):
@@ -159,7 +170,50 @@ class ReferenceFill:
             self.db.executemany("INSERT OR REPLACE INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",rows)
             self.db.execute("INSERT OR REPLACE INTO reference_windows VALUES(?,?,?,?,?,?)",
                 (symbol,day,seg,lo,hi,len(rows)))
+        for key in list(self.chart_cache):
+            if key[0]==symbol:
+                del self.chart_cache[key]
         return len(rows)
+
+    def chart_history(self,symbol,minutes,now=None):
+        """D-1 RTH/postmarket plus D0 premarket, aggregated to the chart timeframe."""
+        now=int(time.time()) if now is None else int(now)
+        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        session=self.session(symbol,day)
+        if not session:
+            return []
+        prev,a,b=session
+        end=min(clock(day,9,30),now//60*60)
+        key=(symbol,day,minutes)
+        old=self.chart_cache.get(key)
+        if old and old[0]==end and old[1]==session:
+            return old[2]
+        windows=[(prev,a,clock(prev,20),"D-1"),
+                 (day,clock(day,4),end,"D0 premarket")]
+        groups={}
+        for d,lo,hi,label in windows:
+            for ts,o,h,l,c,v in self.db.execute(
+                    """SELECT ts,open,high,low,close,volume FROM reference_bars
+                    WHERE symbol=? AND day=? AND ts>=? AND ts<? ORDER BY ts""",
+                    (symbol,d,lo,hi)):
+                t=ts//(minutes*60)*(minutes*60)
+                bar=groups.get(t)
+                if bar is None:
+                    groups[t]=dict(time=t,open=o,high=h,low=l,close=c,volume=v,
+                        delta=None,unknown=None,footprint=[],source="historical",
+                        session=label,backfill_minutes=1,captured_minutes=0)
+                else:
+                    bar["high"]=max(bar["high"],h)
+                    bar["low"]=min(bar["low"],l)
+                    bar["close"]=c
+                    bar["volume"]+=v
+                    bar["backfill_minutes"]+=1
+        result=[b for _,b in sorted(groups.items())]
+        self.chart_cache[key]=(end,session,result)
+        for k in list(self.chart_cache):
+            if k[0]==symbol and k[1]!=day:
+                del self.chart_cache[k]
+        return result
 
     def read(self,symbol,day,lo,hi):
         return [dict(zip(("high","low","close","volume","wap"),r)) for r in self.db.execute(
