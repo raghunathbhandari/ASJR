@@ -135,7 +135,7 @@ function draw(){
        ctx.fillRect(p.d>0?x+7:x-7-width,p.y-4,width,8);
       }
       ctx.globalAlpha=1;
-      if(yl+14<bottom){
+      if(yl+14<bottom&&b.delta!=null){
        ctx.textAlign="center";ctx.fillStyle=b.delta>0?green:b.delta<0?red:"#9da3aa";
        ctx.fillText(signed(b.delta),x,yl+12,2*half);
       }
