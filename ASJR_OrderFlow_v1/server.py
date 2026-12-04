@@ -14,6 +14,8 @@ from collector import Collector, ROOT
 def make_app(watchlist, runtime, demo):
     @asynccontextmanager
     async def lifespan(app):
+        # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
+        asyncio.set_event_loop(asyncio.get_running_loop())
         c=Collector(watchlist,runtime,demo)
         app.state.collector=c
         task=asyncio.create_task(c.run())
@@ -72,4 +74,4 @@ if __name__=="__main__":
     args=p.parse_args()
     logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(name)s %(message)s")
     runtime=Path(args.runtime)/("demo" if args.demo else "live")
-    uvicorn.run(make_app(args.watchlist,runtime,args.demo),host="127.0.0.1",port=args.port,workers=1)
+    uvicorn.run(make_app(args.watchlist,runtime,args.demo),host="127.0.0.1",port=args.port,workers=1,loop="asyncio")

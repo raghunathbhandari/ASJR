@@ -57,6 +57,7 @@ class Collector:
         self.failed = {}
         self.errors = {}
         self.state = "STARTING"
+        self.connection_error = ""
         self.watch_error = ""
         self.ib = None
 
@@ -208,6 +209,7 @@ class Collector:
                     int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
                     timeout=10,readonly=True)
                 self.state="CONNECTED"
+                self.connection_error=""
                 self.ib.reqMarketDataType(1)
                 while self.ib.isConnected():
                     self.reload()
@@ -217,8 +219,9 @@ class Collector:
                 self.state="DISCONNECTED"
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 self.state="ERROR"
+                self.connection_error=f"{type(exc).__name__}: {exc}"[:400]
                 LOG.exception("Collector failed; retry in 20 seconds")
             finally:
                 for s in list(self.active):
@@ -253,7 +256,7 @@ class Collector:
             status="WAITING / STALE"
         return dict(symbol=s,watchlist=self.watchlist,selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
-                    age=age,error=self.errors.get(s,""),watch_error=self.watch_error,
+                    age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
                     **self.flow(s).snapshot(minutes))
 
     def close(self):
