@@ -10,7 +10,9 @@ function bubbleRadius(size,spacing){
  const cap=Math.min(18,Math.floor(spacing*.65/2));
  if(cap<7)return 0;
  const floor=Math.min(8,cap);
- const t=Math.max(0,Math.min(1,(size-500)/9500));
+ const min=latest?.volume_unit==="contracts"?latest.big_trade_min:500;
+ const max=latest?.volume_unit==="contracts"?min*10:10000;
+ const t=Math.max(0,Math.min(1,(size-min)/(max-min)));
  return Math.sqrt(floor*floor+t*(cap*cap-floor*floor));
 }
 // Allow small circle-edge overlap, but preserve readable central labels.
@@ -76,7 +78,7 @@ function draw(){
  for(const b of latest.bubbles||[]){
   const x=chart.timeScale().timeToCoordinate(Math.floor(b.time/tf)*tf),y=series.priceToCoordinate(b.price);
   if(x==null||y==null||x<0||x>right||y<0||y>bottom)continue;
-  const label=b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
+  const label=latest.volume_unit==="contracts"?fmt(b.size):b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
   const r=bubbleRadius(b.size,spacing);
   candidates.push({...b,x,y,r,label});
  }
@@ -121,7 +123,7 @@ function paint(s){
  sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
  if(before&&!s.watchlist.includes(before))chosen=s.symbol;
  el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
- el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ")+(s.volume_unit==="contracts"?" | "+(s.contract||s.symbol)+" · CME · Big trade ≥ "+s.big_trade_min+" contracts":"");
  el("trades").textContent=fmt(s.trades);
  const v=s.volumes,total=v.buy+v.sell+v.unknown;
  el("delta").textContent=fmt(v.buy-v.sell);
@@ -137,6 +139,7 @@ function paint(s){
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
+ series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  const historyCount=s.reference_chart_bars||0;
  if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
@@ -179,4 +182,15 @@ el("ticker").onchange=async()=>{
  refresh();
 };
 el("tf").onchange=()=>{generation++;refresh();};
-boot();refresh();setInterval(refresh,1000);
+boot();
+async function startView(){
+ if(document.body.dataset.market==="futures"){
+  try{
+   const r=await fetch("/api/watchlist",{cache:"no-store"}), w=await r.json();
+   const first=w.futures?.[w.selected]?w.selected:w.watchlist.find(v=>w.futures?.[v]&&w.enabled?.[v])||w.watchlist.find(v=>w.futures?.[v]);
+   if(first){chosen=first;await fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:first})});}
+  }catch(e){console.warn("Futures selection",e);}
+ }
+ refresh();setInterval(refresh,1000);
+}
+startView();

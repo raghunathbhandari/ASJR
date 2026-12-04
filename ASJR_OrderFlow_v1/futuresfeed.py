@@ -6,6 +6,8 @@ import logging
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from swingprofile import full_swing_profile
+from engine import Flow
+from tickbackfill import merge_tick_data
 ROOTS={"MES","MNQ"}
 ET=ZoneInfo("America/New_York")
 LOG=logging.getLogger("orderflow")
@@ -106,12 +108,21 @@ class FuturesFill:
                 self.db.execute("INSERT OR REPLACE INTO future_windows VALUES(?,?,?)",(key,a,min(hi,max(r[1] for r in rows)+60)))
             self.cache.pop(key,None)
         LOG.info("FUTFILL | %s | candles=%d",key,len(rows))
-    def snapshot(self,key,flow,minutes):
-        s=flow.snapshot(minutes)
+    def history(self,key):
         if key not in self.cache:
             rows=list(self.db.execute("SELECT ts,open,high,low,close,volume FROM future_bars WHERE storage_key=? ORDER BY ts DESC LIMIT 4000",(key,)))
             self.cache[key]={r[0]:dict(time=r[0],open=r[1],high=r[2],low=r[3],close=r[4],volume=r[5]) for r in rows}
-        hist=self.cache[key]
+        return self.cache[key]
+    def tick_inputs(self,key,flow):
+        hist=self.history(key)
+        day=max({trade_day(t) for t in hist}|({flow.day} if flow.day else set()),default="")
+        # No live tick is required to begin historical recovery. Do not mix dates.
+        base=flow if flow.day==day else Flow(flow.bin_cents,flow.big_size,day=day,day_fn=trade_day)
+        recovered={t:b for t,b in hist.items() if trade_day(t)==day and t not in base.bars and b["volume"]>0}
+        return base,recovered
+    def snapshot(self,key,flow,minutes,tickfill=None):
+        s=flow.snapshot(minutes)
+        hist=self.history(key)
         days=sorted({trade_day(t) for t in hist}|({flow.day} if flow.day else set()))[-2:]
         hist={t:b for t,b in hist.items() if trade_day(t) in days and t not in flow.bars}
         groups={}
@@ -133,6 +144,21 @@ class FuturesFill:
         prior=[b for t,b in hist.items() if len(days)==2 and trade_day(t)==days[0]]
         if prior:refs.update(pdh=max(b["high"] for b in prior),pdl=min(b["low"] for b in prior))
         s.update(bars=result,reference_levels=refs,swing_profile=vp,reference_chart_bars=sum(b["source"]=="historical" for b in result),
-                 reference_status="CME futures OHLCV; VP estimated; delta/bubbles live only; equity OVH/OVL not applied",
+                 reference_status="CME futures OHLCV; VP estimated; equity OVH/OVL not applied",
                  reference_day=days[0] if len(days)==2 else None)
+        base,recovered=self.tick_inputs(key,flow)
+        s["backfilled_minutes"]=len(recovered)
+        if tickfill and base.day:
+            if base is not flow:
+                # Chart still has both sessions; stats/profile cover latest only.
+                fresh=base.snapshot(minutes)
+                for k in ("day","trades","volumes","profile","levels","bubbles","first_ts","last_ts"):
+                    s[k]=fresh[k]
+                for b in s["bars"]:
+                    b.update(delta=None,unknown=None,footprint=[])
+            s=merge_tick_data(s,base,recovered,tickfill.ready(key,base),minutes,futures=True)
+            s["reference_status"]+=" | Tick VP/delta latest session; partial until recovered"
+        else:
+            s["tick_backfilled_minutes"]=0;s["tick_pending_minutes"]=len(recovered)
+            s["reference_status"]+=" | Tick recovery off or pending"
         return s

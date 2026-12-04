@@ -105,7 +105,7 @@ function paint(s){
  sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
  if(before&&!s.watchlist.includes(before))chosen=s.symbol;
  el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
- el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ")+(s.volume_unit==="contracts"?" | "+(s.contract||s.symbol)+" · CME · Big trade ≥ "+s.big_trade_min+" contracts":"");
  el("trades").textContent=fmt(s.trades);
  const v=s.volumes,total=v.buy+v.sell+v.unknown;
  el("delta").textContent=fmt(v.buy-v.sell);
@@ -121,6 +121,7 @@ function paint(s){
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
+ series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  const historyCount=s.reference_chart_bars||0;
  if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){

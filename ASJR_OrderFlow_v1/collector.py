@@ -90,7 +90,9 @@ class Collector:
         if s not in self.flows:
             is_future=self.futures.get(s,False)
             key=self.storage_key(s)
-            flow = Flow(25 if is_future else self.bin_cents,self.big_size,day_fn=trade_day if is_future else day_et)
+            threshold=float(os.getenv("OF_"+s+"_BIG_CONTRACTS","20" if s=="MES" else "10")) if is_future else self.big_size
+            if not math.isfinite(threshold) or threshold<=0:threshold=20 if s=="MES" else 10
+            flow = Flow(25 if is_future else self.bin_cents,threshold,day_fn=trade_day if is_future else day_et)
             if not self.demo:
                 # Restore previous captured trades, not quotes or freshness.
                 # raw() inserts before flow().add(); exclude this process's rows.
@@ -425,10 +427,10 @@ class Collector:
         is_future=self.futures.get(s,False)
         info=self.future_fill.info(s) if is_future else None
         asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
-        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,selected=self.selected,active=active,
+        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,big_trade_min=flow.big_size,volume_unit="contracts" if is_future else "shares",selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
                     age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
-                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
+                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):
         self.db.commit()

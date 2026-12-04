@@ -6,7 +6,7 @@ const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
 const ukClock=t=>new Date(t*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});
 // Bubble area tracks trade quantity, with a maximum screen radius.
-function bubbleRadius(size){return Math.min(44,14*Math.sqrt(Math.max(1,size)/500));}
+function bubbleRadius(size){return Math.min(44,14*Math.sqrt(Math.max(1,size)/(latest?.volume_unit==="contracts"?latest.big_trade_min:500)));}
 // Packing moves only screen labels, not actual trade coordinates.
 function placeBubbles(items,top,bottom,gap=12,maxShift=100){
  const placed=[];
@@ -68,7 +68,7 @@ function draw(){
  for(const b of latest.bubbles||[]){
   const x=chart.timeScale().timeToCoordinate(Math.floor(b.time/tf)*tf),y=series.priceToCoordinate(b.price);
   if(x==null||y==null||x<0||x>right||y<0||y>bottom)continue;
-  const label=b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
+  const label=latest.volume_unit==="contracts"?fmt(b.size):b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
   const r=bubbleRadius(b.size);
   candidates.push({...b,x,y,r,label});
  }
@@ -113,7 +113,7 @@ function paint(s){
  sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
  if(before&&!s.watchlist.includes(before))chosen=s.symbol;
  el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
- el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ")+(s.volume_unit==="contracts"?" | "+(s.contract||s.symbol)+" · CME · Big trade ≥ "+s.big_trade_min+" contracts":"");
  el("trades").textContent=fmt(s.trades);
  const v=s.volumes,total=v.buy+v.sell+v.unknown;
  el("delta").textContent=fmt(v.buy-v.sell);
@@ -129,6 +129,7 @@ function paint(s){
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
+ series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  const historyCount=s.reference_chart_bars||0;
  if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){

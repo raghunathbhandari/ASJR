@@ -45,12 +45,12 @@ function draw(){
  for(const b of latest.bubbles){
   const x=chart.timeScale().timeToCoordinate(Math.floor(b.time/tf)*tf),y=series.priceToCoordinate(b.price);
   if(x==null||y==null||x<0||x>right||y<0||y>bottom)continue;
-  const radius=Math.min(24,Math.max(9,Math.sqrt(b.size)*.35));
+  const radius=Math.min(24,Math.max(9,Math.sqrt(b.size*(latest?.volume_unit==="contracts"?500/latest.big_trade_min:1))*.35));
   const c=b.side==="buy"?"#73c5ad":b.side==="sell"?"#c07b9f":"#a0a3a8";
   ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=c;ctx.globalAlpha=.25;ctx.fill();
   ctx.globalAlpha=.9;ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke();ctx.fillStyle=c;
   ctx.globalAlpha=1;ctx.font="600 12px system-ui, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-  const label=b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
+  const label=latest.volume_unit==="contracts"?fmt(b.size):b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size);
   ctx.lineJoin="round";ctx.strokeStyle="#111315";ctx.lineWidth=2.8;
   ctx.strokeText(label,x,y);ctx.fillStyle=b.side==="buy"?"#a5eed6":b.side==="sell"?"#f3b4d3":"#e3e5e8";
   ctx.fillText(label,x,y);
@@ -75,7 +75,7 @@ function paint(s){
  sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
  if(before&&!s.watchlist.includes(before))chosen=s.symbol;
  el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
- el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ")+(s.volume_unit==="contracts"?" | "+(s.contract||s.symbol)+" · CME · Big trade ≥ "+s.big_trade_min+" contracts":"");
  el("trades").textContent=fmt(s.trades);
  const v=s.volumes,total=v.buy+v.sell+v.unknown;
  el("delta").textContent=fmt(v.buy-v.sell);
@@ -91,6 +91,7 @@ function paint(s){
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
+ series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  const historyCount=s.reference_chart_bars||0;
  if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){

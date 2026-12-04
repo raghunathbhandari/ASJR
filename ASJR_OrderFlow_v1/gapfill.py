@@ -125,7 +125,14 @@ class GapFill:
                 candle_due=bool(wanted) and now-self.last_attempt.get(symbol,-1e9)>=300
                 refjob=None if is_future else self.reference.next_job(symbol)
                 job=None
-                if self.tickfill and not is_future:
+                if self.tickfill and is_future:
+                    tickflow,tickrows=collector.future_fill.tick_inputs(future_key,flow)
+                    if tickflow.day:
+                        starts=self.tickfill.schedule(future_key,tickflow,tickrows,futures=True)
+                        self.tickfill.build(future_key,tickflow,starts)
+                        if future_job is None:
+                            job=self.tickfill.next_job(future_key,tickflow,tickrows,futures=True)
+                elif self.tickfill:
                     starts=self.tickfill.schedule(symbol,flow,recovered)
                     self.tickfill.build(symbol,flow,starts)
                     if not candle_due and refjob is None:
@@ -146,7 +153,10 @@ class GapFill:
                         if not collector.enabled.get(symbol,False):
                             return
                         if is_future:
-                            await collector.future_fill.recover(historical,contract,future_key,future_job)
+                            if future_job is not None:
+                                await collector.future_fill.recover(historical,contract,future_key,future_job)
+                            elif job is not None:
+                                await self.tickfill.one_page(historical,contract,job,futures=True)
                         elif candle_due:
                             # OHLCV has priority; no concurrent history requests.
                             end=max(wanted)+60
