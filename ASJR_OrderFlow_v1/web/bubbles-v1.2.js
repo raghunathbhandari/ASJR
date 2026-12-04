@@ -116,11 +116,12 @@ function paint(s){
  const b=s.bars.at(-1);el("price").textContent=money(b?.close);
  el("poc").textContent=money(s.levels?.poc);el("va").textContent=money(s.levels?.vah)+" / "+money(s.levels?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold candles = historical/mixed; VP & delta captured only.";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
- series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ series.setData(s.bars.map(({time,open,high,low,close,source})=>({time,open,high,low,close,...(source&&source!=="captured"?{color:"#d3a85f",wickColor:"#d3a85f",borderColor:"#d3a85f"}:{})})));
  if(key!==lastKey&&s.bars.length){const n=s.bars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}
  lines.forEach(l=>series.removePriceLine(l));lines=[];
  if(s.levels)for(const [label,p] of Object.entries(s.levels)){

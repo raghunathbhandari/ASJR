@@ -165,7 +165,7 @@ function draw(){
     }
    }
    // Draw the real OHLC wick and a fixed-width body, never a wide native body.
-   const c=b.close>=b.open?"#bfc4c7":"#3975cb";
+   const c=b.source&&b.source!=="captured"?"#d3a85f":b.close>=b.open?"#bfc4c7":"#3975cb";
    ctx.strokeStyle=c;ctx.lineWidth=1;ctx.beginPath();
    ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
    ctx.fillStyle=c;ctx.fillRect(x-bodyWidth/2,Math.min(yo,yc),bodyWidth,Math.max(1,Math.abs(yc-yo)));
@@ -191,11 +191,12 @@ function paint(s){
  const b=s.bars.at(-1);el("price").textContent=money(b?.close);
  el("poc").textContent=money(s.levels?.poc);el("va").textContent=money(s.levels?.vah)+" / "+money(s.levels?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Captured data only; gaps may exist.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold candles = historical/mixed; VP & delta captured only.";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
  const key=s.symbol+"/"+el("tf").value;
- series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ series.setData(s.bars.map(({time,open,high,low,close,source})=>({time,open,high,low,close,...(source&&source!=="captured"&&el("mode").value==="classic"?{color:"#d3a85f",wickColor:"#d3a85f",borderColor:"#d3a85f"}:{})})));
  if(key!==lastKey&&s.bars.length){recent();lastKey=key;}
  lines.forEach(l=>series.removePriceLine(l));lines=[];
  if(s.levels)for(const [label,p] of Object.entries(s.levels)){
@@ -223,6 +224,6 @@ el("ticker").onchange=async()=>{
  refresh();
 };
 el("tf").onchange=()=>{generation++;refresh();};
-el("mode").onchange=()=>{const u=new URL(window.location.href);u.searchParams.set("view",el("mode").value);window.history.replaceState(null,"",u);applyMode();if(el("mode").value!=="classic")recent();draw();};
+el("mode").onchange=()=>{const u=new URL(window.location.href);u.searchParams.set("view",el("mode").value);window.history.replaceState(null,"",u);applyMode();if(latest)paint(latest);if(el("mode").value!=="classic")recent();draw();};
 el("focus").onclick=()=>{recent();draw();};
 boot();refresh();setInterval(refresh,1000);

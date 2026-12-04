@@ -1,0 +1,147 @@
+"""Nonblocking historical OHLCV gap recovery; never synthesise order flow."""
+import asyncio
+import logging
+import math
+import os
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from engine import day_et
+
+LOG = logging.getLogger("orderflow")
+ET = ZoneInfo("America/New_York")
+
+def missing_minutes(flow, recovered, now=None):
+    now = int(time.time()) if now is None else now
+    if not flow.bars or flow.day != day_et(now):
+        return set()
+    lo, hi = min(flow.bars), min(max(flow.bars), now//60*60)
+    return {ts for ts in range(lo+60,hi,60)
+            if ts not in flow.bars and ts not in recovered
+            and 4 <= datetime.fromtimestamp(ts,ET).hour < 20}
+
+def merge_snapshot(flow, recovered, minutes, now=None):
+    s = flow.snapshot(minutes)
+    if not flow.bars:
+        return dict(s,backfilled_minutes=0,missing_minutes=0,backfill_volume=0.)
+    lo,hi=min(flow.bars),max(flow.bars)
+    recovered={ts:b for ts,b in recovered.items() if lo<ts<hi and ts not in flow.bars}
+    groups={}
+    for ts,b in sorted({**recovered,**flow.bars}.items()):
+        groups.setdefault(ts//(minutes*60)*(minutes*60),[]).append((ts,b))
+    original={b["time"]:b for b in s["bars"]}
+    result=[]
+    for key,parts in sorted(groups.items()):
+        a=original.get(key,{}).copy()
+        n=sum(ts in recovered for ts,b in parts)
+        a.update(time=key,open=parts[0][1]["open"],close=parts[-1][1]["close"],
+            high=max(b["high"] for _,b in parts),low=min(b["low"] for _,b in parts),
+            volume=sum(b["volume"] for _,b in parts),
+            backfill_minutes=n,captured_minutes=len(parts)-n,
+            backfill_volume=sum(b["volume"] for ts,b in parts if ts in recovered),
+            source="historical" if n==len(parts) else "mixed" if n else "captured")
+        a.setdefault("delta",None)
+        a.setdefault("unknown",None)
+        a.setdefault("footprint",[])
+        result.append(a)
+    s.update(bars=result,backfilled_minutes=len(recovered),
+        missing_minutes=len(missing_minutes(flow,recovered,now)),
+        backfill_volume=sum(b["volume"] for b in recovered.values()))
+    return s
+
+class GapFill:
+    def __init__(self, db):
+        self.db=db
+        self.db.execute("""CREATE TABLE IF NOT EXISTS candle_backfill(
+            symbol TEXT NOT NULL, day TEXT NOT NULL, ts INTEGER NOT NULL,
+            open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL,
+            close REAL NOT NULL, volume REAL NOT NULL,
+            PRIMARY KEY(symbol,ts))""")
+        self.db.commit()
+        self.cache={}
+        self.last_attempt={}
+
+    def rows(self,symbol,day):
+        key=(symbol,day)
+        if key not in self.cache:
+            self.cache[key]={r[0]:dict(zip(
+                ("time","open","high","low","close","volume"),r))
+                for r in self.db.execute("""SELECT ts,open,high,low,close,volume
+                    FROM candle_backfill WHERE symbol=? AND day=? ORDER BY ts""",key)}
+            for old in list(self.cache):
+                if old[0]==symbol and old!=key:
+                    del self.cache[old]
+        return self.cache[key]
+
+    def store(self,symbol,flow,bars,now=None):
+        wanted=missing_minutes(flow,self.rows(symbol,flow.day),now)
+        rows=[]
+        for b in bars:
+            if not isinstance(b.date,datetime) or b.date.tzinfo is None:
+                continue
+            ts=int(b.date.timestamp())
+            if ts not in wanted:
+                continue
+            o,h,l,c,v=map(float,(b.open,b.high,b.low,b.close,b.volume))
+            if not all(math.isfinite(x) for x in (o,h,l,c,v)):
+                continue
+            if not (0<l<=min(o,c)<=max(o,c)<=h and v>=0):
+                continue
+            rows.append((symbol,flow.day,ts,o,h,l,c,v))
+        if not rows:
+            return 0
+        self.db.executemany("""INSERT OR IGNORE INTO candle_backfill
+             (symbol,day,ts,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?,?)""",rows)
+        self.db.commit()
+        self.cache.pop((symbol,flow.day),None)
+        return len(rows)
+
+    async def run(self,collector):
+        # A separate async task and on-demand API client isolate historical
+        # errors from the live subscription. No additional broker login.
+        from ib_insync import IB
+        while True:
+            for symbol,(contract,kinds) in list(collector.active.items()):
+                if collector.state!="CONNECTED" or len(kinds)<2 or symbol not in collector.last_trade or symbol in collector.errors:
+                    continue
+                flow=collector.flows.get(symbol)
+                if flow is None:
+                    continue
+                wanted=missing_minutes(flow,self.rows(symbol,flow.day))
+                if not wanted:
+                    continue
+                now=time.monotonic()
+                if now-self.last_attempt.get(symbol,-1e9)<300:
+                    continue
+                self.last_attempt[symbol]=now
+                historical=IB()
+                historical.RaiseRequestErrors=True
+                try:
+                    await historical.connectAsync(
+                        os.getenv("OF_IB_HOST","127.0.0.1"),
+                        int(os.getenv("OF_IB_PORT","4002")),
+                        clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
+                        timeout=10,readonly=True)
+                    # Request ends at the gap boundary, not the ongoing minute.
+                    # One request may cover multiple gaps; save missing minutes only.
+                    end=max(wanted)+60
+                    span=end-min(wanted)
+                    duration="1 D" if span>3600 else "3600 S"
+                    bars=await historical.reqHistoricalDataAsync(
+                        contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
+                        durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
+                        useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
+                    if collector.flows.get(symbol) is flow:
+                        n=self.store(symbol,flow,bars)
+                        LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    LOG.warning("GAPFILL | %s | request failed: %s",symbol,type(exc).__name__)
+                finally:
+                    historical.disconnect()
+                await asyncio.sleep(15)
+            await asyncio.sleep(5)
+
+    def snapshot(self,symbol,flow,minutes):
+        return merge_snapshot(flow,self.rows(symbol,flow.day),minutes)

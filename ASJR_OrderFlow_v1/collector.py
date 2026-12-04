@@ -11,6 +11,7 @@ from datetime import datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from engine import Flow, classify
+from gapfill import GapFill
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent
@@ -43,6 +44,7 @@ class Collector:
         self.db.commit()
         self.run_id = time.time_ns()
         self.demo = demo
+        self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db)
         self.watchlist = read_watchlist(self.path)
         self.selected = self.watchlist[0]
         self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
@@ -221,6 +223,7 @@ class Collector:
                 await asyncio.sleep(.5)
         from ib_insync import IB
         while True:
+            gap_task=None
             try:
                 self.state="CONNECTING"
                 self.ib=IB()
@@ -232,6 +235,8 @@ class Collector:
                 self.state="CONNECTED"
                 self.connection_error=""
                 self.ib.reqMarketDataType(1)
+                if self.gapfill:
+                    gap_task=asyncio.create_task(self.gapfill.run(self))
                 while self.ib.isConnected():
                     self.reload()
                     await self.reconcile()
@@ -245,6 +250,14 @@ class Collector:
                 self.connection_error=f"{type(exc).__name__}: {exc}"[:400]
                 LOG.exception("Collector failed; retry in 20 seconds")
             finally:
+                if gap_task:
+                    gap_task.cancel()
+                    try:
+                        await gap_task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        LOG.exception("Gapfill worker stopped")
                 for s in list(self.active):
                     self.cancel(s)
                 if self.ib and self.ib.isConnected():
@@ -278,7 +291,7 @@ class Collector:
         return dict(symbol=s,watchlist=self.watchlist,selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
                     age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
-                    **self.flow(s).snapshot(minutes))
+                    **(self.gapfill.snapshot(s,self.flow(s),minutes) if self.gapfill else self.flow(s).snapshot(minutes)))
 
     def close(self):
         self.db.commit()
