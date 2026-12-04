@@ -1,0 +1,103 @@
+"use strict";
+const el=id=>document.getElementById(id);
+let chart,series,overlay=el("overlay"),latest=null,lastKey="",lines=[],busy=false,chosen="",generation=0;
+const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
+const money=n=>n==null?"—":Number(n).toFixed(2);
+const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
+const ukClock=t=>new Date(t*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});
+function boot(){
+ if(!window.LightweightCharts){el("empty").textContent="Chart library not installed. See docs/05_VPS_BOT.md.";return;}
+ const L=window.LightweightCharts;
+ chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:"#111315"},textColor:"#9da3aa",attributionLogo:true},
+  grid:{vertLines:{color:"#212529"},horzLines:{color:"#272b2e"}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
+  timeScale:{timeVisible:true,secondsVisible:false,borderColor:"#303437",tickMarkFormatter:t=>typeof t==="number"?ukClock(t):null},
+  localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true});
+ el("fit").onclick=()=>chart.timeScale().fitContent();
+ setInterval(draw,100);
+}
+function draw(){
+ if(!chart||!series||!latest)return;
+ const box=el("chartbox"),w=box.clientWidth,h=box.clientHeight,dpr=window.devicePixelRatio||1;
+ if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);}
+ const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+ const right=w-chart.priceScale("right").width(), bottom=h-chart.timeScale().height();
+ if(right<=0||bottom<=0)return;
+ ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
+ const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
+ const colW=Math.min(145,right*.22);
+ const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
+ for(const r of rows){
+  const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
+  if(y==null||y2==null)continue;
+  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.85));
+  ctx.fillStyle=latest.levels&&r.price===latest.levels.poc?"#d1b879":"#858b93";ctx.globalAlpha=.60;
+  ctx.fillRect(2,y-bh/2,colW*r.volume/maxV,bh);
+  ctx.fillStyle=r.delta>=0?"#72b6a7":"#b57898";ctx.globalAlpha=.80;
+  const dw=colW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
+ }
+ ctx.globalAlpha=1;
+ const tf=Number(el("tf").value)*60;
+ for(const b of latest.bubbles){
+  const x=chart.timeScale().timeToCoordinate(Math.floor(b.time/tf)*tf),y=series.priceToCoordinate(b.price);
+  if(x==null||y==null||x<0||x>right||y<0||y>bottom)continue;
+  const radius=Math.min(24,Math.max(9,Math.sqrt(b.size)*.35));
+  const c=b.side==="buy"?"#73c5ad":b.side==="sell"?"#c07b9f":"#a0a3a8";
+  ctx.beginPath();ctx.arc(x,y,radius,0,Math.PI*2);ctx.fillStyle=c;ctx.globalAlpha=.25;ctx.fill();
+  ctx.globalAlpha=.9;ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke();ctx.fillStyle=c;
+  ctx.font="11px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(b.size>=1000?(b.size/1000).toFixed(1)+"K":fmt(b.size),x,y);
+ }
+ ctx.restore();
+}
+function paint(s){
+ latest=s;
+ const sel=el("ticker"),before=sel.value;
+ if([...sel.options].map(o=>o.value).join(",")!==s.watchlist.join(",")){
+  sel.replaceChildren(...s.watchlist.map(v=>new Option(v,v)));
+ }
+ sel.value=s.watchlist.includes(chosen)?chosen:s.symbol;
+ if(before&&!s.watchlist.includes(before))chosen=s.symbol;
+ el("status").textContent=(s.demo?"DEMO · ":"")+s.status;
+ el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ");
+ el("trades").textContent=fmt(s.trades);
+ const v=s.volumes,total=v.buy+v.sell+v.unknown;
+ el("delta").textContent=fmt(v.buy-v.sell);
+ el("unknown").textContent=total?((v.unknown/total)*100).toFixed(1)+"%":"—";
+ const b=s.bars.at(-1);el("price").textContent=money(b?.close);
+ el("poc").textContent=money(s.levels?.poc);el("va").textContent=money(s.levels?.vah)+" / "+money(s.levels?.val);
+ el("coverage").textContent="Historical NY day "+s.day+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | "+s.history_status+" | IBKR filtered history; delta inferred.";
+ el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
+ if(!chart)return;
+ el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
+ const key=s.symbol+"/"+s.day+"/"+el("tf").value;
+ series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ if(key!==lastKey&&s.bars.length){chart.timeScale().fitContent();lastKey=key;}
+ lines.forEach(l=>series.removePriceLine(l));lines=[];
+ if(s.levels)for(const [label,p] of Object.entries(s.levels)){
+  lines.push(series.createPriceLine({price:p,color:label==="poc"?"#d1b879":"#a78bce",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:label.toUpperCase()}));
+ }
+ draw();
+}
+async function refresh(){
+ if(busy)return;busy=true;
+ const token=generation;
+ try{
+  const q=new URLSearchParams({symbol:chosen,minutes:el("tf").value,day:el("historyDay").value});
+  let r=await fetch("/api/state?"+q,{cache:"no-store"});
+  if(r.status===400&&chosen){chosen="";r=await fetch("/api/state?minutes="+el("tf").value,{cache:"no-store"});}
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const s=await r.json();if(token===generation){chosen=s.symbol;paint(s);}
+ }catch(e){el("status").textContent="WEB FEED OFFLINE";el("error").textContent=String(e);}
+ finally{busy=false;}
+}
+el("historyDay").onchange=()=>{generation++;latest=null;refresh();};
+el("ticker").disabled=true;
+el("ticker").onchange=async()=>{
+ const s=el("ticker").value;generation++;chosen=s;latest=null;
+ if(series){series.setData([]);lines.forEach(l=>series.removePriceLine(l));lines=[];}
+ try{const r=await fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:s})});if(!r.ok)throw Error("Selection failed: "+r.status);}
+ catch(e){el("error").textContent=String(e);}
+ refresh();
+};
+el("tf").onchange=()=>{generation++;refresh();};
+boot();refresh();setInterval(refresh,5000);
