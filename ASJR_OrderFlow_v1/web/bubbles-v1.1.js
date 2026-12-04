@@ -118,6 +118,7 @@ function paint(s){
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
  if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold dots = historical/mixed OHLCV; VP & delta use available ticks only.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
+ if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status;
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
  if(!chart)return;
  el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
@@ -125,8 +126,16 @@ function paint(s){
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  if(key!==lastKey&&s.bars.length){const n=s.bars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}
  lines.forEach(l=>series.removePriceLine(l));lines=[];
- if(s.levels)for(const [label,p] of Object.entries(s.levels)){
-  lines.push(series.createPriceLine({price:p,color:label==="poc"?"#c5ac76":"#8e7fae",lineWidth:1,lineStyle:label==="poc"?0:2,axisLabelVisible:true,title:label.toUpperCase()}));
+ // Prefer fixed D-1 estimated value-area references; developing VP stays in metrics/profile.
+ const refs=s.reference_levels||{}, fixed=Number.isFinite(refs.poc_est);
+ const chartLevels=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:Object.assign({},s.levels||{});
+ for(const k of ["pdh","pdl","ovh","ovl"])if(Number.isFinite(refs[k]))chartLevels[k]=refs[k];
+ for(const [label,p] of Object.entries(chartLevels)){
+  if(!Number.isFinite(p))continue;
+  const key=label.replace("_est",""), high=key==="pdh"||key==="ovh", low=key==="pdl"||key==="ovl";
+  const color=high?"#b87979":low?"#70a38c":key==="poc"?"#c5ac76":"#8e7fae";
+  const name=label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
+  lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"?0:key.startsWith("ov")?1:2,axisLabelVisible:true,title:name}));
  }
  draw();
 }

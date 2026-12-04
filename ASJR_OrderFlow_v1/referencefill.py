@@ -1,0 +1,204 @@
+"""Previous-session reference recovery. Official minute bars, estimated VP only."""
+import asyncio
+import json
+import logging
+import math
+import time
+from datetime import datetime, timezone, timedelta
+from collections import defaultdict
+from zoneinfo import ZoneInfo
+from engine import value_area
+
+ET=ZoneInfo("America/New_York")
+LOG=logging.getLogger("orderflow")
+
+def utc(ts):
+    return datetime.fromtimestamp(ts,timezone.utc)
+
+def clock(day,hour,minute=0):
+    return int(datetime.fromisoformat(day).replace(hour=hour,minute=minute,tzinfo=ET).timestamp())
+
+def parse_schedule(schedule, day):
+    """Use broker RTH schedule; no weekday/holiday guess for D-1."""
+    zone=ZoneInfo({"EST":"America/New_York","EDT":"America/New_York",
+                   "Eastern Standard Time":"America/New_York"}.get(schedule.timeZone,schedule.timeZone))
+    def stamp(s):
+        for fmt in ("%Y%m%d-%H:%M:%S","%Y%m%d %H:%M:%S","%Y%m%d  %H:%M:%S"):
+            try:return int(datetime.strptime(s,fmt).replace(tzinfo=zone).timestamp())
+            except ValueError:pass
+        raise ValueError("Unrecognised IBKR schedule timestamp")
+    found=[]
+    for s in schedule.sessions:
+        d=datetime.strptime(s.refDate.replace("-",""),"%Y%m%d").date().isoformat()
+        if d<day:
+            a,b=stamp(s.startDateTime),stamp(s.endDateTime)
+            if a<b:found.append((d,a,b))
+    return max(found) if found else None
+
+def reference_levels(regular, post, pre, bin_cents=10):
+    levels={}
+    if regular:
+        levels.update(pdh=max(r["high"] for r in regular),pdl=min(r["low"] for r in regular))
+        # Put each minute's reported volume at its WAP (fallback HLC3).
+        # This is NOT a tick-by-tick volume-at-price distribution.
+        bins=defaultdict(float)
+        for r in regular:
+            p=r["wap"]
+            if not r["low"]<=p<=r["high"]:
+                p=(r["high"]+r["low"]+r["close"])/3
+            if r["volume"]>0:
+                cents=int(p*100+.5)//bin_cents*bin_cents
+                bins[cents]+=r["volume"]
+        vp=value_area([dict(price=k/100,volume=v) for k,v in sorted(bins.items())])
+        if vp:
+            levels.update({k+"_est":v for k,v in vp.items()})
+    overnight=post+pre
+    if overnight:
+        levels.update(ovh=max(r["high"] for r in overnight),ovl=min(r["low"] for r in overnight))
+    return levels
+
+class ReferenceFill:
+    def __init__(self,db):
+        self.db=db
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS reference_sessions(
+            symbol TEXT, target_day TEXT, prev_day TEXT, rth_start INTEGER, rth_end INTEGER,
+            PRIMARY KEY(symbol,target_day));
+        CREATE TABLE IF NOT EXISTS reference_bars(
+            symbol TEXT, day TEXT, ts INTEGER, open REAL, high REAL, low REAL,
+            close REAL, volume REAL, wap REAL, PRIMARY KEY(symbol,ts));
+        CREATE TABLE IF NOT EXISTS reference_windows(
+            symbol TEXT, day TEXT, segment TEXT, start INTEGER, stop INTEGER, count INTEGER,
+            PRIMARY KEY(symbol,day,segment,start));
+        """)
+        self.cache={}
+        self.retry={}
+
+    def session(self,symbol,day):
+        return self.db.execute("""SELECT prev_day,rth_start,rth_end FROM reference_sessions
+            WHERE symbol=? AND target_day=?""",(symbol,day)).fetchone()
+
+    def plan(self,symbol,now=None):
+        now=int(time.time()) if now is None else int(now)
+        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        session=self.session(symbol,day)
+        if not session:
+            return day, [("schedule",day,0,0)]
+        prev,a,b=session
+        windows=[("rth",prev,a,b),("post",prev,b,clock(prev,20))]
+        # Today's premarket only; no calendar days between D-1 and D0.
+        # During premarket, refresh by completed five-minute chunks.
+        end=min(clock(day,9,30),now//300*300)
+        if end>clock(day,4):
+            windows.append(("pre",day,clock(day,4),end))
+        pending=[]
+        for seg,d,lo,hi in windows:
+            if hi<=lo:continue
+            prior=self.db.execute("""SELECT stop FROM reference_windows
+                WHERE symbol=? AND day=? AND segment=? AND start=?""",(symbol,d,seg,lo)).fetchone()
+            if not prior or prior[0]<hi:
+                pending.append((seg,d,lo,hi))
+        return day,pending
+
+    def next_job(self,symbol,now=None):
+        day,jobs=self.plan(symbol,now)
+        for job in jobs:
+            if time.monotonic()>=self.retry.get((symbol,job[0],job[1]),0):
+                return day,job
+        return None
+
+    async def recover(self,ib,contract,symbol,job):
+        target,(seg,day,lo,hi)=job
+        key=(symbol,seg,day)
+        self.retry[key]=time.monotonic()+300
+        try:
+            if seg=="schedule":
+                schedule=await asyncio.wait_for(ib.reqHistoricalScheduleAsync(
+                    contract,10,endDateTime=datetime.now(timezone.utc),useRTH=True),25)
+                session=parse_schedule(schedule,target)
+                if session:
+                    with self.db:
+                        self.db.execute("INSERT OR REPLACE INTO reference_sessions VALUES(?,?,?,?,?)",
+                            (symbol,target,*session))
+                    self.cache.pop((symbol,target),None)
+                    LOG.info("REFFILL | %s | D-1 session=%s",symbol,session[0])
+                return
+            # At most one day's minute bars; save only the requested D-1/D0 segment.
+            bars=await ib.reqHistoricalDataAsync(contract,endDateTime=utc(hi),
+                durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",
+                useRTH=seg=="rth",formatDate=2,keepUpToDate=False,timeout=25)
+            count=self.store(symbol,day,seg,lo,hi,bars)
+            if count:
+                self.cache.pop((symbol,target),None)
+                LOG.info("REFFILL | %s | %s %s bars=%d",symbol,day,seg,count)
+            else:
+                LOG.info("REFFILL | %s | %s %s empty/unverified; retry",symbol,day,seg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOG.warning("REFFILL | %s | %s failed: %s",symbol,seg,type(exc).__name__)
+
+    def store(self,symbol,day,seg,lo,hi,bars):
+        rows=[]
+        for bar in bars:
+            if not isinstance(bar.date,datetime) or bar.date.tzinfo is None:
+                continue
+            ts=int(bar.date.timestamp())
+            if not lo<=ts<hi:
+                continue
+            o,h,l,c,v=map(float,(bar.open,bar.high,bar.low,bar.close,bar.volume))
+            if not all(math.isfinite(x) for x in (o,h,l,c,v)) or not (0<l<=min(o,c)<=max(o,c)<=h and v>=0):
+                continue
+            wap=float(getattr(bar,"average",0) or 0)
+            if not math.isfinite(wap):wap=0.
+            rows.append((symbol,day,ts,o,h,l,c,v,wap))
+        if not rows:
+            return 0
+        # Do not overwrite known rows or mark empty responses as complete.
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",rows)
+            self.db.execute("INSERT OR REPLACE INTO reference_windows VALUES(?,?,?,?,?,?)",
+                (symbol,day,seg,lo,hi,len(rows)))
+        return len(rows)
+
+    def read(self,symbol,day,lo,hi):
+        return [dict(zip(("high","low","close","volume","wap"),r)) for r in self.db.execute(
+            """SELECT high,low,close,volume,wap FROM reference_bars
+                WHERE symbol=? AND day=? AND ts>=? AND ts<? ORDER BY ts""",(symbol,day,lo,hi))]
+
+    def snapshot(self,symbol,bin_cents,now=None):
+        now=int(time.time()) if now is None else int(now)
+        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        key=(symbol,day)
+        session=self.session(symbol,day)
+        if not session:
+            return dict(reference_day=None,reference_levels={},reference_status="D-1 schedule pending")
+        prev,a,b=session
+        end=min(clock(day,9,30),now//60*60)
+        cache=self.cache.get(key)
+        if cache and cache[0]==bin_cents and cache[1]==end:
+            return cache[2]
+        reg=self.read(symbol,prev,a,b)
+        post=self.read(symbol,prev,b,clock(prev,20))
+        pre=self.read(symbol,day,clock(day,4),end)
+        levels=reference_levels(reg,post,pre,bin_cents)
+        def covered(d,seg,lo,hi):
+            row=self.db.execute("""SELECT stop FROM reference_windows WHERE symbol=? AND day=?
+                AND segment=? AND start=?""",(symbol,d,seg,lo)).fetchone()
+            return bool(row and row[0]>=hi)
+        regular_ok=covered(prev,"rth",a,b)
+        post_ok=b>=clock(prev,20) or covered(prev,"post",b,clock(prev,20))
+        pre_ok=end>=clock(day,9,30) and covered(day,"pre",clock(day,4),clock(day,9,30))
+        # Never present an incomplete overnight range as a confirmed level.
+        if not regular_ok:
+            for k in ("pdh","pdl","poc_est","vah_est","val_est"):levels.pop(k,None)
+        if not (post_ok and pre_ok):
+            levels.pop("ovh",None);levels.pop("ovl",None)
+        result=dict(reference_day=prev,reference_levels=levels,
+            reference_status=f"D-1 RTH bars {len(reg)} | Overnight bars {len(post)+len(pre)} | "
+            +("overnight ready" if post_ok and pre_ok else "overnight pending")
+            +" | VP estimate: minute WAP")
+        self.cache[key]=(bin_cents,end,result)
+        for old in list(self.cache):
+            if old[0]==symbol and old!=key:del self.cache[old]
+        return result

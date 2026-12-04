@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from engine import day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data
+from referencefill import ReferenceFill
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -61,6 +62,7 @@ class GapFill:
         self.db.commit()
         self.cache={}
         self.last_attempt={}
+        self.reference=ReferenceFill(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
 
     def rows(self,symbol,day):
@@ -104,22 +106,21 @@ class GapFill:
         from ib_insync import IB
         while True:
             for symbol,(contract,kinds) in list(collector.active.items()):
-                if collector.state!="CONNECTED" or len(kinds)<2 or symbol not in collector.last_trade or symbol in collector.errors:
+                if collector.state!="CONNECTED" or not kinds or symbol in collector.errors:
                     continue
-                flow=collector.flows.get(symbol)
-                if flow is None:
-                    continue
+                flow=collector.flow(symbol)
                 recovered=self.rows(symbol,flow.day)
                 wanted=missing_minutes(flow,recovered)
                 now=time.monotonic()
                 candle_due=bool(wanted) and now-self.last_attempt.get(symbol,-1e9)>=300
+                refjob=self.reference.next_job(symbol)
                 job=None
                 if self.tickfill:
                     starts=self.tickfill.schedule(symbol,flow,recovered)
                     self.tickfill.build(symbol,flow,starts)
-                    if not candle_due:
+                    if not candle_due and refjob is None:
                         job=self.tickfill.next_job(symbol,flow,recovered)
-                if not candle_due and job is None:
+                if not candle_due and refjob is None and job is None:
                     continue
                 if candle_due:
                     self.last_attempt[symbol]=now
@@ -143,6 +144,8 @@ class GapFill:
                         if collector.flows.get(symbol) is flow:
                             n=self.store(symbol,flow,bars)
                             LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                    elif refjob is not None:
+                        await self.reference.recover(historical,contract,symbol,refjob)
                     elif job is not None:
                         await self.tickfill.one_page(historical,contract,job)
                 except asyncio.CancelledError:
@@ -159,4 +162,5 @@ class GapFill:
         s=merge_snapshot(flow,recovered,minutes)
         if self.tickfill:
             s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
+        s.update(self.reference.snapshot(symbol,flow.bin_cents))
         return s
