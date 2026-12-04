@@ -36,6 +36,7 @@ HELP = (
     "!runSCommand gateway-start | gateway-status\n"
     "!runSCommand orderflow-start | orderflow-migrate | orderflow-off\n"
     "!runSCommand orderflow-status | orderflow-logs\n"
+    "!runSCommand orderflow-test | orderflow-test-status\n"
     "Read-only tools/tests plus fixed lifecycle operations. Git pull/push remain !gitpull / !gitpush."
 )
 SECRET = re.compile(
@@ -182,6 +183,8 @@ def _execute(tokens, root):
     python = str(PYTHON)
     scan = "RudraScanner/scan_now.py"
     commands = {
+        "orderflow-test": (["/bin/bash", "ASJR_OrderFlow_v1/probe.sh", "start"], 20),
+        "orderflow-test-status": (["/bin/bash", "ASJR_OrderFlow_v1/probe.sh", "status"], 10),
         "gateway-start": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "start"], 20),
         "gateway-status": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "status"], 10),
         "orderflow-start": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "start"], 20),

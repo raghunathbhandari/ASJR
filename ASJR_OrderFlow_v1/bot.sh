@@ -13,6 +13,7 @@ session_exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
 port_listens() { ss -H -ltn 'sport = :8765' | grep -q .; }
 start_bot() {
     if session_exists; then echo "ORDERFLOW | ALREADY RUNNING | tmux $SESSION"; return; fi
+    if tmux has-session -t "=orderflow_probe" 2>/dev/null; then echo "ORDERFLOW | REFUSED | probe running"; return 1; fi
     if systemctl is-active --quiet "$UNIT"; then
         echo "ORDERFLOW | REFUSED | legacy systemd service active; use migrate"; return 1
     fi
@@ -38,6 +39,7 @@ case "${1:-}" in
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         start_bot ;;
     off|stop)
+        if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         if session_exists; then
             tmux send-keys -t "=$SESSION" C-c
             for i in {1..10}; do session_exists || break; sleep 1; done
