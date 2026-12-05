@@ -13,6 +13,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from diagnostics import ROOT,RUNTIME,report,port_rows
 from maintenance import active,schedule
+from incident_report import stage as stage_incident
 
 LOG=logging.getLogger("asjr.watchdog")
 HOLD=RUNTIME/"watchdog_hold"
@@ -142,6 +143,7 @@ def cycle():
             LOG.info("%s | %s",schedule()["detail"],"Intentional stop; startup suspended" if held else "Automatic startup enabled")
         state.update(maintenance=maint,held=held)
         candidate=safe_start_candidate(data,held,maint)
+        startup=None
         attempts=state.get("attempts",{})
         if rows.get("Gateway process")==rows.get("IBKR API")=="PASS":attempts.pop("gateway",None)
         if rows.get("BOT process")==rows.get("Web API")=="PASS":attempts.pop("bot",None)
@@ -151,10 +153,14 @@ def cycle():
                 rec={"count":rec["count"]+1,"last":now}
                 attempts[candidate]=rec;state["attempts"]=attempts;save_state(state)
                 ok=start_service(candidate)
+                startup=candidate+(" requested" if ok else " failed")
                 LOG.warning("Startup %s attempt %d: %s; verify next cycle",candidate,rec["count"],"requested" if ok else "failed/refused")
             elif rec["count"]>=MAX_ATTEMPTS:LOG.warning("Startup budget exhausted for %s; manual intervention required",candidate)
         state.update(attempts=attempts,last_check=stamp(),overall=data["overall"],faults=faults)
-        save_state(state);heartbeat()
+        save_state(state)
+        try:stage_incident(data,state,startup)
+        except Exception as exc:LOG.warning("Incident snapshot failed: %s",type(exc).__name__)
+        heartbeat()
         LOG.info("Health %s | %d active critical/action-required issues",data["overall"],len(faults))
 def main():
     p=argparse.ArgumentParser()

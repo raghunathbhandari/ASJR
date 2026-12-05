@@ -28,6 +28,19 @@ case "$1" in
     [[ -s "$RUNTIME/watchdog_discord_webhook" ]] && echo "WATCHDOG | Discord configuration exists; test-alert verifies delivery" || echo "WATCHDOG | Discord webhook not configured"
     journalctl -u "$SERVICE" -n 12 --no-pager
     ;;
+ report) exec "$P" "$ROOT/incident_report.py" --show ;;
+ publish-report) exec "$P" "$ROOT/incident_report.py" --force ;;
+ configure-git-report)
+    "$P" "$ROOT/incident_report.py" --configure
+    install -m 0644 "$ROOT/asjr-orderflow-report.service" /etc/systemd/system/asjr-orderflow-report.service
+    install -m 0644 "$ROOT/asjr-orderflow-report.timer" /etc/systemd/system/asjr-orderflow-report.timer
+    systemctl daemon-reload
+    systemctl enable --now asjr-orderflow-report.timer
+    ;;
+ off-git-report)
+    systemctl disable --now asjr-orderflow-report.timer
+    systemctl stop asjr-orderflow-report.service
+    ;;
  test-alert) exec "$P" "$ROOT/watchdog.py" --test-alert ;;
  reset-budget) exec "$P" "$ROOT/watchdog.py" --reset-budget ;;
  configure-alert)
@@ -46,5 +59,5 @@ case "$1" in
     unset url
     echo "WATCHDOG | external heartbeat configured; configure missed-ping Discord notifications at provider"
     ;;
- *) echo "Usage: bash watchdog.sh start|off|status|configure-alert|test-alert|reset-budget|configure-heartbeat"; exit 2 ;;
+ *) echo "Usage: bash watchdog.sh start|off|status|configure-alert|test-alert|reset-budget|configure-heartbeat|report|configure-git-report|publish-report|off-git-report"; exit 2 ;;
 esac

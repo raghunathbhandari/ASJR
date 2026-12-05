@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish sanitized ASJR status to verified private GitHub repository
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+WorkingDirectory=/root/trading/ASJR/ASJR_OrderFlow_v1
+ExecStart=/root/trading/venv_new/bin/python -u /root/trading/ASJR/ASJR_OrderFlow_v1/incident_report.py
+TimeoutStartSec=50
