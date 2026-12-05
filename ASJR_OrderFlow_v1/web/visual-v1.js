@@ -67,8 +67,8 @@ const ASJRTradeAmounts=(()=>{
   try{
    const r=await fetch("/api/visual/state",{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
    const next=await r.json();
-   if(token===version&&!busy){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
-  }catch(e){if(token===version&&!busy){state=null;draft=null;by("tradeError").textContent=String(e);control();list();}}
+   if(token===version&&!busy&&!drag){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
+  }catch(e){if(token===version&&!busy&&!drag){state=null;draft=null;by("tradeError").textContent=String(e);control();list();}}
   finally{polling=false;}
  }
  async function send(payload){
@@ -139,7 +139,7 @@ const ASJRTradeAmounts=(()=>{
   if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage,close:true});
   for(const o of state.orders){
    if(o.conId!==state.conId||o.price==null)continue;
-   const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
+   const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:["TP","SL"].includes(o.role));
    const removable=state.can_manage&&o.cancellable;
    rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,title:o.role==="ENTRY"?o.side+" LIMIT":o.role,side:o.side,quantity:Math.max(0,o.quantity-o.filled),owned:o.owned,editable,remove:removable,order:o.id,pending:pending(o)});
   }
@@ -158,7 +158,7 @@ const ASJRTradeAmounts=(()=>{
   if(!drag||e.pointerId!==drag.pointerId)return;
   const d=drag;drag=null;
   if(!commit&&draft&&d.row.draft)draft[d.row.field]=d.row.price;
-  if(commit&&!d.row.draft&&d.price!==d.row.price)send({action:"modify",order_id:d.row.order,price:d.price});
+  if(commit&&!d.row.draft&&d.price!==d.row.price)send({action:"modify",order_id:d.row.order,price:d.price,expected_price:d.row.price});
   draw();
  }
  function draw(){

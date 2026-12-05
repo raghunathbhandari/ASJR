@@ -2,7 +2,7 @@ import unittest
 import asyncio
 import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -95,3 +95,63 @@ class VisualTest(unittest.TestCase):
         sl.orderStatus.status="PendingCancel"
         self.assertFalse(can_cancel(sl,None))
         self.assertFalse(can_cancel(foreign,None))
+
+    def test_attached_exit_modification_before_fill(self):
+        def trade(r,oid,parent,status,side,kind,price):
+            return SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=oid,parentId=parent,
+                account="DU123",orderRef="ASJRVT:test:"+r,action=side,orderType=kind,
+                lmtPrice=price if kind=="LMT" else 0,auxPrice=price if kind=="STP" else 0,
+                totalQuantity=1,tif="GTC",transmit=True),
+                contract=SimpleNamespace(conId=123,localSymbol="MESZ6"),
+                orderStatus=SimpleNamespace(status=status,filled=0))
+        entry=trade("ENTRY",1,0,"PendingSubmit","BUY","LMT",7300)
+        tp=trade("TP",2,1,"PreSubmitted","SELL","LMT",7310)
+        sl=trade("SL",3,1,"PreSubmitted","SELL","STP",7290)
+        orders=[entry,tp,sl]
+        self.assertTrue(order_info(tp,None)["editable"])
+        self.assertTrue(order_info(sl,None)["editable"])
+        for t,price,field in ((tp,7320,"lmtPrice"),(sl,7295,"auxPrice")):
+            amend=modified_order(t,None,orders,price)
+            self.assertEqual(getattr(amend,field),price)
+            self.assertNotEqual(getattr(t.order,field),price)
+            for attr in ("orderId","parentId","clientId","orderRef","account","totalQuantity","action","tif"):
+                self.assertEqual(getattr(amend,attr),getattr(t.order,attr))
+        with self.assertRaises(ValueError):modified_order(tp,None,orders,7299)
+        with self.assertRaises(ValueError):modified_order(sl,None,orders,7301)
+        with self.assertRaises(ValueError):modified_order(sl,None,[sl],7295)
+        entry.order.action="SELL";tp.order.action=sl.order.action="BUY"
+        self.assertEqual(modified_order(tp,None,orders,7295).lmtPrice,7295)
+        self.assertEqual(modified_order(sl,None,orders,7305).auxPrice,7305)
+        sl.orderStatus.status="PendingCancel"
+        self.assertFalse(can_modify(sl,None))
+
+    def test_filled_stop_can_lock_profit_without_detaching(self):
+        p=SimpleNamespace(position=1,contract=SimpleNamespace(conId=123))
+        t=SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=3,parentId=1,
+            orderRef="ASJRVT:test:SL",account="DU123",action="SELL",orderType="STP",
+            auxPrice=7290,totalQuantity=1,transmit=True),
+            contract=SimpleNamespace(conId=123),
+            orderStatus=SimpleNamespace(status="Submitted",filled=0))
+        self.assertEqual(modified_order(t,p,[t],7305).auxPrice,7305)
+        self.assertEqual(modified_order(t,p,[t],7305).parentId,1)
+        t.order.totalQuantity=2
+        with self.assertRaises(ValueError):modified_order(t,p,[t],7305)
+
+    def test_modify_reconcile_needs_fresh_matching_broker_price(self):
+        v=VisualTrading.__new__(VisualTrading);v.account="DU123"
+        v.db=sqlite3.connect(":memory:");self.addCleanup(v.db.close)
+        v.db.execute("CREATE TABLE requests(id TEXT PRIMARY KEY,action TEXT,state TEXT,ts REAL)")
+        v.db.execute("CREATE TABLE request_prices(id TEXT PRIMARY KEY,ref TEXT,conid INTEGER,price REAL)")
+        v.db.execute("INSERT INTO requests VALUES('r','modify','pending',0)")
+        v.db.execute("INSERT INTO request_prices VALUES('r','ASJRVT:test:TP',123,7320)")
+        t=SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,account=v.account,
+            orderRef="ASJRVT:test:TP",orderType="LMT",lmtPrice=7310),
+            contract=SimpleNamespace(secType="FUT",symbol="MES",currency="USD",conId=123),
+            orderStatus=SimpleNamespace(status="PreSubmitted"))
+        v.reconcile([t],[],[t])
+        self.assertTrue(v.modification_unresolved())
+        t.order.lmtPrice=7320
+        v.reconcile([t],[],[])
+        self.assertTrue(v.modification_unresolved())
+        v.reconcile([t],[],[t])
+        self.assertFalse(v.modification_unresolved())

@@ -77,6 +77,57 @@ def cancellation_group(t,p,orders):
     return [t]+[x for x in orders if owned(x) and x.contract.conId==t.contract.conId
                 and x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
 
+def order_price(o):
+    return o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
+
+def can_modify(t,p):
+    r=role(t,p)
+    return (owned(t) and t.orderStatus.status in WORKING
+            and ((r=="ENTRY" and not p and t.order.orderType=="LMT")
+                 or (r=="TP" and t.order.orderType=="LMT")
+                 or (r=="SL" and t.order.orderType=="STP")))
+
+def modified_order(t,p,orders,value):
+    """Amend one existing order; never recreate or detach a bracket."""
+    if not can_modify(t,p):raise ValueError("Order not editable")
+    v=tick(value)
+    o=copy.copy(t.order)
+    r=role(t,p)
+    def same_bracket(x):
+        return (owned(x) and x.contract.conId==t.contract.conId
+                and x.order.clientId==o.clientId and x.order.account==o.account
+                and x.order.orderRef.rsplit(":",1)[0]==o.orderRef.rsplit(":",1)[0])
+    if r=="ENTRY":
+        children=[x for x in orders if same_bracket(x) and x.order.parentId==o.orderId]
+        tp=next((x.order.lmtPrice for x in children if role(x,p)=="TP"),None)
+        sl=next((x.order.auxPrice for x in children if role(x,p)=="SL"),None)
+        if ((tp is not None and not (v<tp if o.action=="BUY" else v>tp))
+            or (sl is not None and not (sl<v if o.action=="BUY" else sl>v))):
+            raise ValueError("Entry must remain between any remaining TP/SL levels")
+    elif not p:
+        parent=next((x for x in orders if same_bracket(x)
+                     and x.order.orderId==o.parentId and role(x,None)=="ENTRY"),None)
+        if (not parent or parent.order.orderType!="LMT"
+            or parent.orderStatus.status not in WORKING|PENDING
+            or parent.orderStatus.filled!=0
+            or o.action!=("SELL" if parent.order.action=="BUY" else "BUY")):
+            raise ValueError("Attached limit parent not confirmed; inspect IBKR")
+        entry=tick(parent.order.lmtPrice)
+        above=(r=="TP")== (parent.order.action=="BUY")
+        if not (v>entry if above else v<entry):
+            raise ValueError("Exit must be on correct side of pending entry")
+    else:
+        if (p.contract.conId!=t.contract.conId or o.action!=("SELL" if p.position>0 else "BUY")
+            or o.totalQuantity-t.orderStatus.filled>abs(p.position)):
+            raise ValueError("Exit does not match current position; inspect IBKR")
+        if any(same_bracket(x) and x.order.orderId==o.parentId and role(x,p)=="ENTRY" for x in orders):
+            raise ValueError("Partial entry fill; manage in IBKR or close position")
+        # After fill a protective stop may cross entry to lock profit.
+    if o.orderType=="LMT":o.lmtPrice=v
+    else:o.auxPrice=v
+    o.transmit=True
+    return o
+
 def order_info(t,p):
     o=t.order
     price=o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
@@ -84,7 +135,7 @@ def order_info(t,p):
                 role=role(t,p),side=o.action,kind=o.orderType,quantity=float(o.totalQuantity),
                 filled=float(t.orderStatus.filled),status=t.orderStatus.status,
                 price=price if price is not None and math.isfinite(price) and 0<price<1e7 else None,
-                owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING,
+                owned=owned(t),editable=can_modify(t,p),
                 cancellable=can_cancel(t,p))
 
 async def connect_paper(ib):
@@ -109,6 +160,7 @@ class VisualTrading:
             self.db=sqlite3.connect(Path(runtime)/"visual_requests.sqlite")
             self.db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, action TEXT, state TEXT, ts REAL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS request_targets(id TEXT, ref TEXT, PRIMARY KEY(id,ref))")
+            self.db.execute("CREATE TABLE IF NOT EXISTS request_prices(id TEXT PRIMARY KEY, ref TEXT, conid INTEGER, price REAL)")
             self.db.commit()
 
     def close(self):
@@ -156,6 +208,7 @@ class VisualTrading:
             self.ib.disconnect();self.account=None
             raise ValueError("Broker reconciliation unavailable; no order sent")
         if not self.ib.isConnected():raise ValueError("Paper connection lost")
+        self.broker_orders=list(orders)  # fresh openOrder responses, separate from local cached trades
         ps=[p for p in positions if p.account==self.account and is_mes(p.contract) and p.position]
         ts={key(t):t for t in orders if is_mes(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
         for t in self.ib.openTrades():
@@ -163,7 +216,7 @@ class VisualTrading:
                 ts[key(t)]=t
         return ps,list(ts.values())
 
-    def reconcile(self,ts,history):
+    def reconcile(self,ts,history,broker_orders=()):
         """Positive evidence only. Absence of an order does not prove its outcome."""
         evidence={}
         for t in list(history)+list(ts):
@@ -178,10 +231,22 @@ class VisualTrading:
                     self.finish(rid,"acknowledged")
                 elif all(x in WORKING|TERMINAL|PENDING|{"PendingCancel"} for x in statuses):
                     self.finish(rid,"pending")
+            elif action=="modify":
+                target=self.db.execute("SELECT ref,conid,price FROM request_prices WHERE id=?",(rid,)).fetchone()
+                if target and any(self.matches_price(x,*target) for x in broker_orders):
+                    self.finish(rid,"acknowledged")
             elif action in ("cancel","close"):
                 refs=[r[0] for r in self.db.execute("SELECT ref FROM request_targets WHERE id=?",(rid,))]
                 if refs and all(evidence.get(r) in TERMINAL for r in refs):
                     self.finish(rid,"acknowledged")
+
+    def matches_price(self,t,ref,cid,price):
+        return (owned(t) and t.order.account==self.account and is_mes(t.contract)
+                and t.contract.conId==cid and t.order.orderRef==ref
+                and t.orderStatus.status in WORKING and order_price(t.order)==price)
+
+    def modification_unresolved(self):
+        return bool(self.db.execute("SELECT 1 FROM requests WHERE action='modify' AND state IN ('sending','uncertain','pending') LIMIT 1").fetchone())
 
     async def reconciled(self):
         ps,ts=await self.sync()
@@ -191,7 +256,7 @@ class VisualTrading:
                 history+=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
             except Exception:
                 LOG.warning("Visual completed-order reconciliation unavailable")
-        self.reconcile(ts,history)
+        self.reconcile(ts,history,self.broker_orders)
         return ps,ts
 
     def state(self,ps,ts):
@@ -212,7 +277,7 @@ class VisualTrading:
         elif pending:message="PENDING — awaiting broker acknowledgement"
         elif not c:message="Enable MES as Futures in watchlist and wait for contract resolution"
         return dict(mode="PAPER",connected=True,contract=name,conId=cid,position=position,
-                    orders=[order_info(t,p) for t in ts],message=message,
+                    orders=[dict(order_info(t,p),editable=can_modify(t,p) and not self.modification_unresolved()) for t in ts],message=message,
                     can_open=bool(c and not ps and not ts and not blocked),
                     can_manage=bool(same and len(ps)<=1 and not external),
                     uncertain=uncertain,pending=pending)
@@ -286,22 +351,19 @@ class VisualTrading:
                     r=role(t,p)
                     if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
                     if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
-                    if a=="modify" and r!="ENTRY" and not p:raise ValueError("Exit editing available after fill")
                     if a=="cancel":group=cancellation_group(t,p,ts)
                     if a=="modify":
+                        if self.modification_unresolved():
+                            raise ValueError("Previous price modification unresolved; inspect IBKR")
+                        fresh=next((x for x in self.broker_orders if key(x)==key(t)
+                                    and x.order.orderRef==t.order.orderRef
+                                    and x.contract.conId==cid and x.order.account==self.account),None)
+                        if not fresh:raise ValueError("Order not confirmed open by IBKR")
+                        t=fresh
                         v=tick(d.get("price"))
-                        o=copy.copy(t.order)
-                        if r=="ENTRY":
-                            tp=next((x.order.lmtPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="TP"),None)
-                            sl=next((x.order.auxPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="SL"),None)
-                            # Individual exits may have been cancelled by the operator.
-                            if ((tp is not None and not (v<tp if o.action=="BUY" else v>tp))
-                                or (sl is not None and not (sl<v if o.action=="BUY" else sl>v))):
-                                raise ValueError("Entry must remain between any remaining TP/SL levels")
-                        if o.orderType=="LMT":o.lmtPrice=v
-                        elif o.orderType=="STP":o.auxPrice=v
-                        else:raise ValueError("Only limit and stop orders are draggable")
-                        o.transmit=True
+                        if tick(d.get("expected_price"))!=order_price(t.order):
+                            raise ValueError("Order price changed; refresh and drag again")
+                        o=modified_order(t,p,self.broker_orders,v)
             else:raise ValueError("Unknown action")
             self.record(rid,a)
             outcome="acknowledged"
@@ -310,13 +372,15 @@ class VisualTrading:
                     submitted=[self.ib.placeOrder(c,o) for o in orders]
                     outcome=await self.ack(submitted)
                 elif a=="modify":
+                    self.db.execute("INSERT INTO request_prices VALUES(?,?,?,?)",(rid,o.orderRef,cid,v))
+                    self.db.commit()
                     self.ib.placeOrder(t.contract,o)
-                    # Reconcile broker open orders after request; not an execution claim.
+                    # Fresh broker openOrder response at exact price, not cached local order.
                     await asyncio.sleep(.25)
-                    _,check=await self.sync()
-                    found=next((x for x in check if key(x)==key(t)),None)
-                    if not found or (found.order.lmtPrice if o.orderType=="LMT" else found.order.auxPrice)!=v:
-                        raise ValueError("Modification not confirmed; inspect IBKR")
+                    await self.sync()
+                    if not any(key(x)==key(t) and self.matches_price(x,o.orderRef,cid,v)
+                               for x in self.broker_orders):
+                        outcome="pending"
                 elif a=="cancel":
                     self.targets(rid,group)
                     await self.cancel_wait(group)
