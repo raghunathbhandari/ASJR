@@ -4,9 +4,10 @@ import logging
 import math
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone,timedelta
+from copy import copy
 from zoneinfo import ZoneInfo
-from engine import day_et, session_start
+from engine import Flow,day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data
 from referencefill import ReferenceFill, merge_chart_history
 
@@ -22,12 +23,19 @@ def missing_minutes(flow, recovered, now=None):
             if ts not in flow.bars and ts not in recovered
             and 4 <= datetime.fromtimestamp(ts,ET).hour < 20}
 
-def merge_snapshot(flow, recovered, minutes, now=None):
+def overnight_day(ts):
+    d=datetime.fromtimestamp(ts,ET)
+    return (d.date()+timedelta(days=int(d.hour>=18))).isoformat()
+
+def merge_snapshot(flow, recovered, minutes, now=None, full=False):
     s = flow.snapshot(minutes)
-    if not flow.bars:
-        return dict(s,backfilled_minutes=0,missing_minutes=0,backfill_volume=0.)
-    lo,hi=session_start(flow),max(flow.bars)
-    recovered={ts:b for ts,b in recovered.items() if lo<=ts<hi and ts not in flow.bars}
+    if not full:
+        if not flow.bars:
+            return dict(s,backfilled_minutes=0,missing_minutes=0,backfill_volume=0.)
+        lo,hi=session_start(flow),max(flow.bars)
+        recovered={ts:b for ts,b in recovered.items() if lo<=ts<hi and ts not in flow.bars}
+    else:
+        recovered={ts:b for ts,b in recovered.items() if ts not in flow.bars}
     groups={}
     for ts,b in sorted({**recovered,**flow.bars}.items()):
         groups.setdefault(ts//(minutes*60)*(minutes*60),[]).append((ts,b))
@@ -102,6 +110,23 @@ class GapFill:
         self.cache.pop((symbol,flow.day),None)
         return len(rows)
 
+    def stock_tick_inputs(self,symbol,flow,now=None):
+        """Use known positive-volume reference minutes, live ticks take precedence."""
+        groups={}
+        for day,route,rows in self.reference.profile_minutes(symbol,now):
+            groups.setdefault((day,route),{}).update(rows)
+        # Also preserve existing D0 gap repair minutes for the active Flow.
+        if flow.day:
+            groups.setdefault((flow.day,"SMART"),{}).update(self.rows(symbol,flow.day))
+        out=[]
+        for (day,route),rows in sorted(groups.items(),reverse=True):
+            key=symbol if route=="SMART" else "OVERNIGHT:"+symbol
+            base=flow if route=="SMART" and flow.day==day else Flow(flow.bin_cents,flow.big_size,day=day,
+                       day_fn=overnight_day if route=="OVERNIGHT" else day_et)
+            rows={ts:b for ts,b in rows.items() if ts not in flow.bars and base.day_fn(ts)==day}
+            out.append((key,base,rows))
+        return out
+
     def cancel_symbol(self,symbol):
         if self.running_symbol==symbol and self.running_task and not self.running_task.done():
             self.running_task.cancel()
@@ -132,10 +157,12 @@ class GapFill:
                         if future_job is None and job is None:
                             job=self.tickfill.next_job(future_key,tickflow,tickrows,futures=True,newest_first=True)
                 elif self.tickfill:
-                    starts=self.tickfill.schedule(symbol,flow,recovered)
-                    self.tickfill.build(symbol,flow,starts)
-                    if not candle_due and refjob is None:
-                        job=self.tickfill.next_job(symbol,flow,recovered)
+                    for storage,base,rows in self.stock_tick_inputs(symbol,flow):
+                        positive={ts:b for ts,b in rows.items() if b["volume"]>0}
+                        starts=self.tickfill.schedule(storage,base,positive,historical=True)
+                        self.tickfill.build(storage,base,starts)
+                        if not candle_due and refjob is None and job is None:
+                            job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True)
                 if not candle_due and refjob is None and job is None and future_job is None:
                     continue
                 if candle_due:
@@ -171,7 +198,10 @@ class GapFill:
                         elif refjob is not None:
                             await self.reference.recover(historical,contract,symbol,refjob)
                         elif job is not None:
-                            await self.tickfill.one_page(historical,contract,job)
+                            target=contract
+                            if job[0].startswith("OVERNIGHT:"):
+                                target=copy(contract);target.exchange="OVERNIGHT"
+                            await self.tickfill.one_page(historical,target,job,historical=True)
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
@@ -191,9 +221,23 @@ class GapFill:
 
     def snapshot(self,symbol,flow,minutes,now=None):
         recovered=self.rows(symbol,flow.day)
-        s=merge_snapshot(flow,recovered,minutes,now)
-        if self.tickfill:
-            s=merge_tick_data(s,flow,recovered,self.tickfill.ready(symbol,flow),minutes)
+        inputs=self.stock_tick_inputs(symbol,flow,now)
+        all_rows={ts:b for _,_,rows in inputs for ts,b in rows.items()}
+        s=merge_snapshot(flow,all_rows,minutes,now,full=True)
+        wanted={ts:b for ts,b in all_rows.items() if b["volume"]>0}
+        ready={}
+        coverage=[]
+        for key,base,rows in inputs:
+            positive={ts:b for ts,b in rows.items() if b["volume"]>0}
+            valid={ts:d for ts,d in (self.tickfill.ready(key,base) if self.tickfill else {}).items() if ts in positive}
+            ready.update(valid)
+            coverage.append(dict(day=base.day,route="OVERNIGHT" if key.startswith("OVERNIGHT:") else "SMART",
+                                 recovered_minutes=len(valid),pending_minutes=len(positive)-len(valid)))
+        s=merge_tick_data(s,flow,wanted,ready,minutes,historical=True)
+        s["tick_pending_minutes"]=len(wanted)-s["tick_backfilled_minutes"]
+        s["tick_profile_days"]=sorted({base.day for _,base,_ in inputs})
+        s["tick_coverage_by_day"]=coverage
+        s["reference_chart_bars"]=sum(b["source"]=="historical" for b in s["bars"])
         s.update(self.reference.snapshot(symbol,flow.bin_cents,now))
         # Keep PDH/PDL/OVH/OVL; never expose stale D-1-only estimates as swing levels.
         refs={k:v for k,v in s["reference_levels"].items() if not k.endswith("_est")}
@@ -204,4 +248,6 @@ class GapFill:
             refs.update({k+"_est":swing[k] for k in ("poc","vah","val")})
         s["reference_status"]=s["reference_status"].replace("VP estimate: minute WAP",
             "VP estimate: full swing, 100 rows, 70% VA")
-        return merge_chart_history(s,self.reference.chart_history(symbol,minutes,now))
+        s["reference_status"]+=" | D/D-1 tick recovery: "+", ".join(
+            f"{v['day']} {v['route']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']}" for v in coverage)
+        return s

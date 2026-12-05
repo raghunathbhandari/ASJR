@@ -93,3 +93,18 @@ class ReferenceTest(unittest.TestCase):
         bars=g.chart_history("X",15,clock(day,11))
         self.assertEqual([b["session"] for b in bars if b["time"]==lo],["D0 overnight"])
         db.close()
+
+    def test_calendar_weekend_anchors_two_actual_sessions(self):
+        db=sqlite3.connect(":memory:");self.addCleanup(db.close)
+        g=ReferenceFill(db)
+        schedule=NS(timeZone="America/New_York",sessions=[
+            NS(refDate=d.replace("-",""),startDateTime=d.replace("-","")+"-09:30:00",endDateTime=d.replace("-","")+"-16:00:00")
+            for d in ("2026-12-03","2026-12-04")])
+        self.assertTrue(g.record_calendar("X","2026-12-05",schedule))
+        now=clock("2026-12-05",12)
+        self.assertEqual(g.anchor("X",now)[0],"2026-12-04")
+        day,jobs=g.plan("X",now)
+        self.assertEqual(day,"2026-12-04")
+        self.assertIn(("rth","2026-12-04",clock("2026-12-04",9,30),clock("2026-12-04",16)),jobs)
+        self.assertIn(("post","2026-12-04",clock("2026-12-04",16),clock("2026-12-04",20)),jobs)
+        self.assertEqual(g.session("X","2026-12-04")[0],"2026-12-03")

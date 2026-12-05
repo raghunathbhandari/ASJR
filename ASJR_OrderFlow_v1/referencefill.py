@@ -27,8 +27,8 @@ def overnight_bounds(day):
     # Sunday opens earlier; request the available Sunday evening range.
     return clock(evening,18 if d.weekday()==0 else 20),clock(day,3,50)
 
-def parse_schedule(schedule, day):
-    """Use broker RTH schedule; no weekday/holiday guess for D-1."""
+def schedule_sessions(schedule):
+    """Use actual broker RTH sessions, including shortened sessions."""
     zone=ZoneInfo({"EST":"America/New_York","EDT":"America/New_York",
                    "Eastern Standard Time":"America/New_York"}.get(schedule.timeZone,schedule.timeZone))
     def stamp(s):
@@ -39,9 +39,12 @@ def parse_schedule(schedule, day):
     found=[]
     for s in schedule.sessions:
         d=datetime.strptime(s.refDate.replace("-",""),"%Y%m%d").date().isoformat()
-        if d<day:
-            a,b=stamp(s.startDateTime),stamp(s.endDateTime)
-            if a<b:found.append((d,a,b))
+        a,b=stamp(s.startDateTime),stamp(s.endDateTime)
+        if a<b:found.append((d,a,b))
+    return sorted(set(found))
+
+def parse_schedule(schedule, day):
+    found=[s for s in schedule_sessions(schedule) if s[0]<day]
     return max(found) if found else None
 
 def reference_levels(regular, post, pre, bin_cents=10):
@@ -83,6 +86,10 @@ class ReferenceFill:
         CREATE TABLE IF NOT EXISTS reference_sessions(
             symbol TEXT, target_day TEXT, prev_day TEXT, rth_start INTEGER, rth_end INTEGER,
             PRIMARY KEY(symbol,target_day));
+        CREATE TABLE IF NOT EXISTS reference_calendar(
+            symbol TEXT, day TEXT, rth_start INTEGER, rth_end INTEGER, PRIMARY KEY(symbol,day));
+        CREATE TABLE IF NOT EXISTS reference_calendar_checks(
+            symbol TEXT, calendar_day TEXT, anchor_day TEXT, PRIMARY KEY(symbol,calendar_day));
         CREATE TABLE IF NOT EXISTS reference_bars(
             symbol TEXT, day TEXT, ts INTEGER, open REAL, high REAL, low REAL,
             close REAL, volume REAL, wap REAL, PRIMARY KEY(symbol,ts));
@@ -99,12 +106,36 @@ class ReferenceFill:
         return self.db.execute("""SELECT prev_day,rth_start,rth_end FROM reference_sessions
             WHERE symbol=? AND target_day=?""",(symbol,day)).fetchone()
 
-    def plan(self,symbol,now=None):
+    def anchor(self,symbol,now=None):
         now=int(time.time()) if now is None else int(now)
         day=datetime.fromtimestamp(now,ET).date().isoformat()
+        row=self.db.execute("SELECT anchor_day FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,day)).fetchone()
+        if row and row[0]<day:
+            return row[0],min(now,clock(row[0],23,59)+59)
+        return day,now
+
+    def record_calendar(self,symbol,target,schedule):
+        sessions=[s for s in schedule_sessions(schedule) if s[0]<=target]
+        if len(sessions)<2:return False
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO reference_calendar VALUES(?,?,?,?)",
+                [(symbol,*s) for s in sessions])
+            for prev,current in zip(sessions,sessions[1:]):
+                self.db.execute("INSERT OR REPLACE INTO reference_sessions VALUES(?,?,?,?,?)",(symbol,current[0],*prev))
+            self.db.execute("INSERT OR REPLACE INTO reference_calendar_checks VALUES(?,?,?)",(symbol,target,sessions[-1][0]))
+        for cache in (self.cache,self.chart_cache,self.swing_cache):
+            for key in list(cache):
+                if key[0]==symbol:del cache[key]
+        return True
+
+    def plan(self,symbol,now=None):
+        now=int(time.time()) if now is None else int(now)
+        calendar_day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day,now=self.anchor(symbol,now)
+        checked=self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone()
         session=self.session(symbol,day)
-        if not session:
-            return day, [("schedule",day,0,0)]
+        if not session or (not checked and self.db.execute("SELECT 1 FROM reference_calendar WHERE symbol=? LIMIT 1",(symbol,)).fetchone()):
+            return calendar_day, [("schedule",calendar_day,0,0)]
         prev,a,b=session
         on0,on1=overnight_bounds(day)
         pn0,pn1=overnight_bounds(prev)
@@ -115,6 +146,11 @@ class ReferenceFill:
         end=min(clock(day,9,30),now//300*300)
         if end>clock(day,4):
             windows.insert(2,("pre",day,clock(day,4),end))
+        current=self.db.execute("SELECT rth_start,rth_end FROM reference_calendar WHERE symbol=? AND day=?",(symbol,day)).fetchone()
+        if current:
+            ca,cb=current
+            windows.extend([("rth",day,ca,min(cb,now//300*300)),
+                            ("post",day,cb,min(clock(day,20),now//300*300))])
         pending=[]
         for seg,d,lo,hi in windows:
             if hi<=lo:continue
@@ -125,6 +161,10 @@ class ReferenceFill:
         return day,pending
 
     def next_job(self,symbol,now=None):
+        calendar_day=datetime.fromtimestamp(int(time.time()) if now is None else int(now),ET).date().isoformat()
+        if not self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone():
+            if time.monotonic()>=self.retry.get((symbol,"schedule",calendar_day),0):
+                return calendar_day,("schedule",calendar_day,0,0)
         day,jobs=self.plan(symbol,now)
         for job in jobs:
             if time.monotonic()>=self.retry.get((symbol,job[0],job[1]),0):
@@ -139,13 +179,9 @@ class ReferenceFill:
             if seg=="schedule":
                 schedule=await asyncio.wait_for(ib.reqHistoricalScheduleAsync(
                     contract,10,endDateTime=datetime.now(timezone.utc),useRTH=True),25)
-                session=parse_schedule(schedule,target)
-                if session:
-                    with self.db:
-                        self.db.execute("INSERT OR REPLACE INTO reference_sessions VALUES(?,?,?,?,?)",
-                            (symbol,target,*session))
-                    self.cache.pop((symbol,target),None)
-                    LOG.info("REFFILL | %s | D-1 session=%s",symbol,session[0])
+                if self.record_calendar(symbol,target,schedule):
+                    anchor,_=self.anchor(symbol)
+                    LOG.info("REFFILL | %s | calendar anchor=%s",symbol,anchor)
                 return
             # At most one day's minute bars; save only the requested D-1/D0 segment.
             request_contract=contract
@@ -195,10 +231,29 @@ class ReferenceFill:
                     del cache[key]
         return len(rows)
 
+    def profile_minutes(self,symbol,now=None):
+        day,now=self.anchor(symbol,now)
+        session=self.session(symbol,day)
+        if not session:return []
+        prev,a,b=session
+        result=[]
+        for d in (prev,day):
+            lo,hi=overnight_bounds(d)
+            cutoff=now//60*60
+            for route,left,right in (("OVERNIGHT",lo,min(hi,cutoff)),
+                                     ("SMART",clock(d,4),min(clock(d,20),cutoff))):
+                if right<=left:continue
+                rows={ts:dict(time=ts,open=o,high=h,low=l,close=c,volume=v)
+                    for ts,o,h,l,c,v in self.db.execute(
+                    "SELECT ts,open,high,low,close,volume FROM reference_bars WHERE symbol=? AND day=? AND ts>=? AND ts<?",
+                    (symbol,d,left,right))}
+                if rows:result.append((d,route,rows))
+        return result
+
     def chart_history(self,symbol,minutes,now=None):
         """D-1 RTH/postmarket plus D0 premarket, aggregated to the chart timeframe."""
         now=int(time.time()) if now is None else int(now)
-        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day,now=self.anchor(symbol,now)
         session=self.session(symbol,day)
         if not session:
             return []
@@ -243,7 +298,7 @@ class ReferenceFill:
     def swing_profile(self,symbol,flow,recovered,minutes,now=None):
         """Previous RTH open through latest closed chart bar, including extended hours."""
         now=int(time.time()) if now is None else int(now)
-        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day,now=self.anchor(symbol,now)
         session=self.session(symbol,day)
         if not session:return None
         prev,start,_=session
@@ -279,7 +334,7 @@ class ReferenceFill:
 
     def snapshot(self,symbol,bin_cents,now=None):
         now=int(time.time()) if now is None else int(now)
-        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day,now=self.anchor(symbol,now)
         key=(symbol,day)
         session=self.session(symbol,day)
         if not session:

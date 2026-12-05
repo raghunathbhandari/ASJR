@@ -35,9 +35,9 @@ class TickBackfill:
         self.retry={}
         self.next_request=0.
 
-    def candidates(self,flow,recovered,now=None, futures=False):
+    def candidates(self,flow,recovered,now=None, futures=False,historical=False):
         now=int(time.time()) if now is None else now
-        if futures:
+        if futures or historical:
             return {ts for ts in recovered if flow.day_fn(ts)==flow.day and ts not in flow.bars
                     and ts//WINDOW*WINDOW+WINDOW<=now//60*60}
         if not flow.bars or flow.day!=day_et(now):
@@ -46,8 +46,8 @@ class TickBackfill:
         return {ts for ts in recovered if lo<=ts<hi and ts not in flow.bars
                 and ts//WINDOW*WINDOW+WINDOW<=now//60*60}
 
-    def schedule(self,symbol,flow,recovered,now=None,futures=False):
-        starts=sorted({ts//WINDOW*WINDOW for ts in self.candidates(flow,recovered,now,futures)})
+    def schedule(self,symbol,flow,recovered,now=None,futures=False,historical=False):
+        starts=sorted({ts//WINDOW*WINDOW for ts in self.candidates(flow,recovered,now,futures,historical)})
         for start in starts:
             for kind in ("BID_ASK","TRADES"):
                 self.db.execute("INSERT OR IGNORE INTO gap_tick_jobs VALUES(?,?,?,?,?,0)",
@@ -55,8 +55,8 @@ class TickBackfill:
         self.db.commit()
         return starts
 
-    def next_job(self,symbol,flow,recovered,futures=False,newest_first=False):
-        starts=set(self.schedule(symbol,flow,recovered,futures=futures))
+    def next_job(self,symbol,flow,recovered,futures=False,newest_first=False,historical=False):
+        starts=set(self.schedule(symbol,flow,recovered,futures=futures,historical=historical))
         now=time.monotonic()
         direction="DESC" if newest_first else "ASC"
         for start,kind,cursor in self.db.execute("""SELECT start,kind,cursor
@@ -152,14 +152,14 @@ class TickBackfill:
                     del self.cache[old]
         return self.cache[key]
 
-    async def one_page(self,ib,contract,job,futures=False):
+    async def one_page(self,ib,contract,job,futures=False,historical=False):
         # Global pacing across all symbols; BID_ASK is counted twice by IBKR.
         delay=self.next_request-time.monotonic()
         if delay>0:
             await asyncio.sleep(delay)
         self.next_request=time.monotonic()+PACE
         symbol,day,start,kind,cursor=job
-        if not futures and day!=day_et(time.time()):
+        if not (futures or historical) and day!=day_et(time.time()):
             return
         try:
             page=await asyncio.wait_for(ib.reqHistoricalTicksAsync(
@@ -173,12 +173,12 @@ class TickBackfill:
             self.retry[job[:4]]=time.monotonic()+300
             LOG.warning("TICKFILL | %s | %s request failed: %s",symbol,kind,type(exc).__name__)
 
-def merge_tick_data(s,flow,recovered,ready,minutes,futures=False):
+def merge_tick_data(s,flow,recovered,ready,minutes,futures=False,historical=False):
     # Only use historical ticks for minutes missing from the live tick flow.
     # Official recovered OHLCV remains authoritative for displayed candles.
     lo=session_start(flow)
     hi=max(flow.bars) if flow.bars else 0
-    valid={ts:d for ts,d in ready.items() if (futures or lo<=ts<hi) and ts in recovered and ts not in flow.bars}
+    valid={ts:d for ts,d in ready.items() if (futures or historical or lo<=ts<hi) and ts in recovered and ts not in flow.bars}
     s["tick_backfilled_minutes"]=len(valid)
     s["tick_pending_minutes"]=max(0,s.get("backfilled_minutes",0)-len(valid))
     s["historical_trades"]=sum(d["trades"] for d in valid.values())

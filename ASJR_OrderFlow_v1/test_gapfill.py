@@ -51,5 +51,41 @@ class GapFillTest(unittest.TestCase):
         self.assertFalse(missing_minutes(f,{},t+86400))
         db.close()
 
+
+    def test_two_day_stock_profiles_and_overnight_route(self):
+        import json
+        from referencefill import clock,overnight_bounds
+        from gapfill import overnight_day
+        db=sqlite3.connect(":memory:");self.addCleanup(db.close)
+        g=GapFill(db)
+        prev,day="2026-12-03","2026-12-04"
+        a,b=clock(prev,9,30),clock(prev,16)
+        t=clock(day,9,30);on,_=overnight_bounds(day)
+        db.execute("INSERT INTO reference_sessions VALUES(?,?,?,?,?)",("X",day,prev,a,b))
+        db.executemany("INSERT INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",[
+            ("X",prev,a,100,101,99,100,50,100),
+            ("X",day,on,102,103,101,102,60,102),
+            ("X",day,t,103,104,102,103,70,103),
+            ("X",day,t+60,104,105,103,104,80,104)])
+        f=Flow();f.add(t+60,104,10,"buy")
+        now=clock(day,12)
+        inputs=g.stock_tick_inputs("X",f,now)
+        self.assertEqual({(key,base.day) for key,base,_ in inputs},{("X",prev),("X",day),("OVERNIGHT:X",day)})
+        for key,base,rows in inputs:
+            self.assertNotIn(t+60,rows)
+            for ts in rows:
+                hist=Flow(day_fn=base.day_fn);hist.add(ts,rows[ts]["close"],20,"sell")
+                snap=hist.snapshot(1)
+                payload=dict(bar=snap["bars"][0],trades=1,volumes=snap["volumes"],bubbles=snap["bubbles"],profile=snap["profile"])
+                db.execute("INSERT INTO gap_tick_minutes VALUES(?,?,?,?,?,?)",(key,base.day,ts,10,500,json.dumps(payload)))
+        s=g.snapshot("X",f,1,now)
+        self.assertEqual(s["tick_profile_days"],[prev,day])
+        self.assertEqual(s["tick_backfilled_minutes"],3)
+        self.assertEqual(s["tick_pending_minutes"],0)
+        self.assertEqual(s["volumes"],dict(buy=10.,sell=60.,unknown=0.))
+        self.assertEqual([b["volume"] for b in s["bars"]],[50,60,70,10])
+        self.assertEqual([b["delta"] for b in s["bars"]],[-20,-20,-20,10])
+        self.assertEqual(f.trades,1)
+
 if __name__=="__main__":
     unittest.main()
