@@ -25,3 +25,5 @@ Owned TP and SL each have a × on pending and filled brackets; individual cancel
 
 ## Dec 5 order line P&L labels
 TP and SL show projected signed gross USD at the line price; for a draft/pending bracket use the entry limit, for a filled position use broker average entry. BUY/SELL entry shows hypothetical Est. running P&L until filled; position entry shows estimated unrealized P&L using latest chart price, stale labelled. Green positive/red negative, neutral zero or unavailable. Values refresh while dragging; remaining order quantity and current position size used for projected exits. No fees/slippage included. Qty remains available in order list/tooltip. Static UI only, backend and order execution unchanged. JS syntax and seven arithmetic cases plus formatting validated; browser deployment verification pending.
+
+Entry/position line labels now include contract quantity before price (e.g. BUY LIMIT: 1 - 7314.25 | Est. −$73.75). TP/SL labels unchanged. Pending quantity is remaining contracts; position quantity is absolute filled position size. Static UI only; syntax checked, browser verification pending.

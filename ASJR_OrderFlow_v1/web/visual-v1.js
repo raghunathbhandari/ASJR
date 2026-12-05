@@ -187,7 +187,7 @@ const ASJRTradeAmounts=(()=>{
    n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#d1b879":colors[row.role]||colors.OTHER);
    n.line.className="trade-line"+(row.draft?" draft":row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
-   n.label.textContent=row.title+": "+number(value);
+   n.label.textContent=row.title+": "+(["ENTRY","POSITION"].includes(row.role)?row.quantity+" - ":"")+number(value);
    const a=lineAmount(row,rows);
    n.amount.hidden=!a;
    n.amount.textContent=a?" | "+a.text:"";
