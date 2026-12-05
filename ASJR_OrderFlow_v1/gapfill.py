@@ -135,8 +135,13 @@ class GapFill:
         # A separate async task and on-demand API client isolate historical
         # errors from the live subscription. No additional broker login.
         from ib_insync import IB
+        from maintenance import active as maintenance_active
         while True:
+            if maintenance_active():
+                await asyncio.sleep(15)
+                continue
             for symbol,(contract,kinds) in list(collector.active.items()):
+                if maintenance_active():break
                 if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
                         or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
                     continue
@@ -168,6 +173,7 @@ class GapFill:
                 if candle_due:
                     self.last_attempt[symbol]=now
                 async def recover_one():
+                    if maintenance_active():return
                     historical=IB()
                     historical.RaiseRequestErrors=True
                     try:
@@ -176,7 +182,7 @@ class GapFill:
                             int(os.getenv("OF_IB_PORT","4002")),
                             clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
                             timeout=10,readonly=True)
-                        if not collector.enabled.get(symbol,False):
+                        if maintenance_active() or not collector.enabled.get(symbol,False):
                             return
                         if is_future:
                             if future_job is not None:

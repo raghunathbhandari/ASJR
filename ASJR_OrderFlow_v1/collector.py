@@ -14,6 +14,7 @@ from pathlib import Path
 from engine import Flow, classify, day_et
 from gapfill import GapFill
 from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
+from maintenance import active as maintenance_active
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent
@@ -358,6 +359,9 @@ class Collector:
                 await asyncio.sleep(.5)
         from ib_insync import IB
         while True:
+            if maintenance_active():
+                await asyncio.sleep(15)
+                continue
             gap_task=None
             try:
                 self.state="CONNECTING"
@@ -377,7 +381,8 @@ class Collector:
                     self.gap_task=gap_task
                 while self.ib.isConnected():
                     self.reload()
-                    await self.reconcile()
+                    if not maintenance_active():
+                        await self.reconcile()
                     self.db.commit()
                     await asyncio.sleep(.5)
                 self.state="DISCONNECTED"

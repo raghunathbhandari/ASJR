@@ -6,6 +6,7 @@ import math
 import time
 from datetime import datetime, timezone
 from engine import Flow, classify, day_et, value_area, session_start
+from maintenance import active as maintenance_active
 
 LOG=logging.getLogger("orderflow")
 PAGE=1000
@@ -157,6 +158,7 @@ class TickBackfill:
         delay=self.next_request-time.monotonic()
         if delay>0:
             await asyncio.sleep(delay)
+        if maintenance_active():return
         self.next_request=time.monotonic()+PACE
         symbol,day,start,kind,cursor=job
         if not (futures or historical) and day!=day_et(time.time()):

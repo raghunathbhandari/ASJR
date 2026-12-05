@@ -441,7 +441,10 @@ class VisualTrading:
                     reconciliation=getattr(self,"reconcile_diagnostics",{}))
 
     async def get(self,symbol="MES"):
+        from maintenance import active,blocked_message
         instrument(symbol)
+        if active():
+            return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],message=blocked_message())
         async with self.lock:
             try:return self.state(*(await self.reconciled()),symbol=symbol)
             except Exception as exc:
@@ -566,6 +569,10 @@ class VisualTrading:
         symbol=d.get("symbol","MES")
         instrument(symbol)
         async with self.lock:
+            from maintenance import active,blocked_message
+            if active() and a=="open":
+                LOG.warning("Paper order blocked: scheduled IBKR maintenance")
+                raise ValueError(blocked_message())
             ps,ts=await self.reconciled()
             if a=="clear_pending":return await self.clear_pending(d,symbol,ps,ts)
             state=self.state(ps,ts,symbol)
@@ -607,6 +614,9 @@ class VisualTrading:
                             raise ValueError("Order price changed; refresh and drag again")
                         o=modified_order(t,p,self.broker_orders,v)
             else:raise ValueError("Unknown action")
+            if a=="open" and active():
+                LOG.warning("Paper order blocked: scheduled IBKR maintenance")
+                raise ValueError(blocked_message())
             self.record(rid,a,symbol)
             outcome="acknowledged"
             try:

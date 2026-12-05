@@ -11,6 +11,7 @@ import subprocess
 import time
 import urllib.request
 from zoneinfo import ZoneInfo
+from maintenance import schedule as maintenance_schedule
 
 ROOT=Path(__file__).resolve().parent
 RUNTIME=Path("/root/trading/ASJR_OrderFlow_runtime")
@@ -131,7 +132,8 @@ def nominal_closed(symbol,is_future,now):
     return d.weekday()>=5 or not 4<=hour<20
 
 async def runtime_checks(c,visual,task,events,chart_health,demo=False):
-    rows=[row("Web API","PASS","Private diagnostic endpoint responding")]
+    maint=maintenance_schedule()
+    rows=[row("Web API","PASS","Private diagnostic endpoint responding"),row("IBKR maintenance","SKIP" if maint["active"] else "PASS",maint["detail"])]
     rows.append(row("Collector task","PASS" if task and not task.done() else "FAIL",
                     "Running" if task and not task.done() else "Missing/stopped","Inspect collector task failure"))
     ib=getattr(c,"ib",None)
@@ -139,6 +141,7 @@ async def runtime_checks(c,visual,task,events,chart_health,demo=False):
     state=getattr(c,"state","UNKNOWN")
     safe_state=state if state in ("CONNECTED","CONNECTING","DISCONNECTED","ERROR","IBKR_ERROR","DEMO","STARTING") else "UNKNOWN"
     if demo:rows.append(row("IBKR API","SKIP","Demo mode; no broker"))
+    elif maint["active"]:rows.append(row("IBKR API","SKIP","Scheduled reset; collector "+safe_state+"; no probe until "+maint["end"]))
     elif connected:
         try:
             # Existing readonly client only; no subscriptions, orders or new login.
@@ -165,7 +168,8 @@ async def runtime_checks(c,visual,task,events,chart_health,demo=False):
         last=c.last_trade.get(s);q=c.quotes.get(s)
         age=None if last is None else max(0,int(time.monotonic()-last))
         fresh=age is not None and age<=30 and q is not None and time.monotonic()-q[3]<=15
-        if error:
+        if maint["active"]:rows.append(row("Stream "+s,"SKIP","Scheduled reset; subscription checks deferred"))
+        elif error:
             code=re.match(r"(\d{1,6}):",error)
             rows.append(row("Stream "+s,"FAIL","IBKR code "+code[1] if code else "Contract/subscription error","Inspect IBKR Activity"))
         elif len(kinds)<2:rows.append(row("Stream "+s,"WARN",f"{len(kinds)}/2 subscriptions","Check qualification and entitlement"))
@@ -175,6 +179,7 @@ async def runtime_checks(c,visual,task,events,chart_health,demo=False):
     gap=getattr(c,"gapfill",None)
     gt=getattr(c,"gap_task",None)
     if not gap:rows.append(row("Backfill","SKIP","Recovery disabled or demo"))
+    elif maint["active"]:rows.append(row("Backfill","SKIP","New imports paused until "+maint["end"]))
     elif not gt or gt.done():
         rows.append(row("Backfill","FAIL" if connected else "UNKNOWN","Historical worker not running","Inspect worker logs"))
     else:
@@ -186,13 +191,13 @@ async def runtime_checks(c,visual,task,events,chart_health,demo=False):
     recent=events.read("ibkr")["events"]
     codes=[e["detail"].split()[-1] for e in recent if e["event"]=="IBKR CODE" and time.time()-e["ts"]<900]
     codes=[v for v in dict.fromkeys(codes) if v.isdecimal()][-8:]
-    rows.append(row("IBKR events","WARN" if any(v not in {"2104","2106","2107","2108","2158"} for v in codes) else "PASS",
+    rows.append(row("IBKR events","WARN" if any(v not in ({"2104","2106","2107","2108","2158"}|({"1100","1101","1102","2103","2105","2110","2157"} if maint["active"] else set())) for v in codes) else "PASS",
                     "Recent codes: "+(",".join(codes) or "none in buffer"),"Check code meanings and recovery events"))
     if not visual or not visual.enabled:rows.append(row("Paper execution","SKIP","Execution disabled"))
     else:
         v=getattr(visual,"ib",None)
         paper=bool(v and v.isConnected() and getattr(visual,"account",None))
-        rows.append(row("Paper execution","PASS" if paper else "WARN","Existing paper connection ready" if paper else "Paper connection not confirmed","Inspect broker state; no order test"))
+        rows.append(row("Paper execution","PASS" if paper else "SKIP" if maint["active"] else "WARN","Existing paper connection ready" if paper else "Paper connection not confirmed","Scheduled reset; no diagnostic reconnect" if maint["active"] else "Inspect broker state; no order test"))
         try:
             n=visual.db.execute("SELECT count(*) FROM requests WHERE state IN ('sending','uncertain','pending')").fetchone()[0]
             rows.append(row("Order journal","WARN" if n else "PASS",f"{n} unresolved request(s)","Reconcile with IBKR; never resend" if n else ""))
@@ -221,7 +226,14 @@ def fetch_runtime():
                 row("Runtime checks","UNKNOWN","Collector/DB/backfill/order state not tested","Restore API or inspect local logs")]
 
 def report():
-    rows=host_checks()+fetch_runtime()
+    maint=maintenance_schedule()
+    host=host_checks()
+    if maint["active"]:
+        for x in host:
+            if x["name"] in ("Gateway process","Port 4002") and x["status"]=="FAIL" and x["evidence"] in ("Not listening","No managed session detected"):
+                x.update(status="SKIP",action="Scheduled reset; defer broker startup until "+maint["end"])
+    rows=host+fetch_runtime()
+    if not any(x["name"]=="IBKR maintenance" for x in rows):rows.append(row("IBKR maintenance","SKIP" if maint["active"] else "PASS",maint["detail"]))
     first=next((x for x in rows if x["status"]=="FAIL"),None)
     overall="FAIL" if first else "WARN" if any(x["status"] in ("WARN","UNKNOWN") for x in rows) else "PASS"
     return dict(kind="ASJR diagnostics",time=datetime.now(UK).strftime("%d/%m/%Y %H:%M:%S %Z"),

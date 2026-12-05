@@ -14,6 +14,7 @@ from collector import Collector, ROOT
 from visual_trading import VisualTrading
 from activity_events import ActivityEvents,TABS
 from diagnostics import runtime_checks,report as diagnostic_report
+from maintenance import schedule as maintenance_schedule
 import time
 
 def mobile_host(runtime, demo):
@@ -62,10 +63,25 @@ def make_app(watchlist, runtime, demo):
         app.state.visual=VisualTrading(c,runtime,demo)
         task=asyncio.create_task(c.run())
         app.state.collector_task=task
+        async def maintenance_log():
+            previous=None
+            while True:
+                m=maintenance_schedule()
+                if m["active"]!=previous:
+                    detail=m["detail"]+(" | New imports paused" if m["active"] else " | Normal recovery enabled")
+                    events.add("ibkr","SYSTEM","MAINTENANCE",detail)
+                    events.add("health","SYSTEM","MAINTENANCE",detail)
+                    logger.info("MAINTENANCE | %s",detail)
+                    previous=m["active"]
+                await asyncio.sleep(15)
+        maintenance_task=asyncio.create_task(maintenance_log())
         events.add("application","SYSTEM","READY","Web application initialized")
         try:
             yield
         finally:
+            maintenance_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await maintenance_task
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task

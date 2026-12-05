@@ -46,6 +46,8 @@ class ActivityEvents(logging.Handler):
         if record.name=="orderflow.visual":
             if re.fullmatch(r"Visual paper client connected \| clientId=\d+",msg):
                 self.add("ibkr","SYSTEM","PAPER","Execution connection ready",ts)
+            elif msg=="Paper order blocked: scheduled IBKR maintenance":
+                self.add("ibkr","SYSTEM","MAINTENANCE",msg,ts)
             elif msg in ("Visual paper handshake failed","Visual completed-order reconciliation unavailable"):
                 self.add("ibkr","SYSTEM","PAPER",msg,ts)
             elif re.fullmatch(r"Paper multiple_trades=(?:True|False)",msg):
