@@ -15,6 +15,7 @@ from visual_trading import VisualTrading
 from activity_events import ActivityEvents,TABS
 from diagnostics import runtime_checks,report as diagnostic_report
 from maintenance import schedule as maintenance_schedule
+from recovery import resolve as resolve_issues,runtime_resolve
 import time
 
 def mobile_host(runtime, demo):
@@ -51,6 +52,8 @@ def make_app(watchlist, runtime, demo):
     chart_health=dict(status="NOT CHECKED",last_success=None,requests=0,errors=0,latency_ms=None)
     diagnostic_lock=asyncio.Lock()
     runtime_lock=asyncio.Lock()
+    resolve_lock=asyncio.Lock()
+    runtime_resolve_lock=asyncio.Lock()
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -178,6 +181,27 @@ def make_app(watchlist, runtime, demo):
             first=result["first_failure"]
             events.add("health","SYSTEM","HEALTH CHECK",result["overall"]+(" | "+first["name"] if first else " | No definite failure"))
             return result
+
+    @app.post("/api/recovery/runtime")
+    async def recovery_runtime(request:Request):
+        require_browser_json(request,https_host)
+        if demo:raise HTTPException(409,"Not available in demo")
+        if runtime_resolve_lock.locked():raise HTTPException(429,"Recovery running")
+        async with runtime_resolve_lock:
+            items=await runtime_resolve(request.app.state.collector,request.app.state.visual,
+                request.app.state.collector_task,events,chart_health)
+            return {"kind":"ASJR recovery","actions":items}
+
+    @app.post("/api/recovery")
+    async def recovery(request:Request):
+        require_browser_json(request,https_host)
+        if demo:raise HTTPException(409,"Not available in demo")
+        data=await request.json()
+        if not isinstance(data,dict) or data.get("confirmed") is not True:
+            raise HTTPException(400,"Explicit recovery confirmation required")
+        if resolve_lock.locked():raise HTTPException(429,"Recovery running")
+        async with resolve_lock:
+            return await asyncio.to_thread(resolve_issues,False)
 
     @app.get("/api/visual/activity")
     async def visual_activity(request:Request,tab:str="backfill",stream:str="",after:int=0):

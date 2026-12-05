@@ -203,6 +203,15 @@ class TestDiscordServerCommands(unittest.TestCase):
         self.assertIn("DENIED",self.run_command("!runSCommand orderflow-healthcheck","999"))
         shell.assert_not_called()
 
+    @patch.object(c,"_run",return_value=(0,"ASJR RESOLVE & RECHECK"))
+    def test_resolve_fixed_command(self,shell):
+        self.assertIn("RESOLVE",self.run_command("!runSCommand orderflow-resolve"))
+        self.assertEqual(shell.call_args.args[0],[str(c.PYTHON),"ASJR_OrderFlow_v1/recovery.py","--compact"])
+        shell.reset_mock()
+        self.assertIn("DENIED",self.run_command("!runSCommand orderflow-resolve --force"))
+        self.assertIn("DENIED",self.run_command("!runSCommand orderflow-resolve","999"))
+        shell.assert_not_called()
+
     def test_generic_command_help(self):
         self.assertIn("Read-only", self.run_command("!runSCommand help"))
 

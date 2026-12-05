@@ -56,6 +56,8 @@ class ActivityEvents(logging.Handler):
                 self.add("ibkr","SYSTEM","REQUEST",msg,ts)
             return
         if record.name!="orderflow":return
+        if msg.startswith("RESOURCE | "):
+            self.add("health","SYSTEM","RESOURCE",msg.split(" | ",1)[1],ts);return
         m=re.fullmatch(r"([A-Z]+) \| ("+SYMBOL+r") \| (.{1,200})",msg)
         if m and m[1] in DETAILS and re.fullmatch(DETAILS[m[1]],m[3]):
             raw=m[2]

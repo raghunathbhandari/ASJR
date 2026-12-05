@@ -136,12 +136,13 @@ class GapFill:
         # errors from the live subscription. No additional broker login.
         from ib_insync import IB
         from maintenance import active as maintenance_active
+        from resource_guard import GUARD
         while True:
-            if maintenance_active():
+            if maintenance_active() or GUARD.sample():
                 await asyncio.sleep(15)
                 continue
             for symbol,(contract,kinds) in list(collector.active.items()):
-                if maintenance_active():break
+                if maintenance_active() or GUARD.sample():break
                 if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
                         or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
                     continue
@@ -173,7 +174,7 @@ class GapFill:
                 if candle_due:
                     self.last_attempt[symbol]=now
                 async def recover_one():
-                    if maintenance_active():return
+                    if maintenance_active() or GUARD.sample():return
                     historical=IB()
                     historical.RaiseRequestErrors=True
                     try:

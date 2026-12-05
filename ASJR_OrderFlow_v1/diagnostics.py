@@ -69,10 +69,10 @@ def port_check(ports,p,kind,required=True):
         return row(f"Port {p}","FAIL" if required else "SKIP","Not listening","Check service startup" if required else "")
     owners=[o for _,xs in found for o in xs]
     evidence=", ".join(f"{k} PID {pid}" for k,pid in sorted(set(owners))) or "Owner not visible"
-    if any(addr not in ("127.0.0.1","[::1]","::1") for addr,_ in found):
-        return row(f"Port {p}","WARN","Non-loopback bind; "+evidence,"Verify private binding/firewall")
     if any(k=="other process" for k,_ in owners):
         return row(f"Port {p}","FAIL" if required else "WARN",evidence,"Inspect conflicting process; do not kill blindly")
+    if any(addr not in ("127.0.0.1","[::1]","::1") for addr,_ in found):
+        return row(f"Port {p}","WARN","Non-loopback bind; "+evidence,"Verify private binding/firewall")
     if not owners or any(k=="unverified" for k,_ in owners) or not all(k==kind for k,_ in owners):
         return row(f"Port {p}","UNKNOWN",evidence,"Verify owner")
     return row(f"Port {p}","PASS",evidence)
@@ -180,6 +180,7 @@ async def runtime_checks(c,visual,task,events,chart_health,demo=False):
     gt=getattr(c,"gap_task",None)
     if not gap:rows.append(row("Backfill","SKIP","Recovery disabled or demo"))
     elif maint["active"]:rows.append(row("Backfill","SKIP","New imports paused until "+maint["end"]))
+    elif __import__("resource_guard").GUARD.reason:rows.append(row("Backfill","WARN",__import__("resource_guard").GUARD.reason,"Resource guard will resume when healthy"))
     elif not gt or gt.done():
         rows.append(row("Backfill","FAIL" if connected else "UNKNOWN","Historical worker not running","Inspect worker logs"))
     else:

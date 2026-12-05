@@ -158,7 +158,8 @@ class TickBackfill:
         delay=self.next_request-time.monotonic()
         if delay>0:
             await asyncio.sleep(delay)
-        if maintenance_active():return
+        from resource_guard import GUARD
+        if maintenance_active() or GUARD.sample():return
         self.next_request=time.monotonic()+PACE
         symbol,day,start,kind,cursor=job
         if not (futures or historical) and day!=day_et(time.time()):

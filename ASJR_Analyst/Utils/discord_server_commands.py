@@ -37,7 +37,7 @@ HELP = (
     "!runSCommand gateway-start | gateway-status\n"
     "!runSCommand orderflow-start | orderflow-migrate | orderflow-off\n"
     "!runSCommand orderflow-status | orderflow-logs | orderflow-restart\n"
-    "!runSCommand orderflow-test | orderflow-test-status | orderflow-healthcheck\n"
+    "!runSCommand orderflow-test | orderflow-test-status | orderflow-healthcheck | orderflow-resolve\n"
     "!runSCommand history-start | history-status | history-off\n"
     "Read-only tools/tests plus fixed lifecycle operations. Git pull/push remain !gitpull / !gitpush."
 )
@@ -255,6 +255,7 @@ def _execute(tokens, root):
         "orderflow-status": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "status"], 15),
         "orderflow-logs": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "logs"], 15),
         "orderflow-healthcheck": ([python, "ASJR_OrderFlow_v1/diagnostics.py", "--compact"], 35),
+        "orderflow-resolve": ([python, "ASJR_OrderFlow_v1/recovery.py", "--compact"], 150),
         "bridge-start": ([python, "RudraScanner/ResearchBridge/install_bridge.py"], 45),
         "bridge-status": (["systemctl", "is-active", "asjr-research-bridge.service"], 10),
         "uptime": (["uptime"], 10),
