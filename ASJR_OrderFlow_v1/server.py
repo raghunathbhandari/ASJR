@@ -80,7 +80,7 @@ def make_app(watchlist, runtime, demo):
     @app.get("/api/state")
     async def state(request:Request,symbol:str="",minutes:int=5):
         c=request.app.state.collector
-        if minutes not in (1,5,15):
+        if minutes not in (1,5,15,60,240):
             raise HTTPException(400,"Invalid timeframe")
         started=time.monotonic()
         chart_health["requests"]+=1

@@ -136,3 +136,7 @@
 .full-workspace #saveTicker{background:#293c52;border-color:#577ba8;color:#e3ebf5;min-width:72px}
 .full-workspace #cancelTicker{min-width:72px}
 @media(max-width:400px){.full-workspace #tickerDialog{padding:13px}.full-workspace .ticker-entry{gap:5px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 65px}}
+
+/* Expanded timeframe toolbar remains compact; scroll centre controls on narrow screens. */
+.full-workspace .full-top-centre .timeframe-control{gap:3px}.full-workspace .full-top-centre .timeframe-control button{min-width:34px;padding:7px 7px}
+@media(max-width:1250px){.full-workspace .full-topbar{grid-template-columns:auto minmax(0,1fr) auto;gap:5px}.full-top-centre{justify-self:stretch;overflow-x:auto;scrollbar-width:none}.full-top-centre>*{flex-shrink:0}}

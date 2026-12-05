@@ -89,3 +89,21 @@ class GapFillTest(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class HigherTimeframeTest(unittest.TestCase):
+    def test_aggregate_existing_minutes(self):
+        from engine import Flow
+        from gapfill import merge_snapshot
+        f=Flow()
+        t=1796390400  # UTC-aligned 4-hour bucket.
+        f.add(t,100,10,"buy")
+        f.add(t+60,102,20,"sell")
+        f.add(t+3600,103,5,"buy")
+        for minutes,expected in [(60,2),(240,1)]:
+            out=merge_snapshot(f,{},minutes,full=True)
+            self.assertEqual(len(out["bars"]),expected)
+            self.assertEqual(sum(b["volume"] for b in out["bars"]),35)
+            self.assertEqual(sum(b["delta"] for b in out["bars"]),-5)
+            self.assertEqual(out["bars"][0]["open"],100)
+            self.assertEqual(out["bars"][-1]["close"],103)
+            self.assertEqual(sum(r["volume"] for r in out["profile"]),35)
