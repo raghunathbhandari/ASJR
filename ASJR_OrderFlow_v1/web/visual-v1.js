@@ -1,4 +1,18 @@
 "use strict";
+const ASJRTradeAmounts=(()=>{
+ // MES multiplier = USD 5 per point per contract; gross price-based estimate.
+ function amount(side,entry,target,quantity){
+  if(!["BUY","SELL"].includes(side)||![entry,target,quantity].every(Number.isFinite)||entry<=0||target<=0||quantity<=0)return null;
+  const v=(target-entry)*(side==="BUY"?1:-1)*quantity*5;
+  return Math.round((v+Number.EPSILON)*100)/100;
+ }
+ function text(v){
+  if(v===null||!Number.isFinite(v))return "—";
+  return (v>0?"+":v<0?"−":"")+"$"+Math.abs(v).toFixed(2);
+ }
+ function color(v){return v>0?"#72b6a7":v<0?"#ff7584":"#9ba2aa";}
+ return {amount,text,color};
+})();
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
 (()=>{
  const by=id=>document.getElementById(id),layer=by("tradeLayer");
@@ -88,16 +102,46 @@
   }
   send({action:"open",side:d.side,kind:d.kind,quantity:d.quantity,entry:d.entry,tp:d.tp,sl:d.sl});
  };
+ function linePrice(row){
+  return drag?.row.key===row.key?drag.price:row.price;
+ }
+ function lineAmount(row,rows){
+  const value=linePrice(row),p=state?.position;
+  const entry=rows.filter(r=>r.role==="ENTRY");
+  const parent=entry.length===1?entry[0]:null;
+  const position=p&&p.conId===state?.conId&&Number.isFinite(p.entry)?p:null;
+  const current=mark();
+  let v=null,prefix="",suffix="";
+  if(row.role==="POSITION"&&position){
+   v=ASJRTradeAmounts.amount(position.side,position.entry,current,Math.abs(position.quantity));
+   suffix=latest.age==null||latest.age>30?" · stale":"";
+  }else if(row.role==="ENTRY"){
+   // A resting/draft entry has no actual unrealized profit or loss.
+   v=ASJRTradeAmounts.amount(row.side,value,current,row.quantity);
+   prefix="Est. ";
+   suffix=latest.age==null||latest.age>30?" · stale":"";
+  }else if(row.role==="TP"||row.role==="SL"){
+   if(position&&row.side===(position.side==="BUY"?"SELL":"BUY")){
+    // Remaining order size, limited to the existing position.
+    const n=Math.min(row.quantity,Math.abs(position.quantity));
+    v=ASJRTradeAmounts.amount(position.side,position.entry,value,n);
+   }else if(!position&&parent&&(row.draft||row.owned&&parent.owned)
+       &&row.side===(parent.side==="BUY"?"SELL":"BUY")){
+    v=ASJRTradeAmounts.amount(parent.side,linePrice(parent),value,Math.min(row.quantity,parent.quantity));
+   }
+  }else return null;
+  return {text:prefix+ASJRTradeAmounts.text(v)+(v===null?"":suffix),color:ASJRTradeAmounts.color(v)};
+ }
  function entries(){
   if(!shown())return [];
-  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],label:(k==="entry"?draft.side+" "+draft.kind:k.toUpperCase())+" "+number(draft[k]),draft:true,field:k,editable:k!=="entry"||draft.kind==="LIMIT"}));
+  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind:k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,field:k,editable:k!=="entry"||draft.kind==="LIMIT"}));
   const p=state.position,rows=[];
-  if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,label:p.side+" "+Math.abs(p.quantity)+" @ "+number(p.entry),remove:state.can_manage,close:true});
+  if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage,close:true});
   for(const o of state.orders){
    if(o.conId!==state.conId||o.price==null)continue;
    const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
    const removable=state.can_manage&&o.cancellable;
-   rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,label:(o.role==="ENTRY"?o.side+" LIMIT":o.role)+" "+number(o.price)+" · "+o.quantity+(pending(o)?" · PENDING":""),editable,remove:removable,order:o.id,pending:pending(o)});
+   rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,title:o.role==="ENTRY"?o.side+" LIMIT":o.role,side:o.side,quantity:Math.max(0,o.quantity-o.filled),owned:o.owned,editable,remove:removable,order:o.id,pending:pending(o)});
   }
   return rows;
  }
@@ -127,7 +171,8 @@
    if(!n){
     const line=document.createElement("div"),handle=document.createElement("button"),remove=document.createElement("button");
     line.className="trade-line";handle.className="trade-handle";remove.className="trade-remove";remove.textContent="×";
-    line.append(handle,remove);layer.append(line);n={line,handle,remove,row};nodes.set(row.key,n);
+    const label=document.createElement("span"),amount=document.createElement("span");amount.className="trade-amount";
+    handle.append(label,amount);line.append(handle,remove);layer.append(line);n={line,handle,label,amount,remove,row};nodes.set(row.key,n);
     handle.onpointerdown=e=>{
      if(busy||!n.row.editable||drag)return;
      e.preventDefault();e.stopPropagation();
@@ -142,7 +187,12 @@
    n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#d1b879":colors[row.role]||colors.OTHER);
    n.line.className="trade-line"+(row.draft?" draft":row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
-   n.handle.textContent=drag?.row.key===row.key&&!row.draft?row.role+" "+number(value):row.label;
+   n.label.textContent=row.title+": "+number(value);
+   const a=lineAmount(row,rows);
+   n.amount.hidden=!a;
+   n.amount.textContent=a?" | "+a.text:"";
+   n.amount.style.color=a?.color||"";
+   n.handle.title=(row.pending?"PENDING · ":"")+row.quantity+" contract(s) · "+(row.role==="ENTRY"?"Hypothetical P&L until filled":row.role==="POSITION"?"Estimated unrealized P&L, excluding fees":"Projected gross P&L at order price, excluding fees");
    n.remove.hidden=!row.remove;n.remove.disabled=busy;n.remove.title=row.close?"Close position at market":row.role==="ENTRY"?"Cancel entry and attached orders":"Cancel "+row.role+" order";n.remove.setAttribute("aria-label",n.remove.title);
   }
   for(const [k,n] of nodes)if(!keep.has(k)){n.line.remove();nodes.delete(k);}

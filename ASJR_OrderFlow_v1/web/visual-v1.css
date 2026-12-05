@@ -19,3 +19,6 @@
 #tradeError{margin:0;padding:4px 14px;color:#e39898;font-size:12px;white-space:pre-wrap}
 #tradeError:empty{display:none}
 @media(max-width:650px){.visual-controls{padding:6px 9px;gap:5px}.visual-controls button{padding:7px 8px;font-size:12px}.trade-line .trade-handle{font-size:10px;padding:4px 6px}.trade-line .trade-remove{padding:4px 10px}}
+
+.trade-line .trade-handle{font-variant-numeric:tabular-nums}
+.trade-line .trade-amount{font-weight:700}
