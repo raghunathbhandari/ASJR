@@ -34,3 +34,8 @@
 .order-row span{flex:1;min-width:150px;overflow-wrap:anywhere;line-height:1.5}
 #testDraft[aria-pressed=true]{color:#f4d58c;border-color:#a38a51;background:#39301f}
 .trade-line.draft.preview .trade-handle{border-style:dashed}
+
+#activityPanel{margin:8px 14px 12px;padding:10px;border:1px solid #34393d;border-radius:5px;background:#181b1e}
+.activity-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#cbd2d8;font-size:12px}.activity-head strong{margin-right:auto}
+#activityLog{height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#b6c0c8;font:11px/1.55 monospace;margin:8px 0 0;user-select:text}
+.visual-controls .buy[aria-pressed=true]{outline:1px solid #72b6a7}.visual-controls .sell[aria-pressed=true]{outline:1px solid #ff7584}

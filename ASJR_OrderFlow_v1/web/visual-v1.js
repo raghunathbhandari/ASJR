@@ -18,15 +18,31 @@ const ASJRTradeAmounts=(()=>{
  const by=id=>document.getElementById(id),layer=by("tradeLayer");
  let state=null,draft=null,kind="LIMIT",busy=false,polling=false,drag=null,version=0,preview=false;
  const nodes=new Map();
+ let side="BUY",lastSnapshot="",lastPollError="",activity=[];
+ const log=(event,detail="")=>{
+  const time=new Date().toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
+  const safe=String(detail).replace(/[\r\n]+/g," ").slice(0,900);
+  activity.push(time+" | "+symbol+" | "+event+(safe?" | "+safe:""));if(activity.length>180)activity.shift();
+  const out=by("activityLog");out.textContent=activity.join("\n");out.scrollTop=out.scrollHeight;
+ };
+ const stateSummary=s=>s?JSON.stringify({connected:s.connected,contract:s.contract,can_open:s.can_open,can_clear:s.can_clear,uncertain:s.uncertain,pending:s.pending,message:s.message,position:s.position?{contract:s.position.contract,side:s.position.side,quantity:s.position.quantity}:null,orders:(s.orders||[]).map(o=>({id:o.id,contract:o.contract,role:o.role,status:o.status,quantity:o.quantity,filled:o.filled,price:o.price})),completed:(s.reconciliation?.broker_completed||[]).map(o=>({status:o.status,filled:o.filled,ref:o.ref}))}):"Unavailable";
+ function noteState(s){const summary=stateSummary(s);if(summary!==lastSnapshot){lastSnapshot=summary;log("BROKER STATE",summary);}}
+ function reportError(msg){by("tradeError").textContent=msg;log("ERROR",msg);}
+
  const colors={TP:"#72b6a7",SL:"#ff7584",ENTRY:"#82b5f0",POSITION:"#82b5f0",CLOSE:"#d1b879",OTHER:"#92999e"};
  const symbol=ASJRView.initialSymbol,isFuture=symbol!=="COHR";
  const [step,multiplier]={MES:[0.25,5],MNQ:[0.25,2],COHR:[0.01,1]}[symbol];
  const snap=p=>Number((Math.round(p/step)*step).toFixed(2));
- const shown=()=>latest&&latest.symbol===symbol&&state?.symbol===symbol&&state.conId
-    &&(isFuture?latest.volume_unit==="contracts"&&latest.contract===state.contract:latest.volume_unit==="shares");
+ const chartReady=()=>!!(latest&&latest.symbol===symbol&&(isFuture?latest.volume_unit==="contracts"&&latest.contract:latest.volume_unit==="shares")&&Number.isFinite(latest.bars.at(-1)?.close));
+ const shown=()=>chartReady()&&state?.symbol===symbol&&state.conId&&(isFuture?latest.contract===state.contract:true);
  const picker=by("visualTicker");
  picker.value=symbol;by("paperTag").textContent="PAPER · "+symbol;
  let selecting=false;
+ log("PAGE","Visual Trading V1 · paper · draft UI ready when chart price available");
+ by("clearActivity").onclick=()=>{activity=[];log("LOG","Cleared browser activity history");};
+ by("copyActivity").onclick=async()=>{log("CLICK","Copy log");try{await navigator.clipboard.writeText(activity.join("\n"));log("LOG","Copied");}catch(e){reportError("Clipboard unavailable; select log text to copy");}};
+ document.querySelectorAll("[data-tf]").forEach(b=>b.addEventListener("click",()=>log("CLICK","Timeframe "+b.textContent)));
+ by("fit").addEventListener("click",()=>log("CLICK","Fit chart"));
  const post=async(path,payload)=>{
    const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
    const data=await r.json();if(!r.ok)throw Error(data.detail||"Request failed");return data;
@@ -47,9 +63,9 @@ const ASJRTradeAmounts=(()=>{
    return true;
  }
  picker.onchange=async()=>{
-   const next=picker.value;
+   const next=picker.value;log("CLICK","Ticker "+next);
    if(busy||drag||selecting){picker.value=symbol;return;}
-   if(draft&&!window.confirm("Discard the unsent draft and change ticker?")){picker.value=symbol;return;}
+   if(draft&&!window.confirm("Discard the unsent draft and change ticker?")){log("UI","Ticker change declined");picker.value=symbol;return;}
    selecting=true;control();
    try{
      if(await prepareSymbol(next)){
@@ -59,29 +75,33 @@ const ASJRTradeAmounts=(()=>{
    }catch(e){by("tradeError").textContent=String(e);}
    selecting=false;picker.value=symbol;control();
  };
- const mark=()=>shown()?latest.bars.at(-1)?.close:null;
+ const mark=()=>chartReady()?latest.bars.at(-1)?.close:null;
  const number=p=>Number(p).toFixed(2);
  const pending=o=>["PendingSubmit","ApiPending","PendingCancel"].includes(o.status);
- const previewAllowed=()=>!!(state?.connected&&shown()&&(state.can_open||state.can_clear)&&!state.position);
- const draftAllowed=()=>preview?previewAllowed():!!(state?.connected&&shown()&&state.can_open);
+ const draftAllowed=()=>chartReady();
+ const matchesDraft=d=>!!(d&&shown()&&(!isFuture||d.contract===state.contract));
+ const canSubmit=d=>!!(matchesDraft(d)&&state.connected&&state.can_open&&!busy&&!selecting&&!drag);
  function control(){
-  const can=!!(draftAllowed()&&!busy&&!draft&&!selecting);
+  const can=!!(draftAllowed()&&!busy&&!selecting&&!drag);
   by("buyTrade").disabled=by("sellTrade").disabled=!can;
-  by("tradeQty").disabled=!!draft||busy||selecting;
+  by("buyTrade").setAttribute("aria-pressed",String(side==="BUY"));
+  by("sellTrade").setAttribute("aria-pressed",String(side==="SELL"));
+  by("tradeQty").disabled=busy||selecting||!!drag;
   picker.disabled=busy||!!drag||selecting;
-  by("limitType").disabled=by("marketType").disabled=!!draft||busy;
+  by("limitType").disabled=by("marketType").disabled=busy||selecting||!!drag;
   by("limitType").setAttribute("aria-pressed",String(kind==="LIMIT"));
   by("marketType").setAttribute("aria-pressed",String(kind==="MARKET"));
   by("confirmTrade").hidden=by("discardTrade").hidden=!draft;
-  by("confirmTrade").disabled=busy||selecting||!(draft?.preview?previewAllowed():state?.can_open&&shown());
+  by("confirmTrade").disabled=busy||selecting||!!drag;
+  by("confirmTrade").title=draft?.preview?"Validate locally; no broker order":canSubmit(draft)?"Submit paper bracket":"Broker submission blocked; click to see reason in log";
   by("confirmTrade").textContent=draft?.preview?"Test OK":"OK";
-  by("testDraft").disabled=busy||!!draft||selecting||!previewAllowed();
+  by("testDraft").disabled=busy||selecting||!!drag;
   by("testDraft").setAttribute("aria-pressed",String(preview));
   by("testDraft").textContent="Test draft: "+(preview?"ON":"OFF");
   by("openOrders").textContent="Open Orders ("+(state?.connected?state.orders.length:"—")+")";
   by("discardTrade").disabled=busy;
   by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
-  if(!busy)by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":"")+(state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
+  if(!busy)by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":draft?"LOCAL DRAFT · "+(canSubmit(draft)?"OK to submit · ":"submission blocked · "):"")+(state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
  }
  function pnl(){
   const p=state?.position,m=mark(),out=by("tradePnl");
@@ -93,9 +113,10 @@ const ASJRTradeAmounts=(()=>{
   out.style.color=dollars>=0?"#72b6a7":"#ff7584";
  }
  const ordersDialog=by("ordersDialog");
- by("openOrders").onclick=()=>{list();if(!ordersDialog.open)ordersDialog.showModal();};
+ by("openOrders").onclick=()=>{log("CLICK","Open Orders");list();if(!ordersDialog.open)ordersDialog.showModal();};
  by("closeOrders").onclick=by("closeOrdersBottom").onclick=()=>ordersDialog.close();
- by("testDraft").onclick=()=>{if(!busy&&!draft&&previewAllowed()){preview=!preview;by("tradeError").textContent="";control();}};
+ ordersDialog.addEventListener("close",()=>log("UI","Open Orders closed"));
+ by("testDraft").onclick=()=>{if(!busy&&!drag){preview=!preview;if(draft)draft.preview=preview;log("CLICK","Test draft "+(preview?"ON":"OFF"));by("tradeError").textContent="";control();draw();}};
  function list(){
   const box=by("tradeOrders");box.replaceChildren();
   by("ordersSummary").textContent=state?.connected?(state.message||"Broker snapshot · pilot orders"):"Broker unavailable — order status unknown";
@@ -122,35 +143,37 @@ const ASJRTradeAmounts=(()=>{
   try{
    const r=await fetch("/api/visual/state?symbol="+encodeURIComponent(symbol),{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
    const next=await r.json();
-   if(token===version&&!busy&&!drag){state=next;if(draft&&(!(draft.preview?previewAllowed():state.can_open)||state.conId!==draft.conId))draft=null;if(preview&&!previewAllowed())preview=false;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
-  }catch(e){if(token===version&&!busy&&!drag){state=null;draft=null;preview=false;by("tradeError").textContent=String(e);control();list();}}
+   if(token===version&&!busy&&!drag){state=next;lastPollError="";noteState(state);if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
+  }catch(e){if(token===version&&!busy&&!drag){state=null;noteState(null);if(lastPollError!==String(e)){lastPollError=String(e);reportError(lastPollError);}control();list();}}
   finally{polling=false;}
  }
  async function send(payload){
-  if(busy||selecting||!state?.connected||(payload.action!=="clear_pending"&&!shown()))return;
+  if(busy||selecting||!state?.connected||(payload.action!=="clear_pending"&&!shown())||(payload.action==="open"&&(!canSubmit(draft)||draft.preview))){log("BLOCKED","No broker request sent: "+payload.action);return;}
+  const request={...payload,symbol,conId:state.conId,request_id:crypto.randomUUID()};
+  log("API POST","/api/visual/order "+JSON.stringify(request));
   busy=true;version++;control();list();by("tradeError").textContent="";by("tradeStatus").textContent="Sending to IBKR…";
   try{
    const r=await fetch("/api/visual/order",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({...payload,symbol,conId:state.conId,request_id:crypto.randomUUID()})});
+       body:JSON.stringify(request)});
    const data=await r.json();
-   if(!r.ok)throw Error(data.detail||"Broker request failed");
-   state=data.state;draft=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
-  }catch(e){by("tradeError").textContent=String(e);draft=null;state=null;}
+   log("API RESPONSE","HTTP "+r.status+" · "+(data.outcome||data.detail||"No outcome"));if(!r.ok)throw Error(data.detail||"Broker request failed");
+   state=data.state;noteState(state);draft=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
+  }catch(e){reportError(String(e));draft=null;state=null;noteState(null);}
   finally{busy=false;control();list();poll();}
  }
  by("clearPending").onclick=()=>{
-  if(busy||selecting||draft||!state?.can_clear)return;
+  log("CLICK","Clear Pending Orders");if(busy||selecting||draft||!state?.can_clear){log("BLOCKED","Clear pending unavailable");return;}
   const ids=state.clear_ids||[];
   if(window.confirm("Clear all ASJR pending PAPER orders across MES, MNQ and COHR? No filled position will be closed. Unconfirmed cancellations remain blocked."))
-    send({action:"clear_pending",confirmed:true,expected_ids:ids});
+    send({action:"clear_pending",confirmed:true,expected_ids:ids});else log("UI","Clear pending declined");
  };
  function confirmAction(row){
-  if(busy||selecting||!state?.can_manage||!shown())return;
+  log("CLICK",row.close?"Close position":"Cancel order "+row.order);if(busy||selecting||!state?.can_manage||!shown()){log("BLOCKED","Order management unavailable");return;}
   const p=state.position;
   if(row.close){
    if(!p||p.conId!==state.conId)return;
    if(window.confirm("Close "+symbol+" "+p.side+" "+Math.abs(p.quantity)+" at market? Attached orders will be cancelled first."))
-     send({action:"close",confirmed:true,expected_quantity:p.quantity});
+     send({action:"close",confirmed:true,expected_quantity:p.quantity});else log("UI","Close declined");
    return;
   }
   const o=state.orders.find(x=>x.id===row.order&&x.conId===state.conId&&x.cancellable);
@@ -158,30 +181,43 @@ const ASJRTradeAmounts=(()=>{
   const what=o.role==="ENTRY"?"entry and attached TP/SL":o.role+" order"+(o.price==null?"":" at "+number(o.price));
   const warning=o.role==="SL"?" This may leave the trade without stop protection.":"";
   if(window.confirm("Cancel "+symbol+" "+what+"?"+warning))
-    send({action:"cancel",order_id:o.id,confirmed:true,expected_role:o.role});
+    send({action:"cancel",order_id:o.id,confirmed:true,expected_role:o.role});else log("UI","Cancel declined");
  }
- function start(side){
+ function draftText(d){return d.side+" "+d.kind+" qty="+d.quantity+" entry="+d.entry+" TP="+d.tp+" SL="+d.sl+(d.preview?" TEST":"");}
+ function start(nextSide,nextKind){
+  log("CLICK",nextKind!==kind?nextKind:nextSide!==side?nextSide:nextKind+" / "+nextSide);
   const m=mark(),n=Number(by("tradeQty").value);
-  if(!draftAllowed()||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100)return;
-  const entry=snap(m),sign=side==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
-  draft={side,kind,preview,quantity:n,conId:state.conId,entry,tp:snap(entry+sign*offset),sl:snap(entry-sign*offset)};
-  by("tradeError").textContent="";control();
+  if(busy||selecting||drag||!draftAllowed()||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100){reportError("Draft requires a chart price and quantity 1–100");return;}
+  const entry=draft?.entry??snap(m),sign=nextSide==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
+  const old=draft,changedSide=old&&old.side!==nextSide;
+  side=nextSide;kind=nextKind;
+  draft={side,kind,preview,quantity:n,contract:old?.contract??latest.contract,entry,
+    tp:old?(changedSide?snap(entry-(old.tp-entry)):old.tp):snap(entry+sign*offset),
+    sl:old?(changedSide?snap(entry-(old.sl-entry)):old.sl):snap(entry-sign*offset)};
+  by("tradeError").textContent="";log("LOCAL DRAFT",draftText(draft)+" · no broker order");control();draw();
  }
- by("limitType").onclick=()=>{kind="LIMIT";control();};
- by("marketType").onclick=()=>{kind="MARKET";control();};
- by("buyTrade").onclick=()=>start("BUY");by("sellTrade").onclick=()=>start("SELL");
- by("discardTrade").onclick=()=>{draft=null;control();};
+ by("limitType").onclick=()=>start(side,"LIMIT");
+ by("marketType").onclick=()=>start(side,"MARKET");
+ by("buyTrade").onclick=()=>start("BUY",kind);by("sellTrade").onclick=()=>start("SELL",kind);
+ by("tradeQty").onchange=()=>{
+  const n=Number(by("tradeQty").value);log("CHANGE","Quantity "+n);
+  if(!Number.isInteger(n)||n<1||n>100){reportError("Quantity must be 1–100");return;}
+  if(draft){draft.quantity=n;log("LOCAL DRAFT",draftText(draft));draw();}
+ };
+ by("discardTrade").onclick=()=>{log("CLICK","Cancel local draft · no broker order");draft=null;control();draw();};
  by("confirmTrade").onclick=()=>{
-  if(!draft)return;
-  const d=draft;
-  if(!(d.side==="BUY"?d.sl<d.entry&&d.entry<d.tp:d.tp<d.entry&&d.entry<d.sl)){
-   by("tradeError").textContent="TP and SL must be on correct sides of entry";return;
+  log("CLICK",draft?.preview?"Test OK":"OK");
+  if(!draft||busy||selecting||drag)return;
+  const d=draft,n=Number(by("tradeQty").value);
+  if(!Number.isInteger(n)||n<1||n>100){reportError("Quantity must be 1–100");return;}
+  d.quantity=n;
+  if(!chartReady()||(isFuture&&d.contract!==latest.contract)){reportError("Draft chart contract changed or unavailable; discard and create again");return;}
+  if(!(d.side==="BUY"?0<d.sl&&d.sl<d.entry&&d.entry<d.tp:0<d.tp&&d.tp<d.entry&&d.entry<d.sl)){
+   reportError("TP and SL must be positive and on correct sides of entry");return;
   }
-  if(d.preview){
-   if(!previewAllowed())return;
-   draft=null;control();draw();window.alert("Test draft validated. No order was sent to IBKR.");return;
-  }
-  if(!state?.can_open)return;
+  log("VALIDATED",draftText(d));
+  if(d.preview){draft=null;control();draw();log("TEST OK","Validated locally; no order sent to IBKR");return;}
+  if(!canSubmit(d)){reportError("Submission blocked — "+(state?.message||"broker state or matching contract unavailable")+". No order sent.");return;}
   send({action:"open",side:d.side,kind:d.kind,quantity:d.quantity,entry:d.entry,tp:d.tp,sl:d.sl});
  };
  function linePrice(row){
@@ -189,9 +225,9 @@ const ASJRTradeAmounts=(()=>{
  }
  function lineAmount(row,rows){
   const value=linePrice(row),p=state?.position;
-  const entry=rows.filter(r=>r.role==="ENTRY");
+  const entry=rows.filter(r=>r.role==="ENTRY"&&!!r.draft===!!row.draft);
   const parent=entry.length===1?entry[0]:null;
-  const position=p&&p.conId===state?.conId&&Number.isFinite(p.entry)?p:null;
+  const position=!row.draft&&p&&p.conId===state?.conId&&Number.isFinite(p.entry)?p:null;
   const current=mark();
   let v=null,prefix="",suffix="";
   if(row.role==="POSITION"&&position){
@@ -215,17 +251,18 @@ const ASJRTradeAmounts=(()=>{
   return {text:prefix+ASJRTradeAmounts.text(v)+(v===null?"":suffix),color:ASJRTradeAmounts.color(v)};
  }
  function entries(){
-  if(!shown())return [];
-  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":""):k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,preview:draft.preview,field:k,editable:true}));
+  if(!chartReady())return [];
+  const drafts=draft&&(!isFuture||draft.contract===latest.contract)?["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":""):k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,preview:draft.preview,field:k,editable:true})):[];
+  if(!shown())return drafts;
   const p=state.position,rows=[];
-  if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage,close:true});
+  if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage&&!draft,close:true});
   for(const o of state.orders){
    if(o.conId!==state.conId||o.price==null||o.status==="PendingCancel")continue;
-   const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:["TP","SL"].includes(o.role));
-   const removable=state.can_manage&&o.cancellable;
+   const editable=!draft&&state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:["TP","SL"].includes(o.role));
+   const removable=!draft&&state.can_manage&&o.cancellable;
    rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,title:o.role==="ENTRY"?o.side+" LIMIT":o.role,side:o.side,quantity:Math.max(0,o.quantity-o.filled),owned:o.owned,editable,remove:removable,order:o.id,pending:pending(o)});
   }
-  return rows;
+  return rows.concat(drafts);
  }
  function move(e){
   if(!drag||e.pointerId!==drag.pointerId)return;
@@ -240,6 +277,7 @@ const ASJRTradeAmounts=(()=>{
   if(!drag||e.pointerId!==drag.pointerId)return;
   const d=drag;drag=null;
   if(!commit&&draft&&d.row.draft)draft[d.row.field]=d.row.price;
+  log("DRAG "+(commit?"END":"CANCEL"),d.row.role+" "+d.row.price+" → "+d.price+(d.row.draft?" · local only":""));
   if(commit&&!d.row.draft&&d.price!==d.row.price)send({action:"modify",order_id:d.row.order,price:d.price,expected_price:d.row.price});
   draw();
  }
@@ -258,7 +296,7 @@ const ASJRTradeAmounts=(()=>{
     handle.onpointerdown=e=>{
      if(busy||selecting||!n.row.editable||drag)return;
      e.preventDefault();e.stopPropagation();
-     drag={row:{...n.row},price:n.row.price,pointerId:e.pointerId};handle.setPointerCapture(e.pointerId);
+     log("DRAG START",n.row.role+" "+n.row.price+(n.row.draft?" · local only":""));drag={row:{...n.row},price:n.row.price,pointerId:e.pointerId};handle.setPointerCapture(e.pointerId);
     };
     handle.onpointermove=move;handle.onpointerup=e=>end(e,true);handle.onpointercancel=e=>end(e,false);
     remove.onclick=()=>confirmAction(n.row);
@@ -283,7 +321,7 @@ const ASJRTradeAmounts=(()=>{
  (async()=>{
   try{
    if(await prepareSymbol(symbol))await post("/api/select",{symbol});
-  }catch(e){by("tradeError").textContent=String(e);}
+  }catch(e){reportError(String(e));}
   await poll();
  })();
  setInterval(poll,3000);setInterval(draw,100);
