@@ -174,13 +174,20 @@ class FuturesFill:
         status+=" | "+("RTH H/L fixed "+rth[2] if rth else ("RTH H/L pending "+str(count)+"/390" if rth_day else "RTH H/L pending"))
         return refs,status
 
-    def tick_inputs(self,key,flow):
+    def tick_inputs_all(self,key,flow):
+        """Recover both displayed CME sessions, keeping each persisted job date separate."""
         hist=self.history(key)
-        day=max({trade_day(t) for t in hist}|({flow.day} if flow.day else set()),default="")
-        # No live tick is required to begin historical recovery. Do not mix dates.
-        base=flow if flow.day==day else Flow(flow.bin_cents,flow.big_size,day=day,day_fn=trade_day)
-        recovered={t:b for t,b in hist.items() if trade_day(t)==day and t not in base.bars and b["volume"]>0}
-        return base,recovered
+        days=sorted({trade_day(t) for t in hist}|({flow.day} if flow.day else set()))[-2:]
+        inputs=[]
+        for day in reversed(days):
+            base=flow if flow.day==day else Flow(flow.bin_cents,flow.big_size,day=day,day_fn=trade_day)
+            recovered={t:b for t,b in hist.items() if trade_day(t)==day and t not in base.bars and b["volume"]>0}
+            inputs.append((base,recovered))
+        return inputs
+
+    def tick_inputs(self,key,flow):
+        inputs=self.tick_inputs_all(key,flow)
+        return inputs[0] if inputs else (flow,{})
     def snapshot(self,key,flow,minutes,tickfill=None):
         s=flow.snapshot(minutes)
         hist=self.history(key)
@@ -208,19 +215,27 @@ class FuturesFill:
         s.update(bars=result,reference_levels=refs,swing_profile=vp,reference_chart_bars=sum(b["source"]=="historical" for b in result),
                  reference_status="CME futures OHLCV; VP estimated; "+status,
                  reference_day=days[0] if len(days)==2 else None)
-        base,recovered=self.tick_inputs(key,flow)
+        inputs=self.tick_inputs_all(key,flow)
+        recovered={t:b for _,rows in inputs for t,b in rows.items()}
+        ready={}
+        coverage=[]
+        for base,rows in inputs:
+            available=tickfill.ready(key,base) if tickfill else {}
+            valid={t:d for t,d in available.items() if t in rows}
+            ready.update(valid)
+            coverage.append(dict(day=base.day,live_minutes=len(base.bars),
+                                 recovered_minutes=len(valid),pending_minutes=len(rows)-len(valid)))
         s["backfilled_minutes"]=len(recovered)
-        if tickfill and base.day:
-            if base is not flow:
-                # Chart still has both sessions; stats/profile cover latest only.
-                fresh=base.snapshot(minutes)
-                for k in ("day","trades","volumes","profile","levels","bubbles","first_ts","last_ts"):
-                    s[k]=fresh[k]
-                for b in s["bars"]:
-                    b.update(delta=None,unknown=None,footprint=[])
-            s=merge_tick_data(s,base,recovered,tickfill.ready(key,base),minutes,futures=True)
-            s["reference_status"]+=" | Tick VP/delta latest session; partial until recovered"
+        s["tick_profile_days"]=[base.day for base,_ in reversed(inputs)]
+        s["tick_coverage_by_day"]=coverage
+        # Merge once across both dates. Live Flow retains precedence on its minutes.
+        # Never reset the profile or counts between days; OHLCV candles stay unchanged.
+        s=merge_tick_data(s,flow,recovered,ready,minutes,futures=True)
+        s["day"]=days[-1] if days else flow.day
+        if tickfill:
+            s["reference_status"]+=" | Tick VP/delta: both displayed CME sessions | "+", ".join(
+                f"{v['day']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']} recovered"
+                for v in coverage)
         else:
-            s["tick_backfilled_minutes"]=0;s["tick_pending_minutes"]=len(recovered)
-            s["reference_status"]+=" | Tick recovery off or pending"
+            s["reference_status"]+=" | Tick recovery off"
         return s

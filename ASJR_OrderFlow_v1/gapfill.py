@@ -126,12 +126,11 @@ class GapFill:
                 refjob=None if is_future else self.reference.next_job(symbol)
                 job=None
                 if self.tickfill and is_future:
-                    tickflow,tickrows=collector.future_fill.tick_inputs(future_key,flow)
-                    if tickflow.day:
+                    for tickflow,tickrows in collector.future_fill.tick_inputs_all(future_key,flow):
                         starts=self.tickfill.schedule(future_key,tickflow,tickrows,futures=True)
                         self.tickfill.build(future_key,tickflow,starts)
-                        if future_job is None:
-                            job=self.tickfill.next_job(future_key,tickflow,tickrows,futures=True)
+                        if future_job is None and job is None:
+                            job=self.tickfill.next_job(future_key,tickflow,tickrows,futures=True,newest_first=True)
                 elif self.tickfill:
                     starts=self.tickfill.schedule(symbol,flow,recovered)
                     self.tickfill.build(symbol,flow,starts)

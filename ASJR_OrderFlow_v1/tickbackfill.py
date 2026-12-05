@@ -1,4 +1,4 @@
-"""Paced, resumable historical trade/quote recovery, restricted to today's OHLCV gaps."""
+"""Paced, resumable historical trade/quote recovery from known OHLCV gaps."""
 import asyncio
 import json
 import logging
@@ -55,12 +55,13 @@ class TickBackfill:
         self.db.commit()
         return starts
 
-    def next_job(self,symbol,flow,recovered,futures=False):
+    def next_job(self,symbol,flow,recovered,futures=False,newest_first=False):
         starts=set(self.schedule(symbol,flow,recovered,futures=futures))
         now=time.monotonic()
+        direction="DESC" if newest_first else "ASC"
         for start,kind,cursor in self.db.execute("""SELECT start,kind,cursor
              FROM gap_tick_jobs WHERE symbol=? AND day=? AND done=0
-             ORDER BY start,CASE kind WHEN 'BID_ASK' THEN 0 ELSE 1 END""",(symbol,flow.day)):
+             ORDER BY start """+direction+",CASE kind WHEN 'BID_ASK' THEN 0 ELSE 1 END",(symbol,flow.day)):
             if start in starts and now>=self.retry.get((symbol,flow.day,start,kind),0):
                 return (symbol,flow.day,start,kind,cursor)
         return None
@@ -144,8 +145,10 @@ class TickBackfill:
             self.cache[key]={ts:json.loads(payload) for ts,payload in self.db.execute(
                 """SELECT ts,payload FROM gap_tick_minutes
                 WHERE symbol=? AND day=? AND bin_cents=? AND big_size=?""",key)}
+            # Keep the two displayed sessions cached, rather than evicting each on every chart poll.
+            keep=set(sorted((k for k in self.cache if k[0]==symbol and k[2:]==key[2:]),key=lambda k:k[1])[-2:])
             for old in list(self.cache):
-                if old[0]==symbol and old!=key:
+                if old[0]==symbol and old not in keep:
                     del self.cache[old]
         return self.cache[key]
 
