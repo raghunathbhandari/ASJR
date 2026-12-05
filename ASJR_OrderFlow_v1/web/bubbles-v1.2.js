@@ -42,6 +42,14 @@ function fullLaneWidths(right){
  const lane=Math.min(210,Math.max(0,Math.floor(right*.18)));
  return {left:lane,right:lane};
 }
+// Reserve only an invisible text gutter after the delta bars.
+function fullLabelGutter(ctx,right,refs,last){
+ ctx.save();ctx.font="11px system-ui";
+ const widths=refs.filter(r=>Number.isFinite(r.price)).map(r=>ctx.measureText(r.name+"  "+r.price.toFixed(2)).width);
+ if(Number.isFinite(last))widths.push(ctx.measureText("LAST  "+last.toFixed(2)).width,ctx.measureText("00:00  "+last.toFixed(2)).width);
+ ctx.restore();
+ return Math.min(Math.max(0,right-20),Math.max(90,Math.ceil(Math.max(0,...widths))+26));
+}
 function fullProfileBins(rows,tickSize,pixelsPerTick){
  const ticksPerBin=Math.max(1,Math.min(10000,Math.ceil(4/Math.max(.0004,pixelsPerTick))));
  const bins=new Map();
@@ -58,7 +66,9 @@ function fullLevelStyle(key){
  if(["pdh","pdl"].includes(key))return {color:"#e56b78",lineWidth:2,lineStyle:0};
  if(["ovh","ovl"].includes(key))return {color:"#ad86e8",lineWidth:1,lineStyle:2};
  if(["vah","val"].includes(key))return {color:"#619bf1",lineWidth:1,lineStyle:2};
- return {color:"#70b69a",lineWidth:1,lineStyle:2};
+ if(key==="poc")return {color:"#e8cc55",lineWidth:1,lineStyle:2};
+ if(["rthh","rthl"].includes(key))return {color:"#70b69a",lineWidth:1,lineStyle:2};
+ return {color:"#92999e",lineWidth:1,lineStyle:2};
 }
 function fitView(){
  if(!fullChart||!latest?.bars?.length){chart.timeScale().fitContent();return;}
@@ -96,10 +106,14 @@ function draw(){
  ASJRView.watermark(ctx,latest.symbol,latest.chart_tf||el("tf").value,right,bottom);
  const raw=latest.profile||[];
  let rows=raw,step=raw.length>1?Math.min(...raw.slice(1).map((r,i)=>r.price-raw[i].price)):.1;
- let vpW=Math.min(190,right*.24),deltaW=Math.min(165,right*.22);
+ let vpW=Math.min(190,right*.24),deltaW=Math.min(165,right*.22),deltaEnd=right-2;
  const laneBottom=fullChart?Math.floor(bottom*.86):bottom;
  if(fullChart){
-  const lanes=fullLaneWidths(right);vpW=lanes.left-5;deltaW=lanes.right-5;
+  const lanes=fullLaneWidths(right);
+  const gutter=fullLabelGutter(ctx,right,referenceLabels,latest.bars.at(-1)?.close);
+  deltaEnd=right-gutter;
+  vpW=Math.max(0,Math.min(lanes.left-5,(deltaEnd-12)*.4));
+  deltaW=Math.max(0,Math.min(lanes.right-5,deltaEnd-vpW-12));
   const tick=latest.volume_unit==="contracts"?.25:.01;
   const ref=latest.bars.at(-1)?.close??raw[0]?.price;
   const y=series.priceToCoordinate(ref),y2=series.priceToCoordinate(ref+tick);
@@ -118,7 +132,7 @@ function draw(){
    if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
   }
   ctx.fillStyle=fullChart?(r.delta>=0?"#39c987":"#df526a"):(r.delta>=0?"#72b6a7":"#b57898");ctx.globalAlpha=fullChart?.54:.80;
-  const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
+  const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(deltaEnd-dw,y-bh/2,dw,bh);
  }
  if(fullChart)ctx.restore();
  ctx.globalAlpha=1;
@@ -161,8 +175,8 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
- // Full view reserves the right-side delta bars inside the price plot; labels sit just inside them.
- ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,fullChart&&right>260?right-fullLaneWidths(right).right-4:right,fullChart?laneBottom:bottom,Number(el("tf").value)*60);
+ // Labels follow the delta bars at the far right, immediately before the native price scale.
+ ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,fullChart?laneBottom:bottom,Number(el("tf").value)*60);
  ctx.restore();
 }
 function paint(s){

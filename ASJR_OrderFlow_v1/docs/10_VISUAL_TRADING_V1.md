@@ -71,3 +71,6 @@ Full workspace candles/wicks restored to original V1 light #bfc4c7 / blue #3975c
 
 ## Dec 5 — Transparent profile overlays
 User requested bars only, no lane boxes or titles. Full chart now draws translucent price-aligned volume and delta bars without background fill, borders, headers or duplicate market-level segments; candles remain visible underneath, bubbles can appear across the entire plot. Existing padded Fit, row aggregation, MONK colours, reference lines, order management and data coverage retained. No backend changes. JS syntax checked; browser appearance pending. Pull and hard refresh only.
+
+## Dec 5 — Reference label placement and unique level colours
+Full chart market labels moved to far-right edge of price plot immediately before native price axis, after delta bars. Invisible width measured from actual label text and last-price/timer text; delta ends before this gutter. No boxes or titles added. POC yellow #e8cc55 dashed, RTH H/L alone green dashed; PDH/PDL red solid, OVH/OVL purple dashed, VAH/VAL blue dashed, LAST grey-white dotted retained. Unrecognized levels neutral grey dashed. Original V1 unchanged; no data/order logic changes. JS syntax, distinct paired styles and gutter helper checked; browser appearance pending. Pull and hard refresh, no restart.
