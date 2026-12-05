@@ -87,6 +87,14 @@ def cancellation_group(t,p,orders):
     return [t]+[x for x in orders if owned(x) and x.contract.conId==t.contract.conId
                 and x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
 
+def clear_candidates(positions,orders):
+    """Only ASJR pilot orders, and only when no pilot position is open."""
+    if positions:raise ValueError("Open position exists; use Close position, not Clear pending")
+    if any(not owned(t) for t in orders):
+        raise ValueError("External pilot orders exist; inspect IBKR")
+    return [t for t in orders if owned(t) and role(t,None) in ("ENTRY","TP","SL")
+            and t.orderStatus.status not in TERMINAL]
+
 def order_price(o):
     return o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
 
@@ -255,7 +263,11 @@ class VisualTrading:
                 target=self.db.execute("SELECT ref,conid,price FROM request_prices WHERE id=?",(rid,)).fetchone()
                 if target and any(self.matches_price(x,*target) for x in broker_orders):
                     self.finish(rid,"acknowledged")
-            elif action in ("cancel","close"):
+                elif target and any(owned(x) and supported(x.contract) and x.order.account==self.account
+                                    and x.order.orderRef==target[0] and x.contract.conId==target[1]
+                                    and x.orderStatus.status in TERMINAL for x in history):
+                    self.finish(rid,"resolved_terminal")
+            elif action in ("cancel","close","clear_pending"):
                 refs=[r[0] for r in self.db.execute("SELECT ref FROM request_targets WHERE id=?",(rid,))]
                 if refs and all(evidence.get(r) in TERMINAL for r in refs):
                     self.finish(rid,"acknowledged")
@@ -302,6 +314,8 @@ class VisualTrading:
                     orders=[dict(order_info(t,p),editable=can_modify(t,p) and not self.modification_unresolved()) for t in ts],message=message,
                     can_open=bool(c and not ps and not ts and not blocked),
                     can_manage=bool(same and len(ps)<=1 and not external),
+                    can_clear=bool(not ps and not external and (blocked or any(owned(t) for t in ts))),
+                    clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),
                     uncertain=uncertain,pending=pending)
 
     async def get(self,symbol="MES"):
@@ -350,6 +364,75 @@ class VisualTrading:
             await asyncio.sleep(.1)
         raise ValueError("Cancellation not confirmed; inspect IBKR")
 
+    async def clear_pending(self,d,symbol,ps,ts):
+        """Called under the execution lock; never global-cancel or place an order."""
+        if d.get("confirmed") is not True:raise ValueError("Confirm clearing all ASJR pending orders")
+        group=clear_candidates(ps,ts)
+        expected=d.get("expected_ids")
+        if not isinstance(expected,list) or any(type(x) is not int for x in expected):
+            raise ValueError("Expected order list required")
+        if sorted(expected)!=sorted(t.order.orderId for t in group):
+            raise ValueError("Pending orders changed; refresh and confirm again")
+        if not group:
+            # Reconciled just before entry; missing evidence remains blocked.
+            state=self.state(ps,ts,symbol)
+            return {"accepted":state["can_open"],"outcome":"pending" if state["uncertain"] or state["pending"] else "acknowledged","state":state}
+        fresh={key(t):t for t in self.broker_orders if owned(t) and supported(t.contract)
+               and t.order.account==self.account and t.orderStatus.status not in TERMINAL}
+        parents=[t for t in group if role(t,None)=="ENTRY"]
+        if not parents:
+            raise ValueError("No open entry parent confirmed; inspect orphan exits in IBKR")
+        if any(key(t) not in fresh for t in parents):
+            raise ValueError("Entry is not confirmed open by IBKR; inspect pending/completed orders in IBKR")
+        rid=d.get("request_id")
+        self.record(rid,"clear_pending")
+        self.targets(rid,group)
+        try:
+            # Cancel entry first. Do not remove protection if it fills during cancellation.
+            for t in parents:
+                t=fresh[key(t)]
+                if t.orderStatus.status!="PendingCancel":
+                    self.ib.cancelOrder(t.order)
+            end=time.monotonic()+8
+            while time.monotonic()<end and self.ib.isConnected():
+                ps2,ts2=await self.reconciled()
+                if ps2:raise ValueError("Entry filled during cancellation; protection retained; inspect IBKR")
+                if any(not owned(t) for t in ts2):
+                    raise ValueError("External order appeared; inspect IBKR")
+                if any(role(t,None)=="ENTRY" for t in ts2):
+                    await asyncio.sleep(.25);continue
+                # Parent absence alone is not proof of cancellation. Require positive status.
+                completed=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
+                known=list(self.ib.trades())+completed
+                if not all(any(owned(x) and supported(x.contract) and x.order.account==self.account
+                               and x.order.orderRef==t.order.orderRef and x.contract.conId==t.contract.conId
+                               and x.orderStatus.status in ("Cancelled","ApiCancelled")
+                               and float(x.orderStatus.filled)==0 for x in known) for t in parents):
+                    await asyncio.sleep(.25);continue
+                if ts2:
+                    # Recheck exact bracket membership, do not touch a newly appeared order.
+                    parent_keys={(t.contract.conId,t.order.orderId,t.order.orderRef.rsplit(":",1)[0]) for t in parents}
+                    allowed={key(t) for t in group}
+                    children=[t for t in ts2 if key(t) in allowed and role(t,None) in ("TP","SL")
+                              and (t.contract.conId,t.order.parentId,t.order.orderRef.rsplit(":",1)[0]) in parent_keys]
+                    if len(children)!=len(ts2):raise ValueError("Unexpected order remains; inspect IBKR")
+                    broker={key(t):t for t in self.broker_orders if owned(t) and t.order.account==self.account}
+                    for t in children:
+                        if key(t) in broker and t.orderStatus.status not in TERMINAL|{"PendingCancel"}:
+                            self.ib.cancelOrder(broker[key(t)].order)
+                    await asyncio.sleep(.25);continue
+                state=self.state(ps2,ts2,symbol)
+                # Reconciliation must also positively resolve the journal targets.
+                result=self.db.execute("SELECT state FROM requests WHERE id=?",(rid,)).fetchone()[0]
+                if result=="acknowledged":
+                    return {"accepted":True,"outcome":"acknowledged","state":state}
+                await asyncio.sleep(.25)
+            self.finish(rid,"pending")
+            return {"accepted":False,"outcome":"pending","state":self.state(*(await self.reconciled()),symbol=symbol)}
+        except BaseException:
+            self.finish(rid,"uncertain")
+            raise
+
     async def command(self,d):
         if not isinstance(d,dict):raise ValueError("JSON object required")
         a,rid=d.get("action"),d.get("request_id")
@@ -357,6 +440,7 @@ class VisualTrading:
         instrument(symbol)
         async with self.lock:
             ps,ts=await self.reconciled()
+            if a=="clear_pending":return await self.clear_pending(d,symbol,ps,ts)
             state=self.state(ps,ts,symbol)
             cid,name,c=self.chart_contract(symbol)
             if not c or type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")

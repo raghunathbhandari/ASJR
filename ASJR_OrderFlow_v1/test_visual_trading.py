@@ -2,7 +2,7 @@ import unittest
 import asyncio
 import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order, instrument, supported
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order, instrument, supported, clear_candidates
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -187,3 +187,15 @@ class VisualTest(unittest.TestCase):
         self.assertEqual(v.chart_contract("COHR"),(789,"COHR",cohr))
         v.collector.enabled["COHR"]=False
         self.assertEqual(v.chart_contract("COHR"),(None,None,None))
+
+    def test_clear_pending_scope(self):
+        def t(role,status,client=CLIENT):
+            return SimpleNamespace(order=SimpleNamespace(clientId=client,orderRef="ASJRVT:test:"+role),
+                                   orderStatus=SimpleNamespace(status=status))
+        entry=t("ENTRY","PendingCancel")
+        tp=t("TP","PreSubmitted")
+        sl=t("SL","Inactive")
+        self.assertEqual(clear_candidates([], [entry,tp,sl]),[entry,tp,sl])
+        self.assertEqual(clear_candidates([], [t("ENTRY","Cancelled")]),[])
+        with self.assertRaises(ValueError):clear_candidates([object()],[entry,tp])
+        with self.assertRaises(ValueError):clear_candidates([],[entry,t("TP","Submitted",0)])

@@ -73,6 +73,7 @@ const ASJRTradeAmounts=(()=>{
   by("confirmTrade").hidden=by("discardTrade").hidden=!draft;
   by("confirmTrade").disabled=busy||selecting||!state?.can_open||!shown();
   by("discardTrade").disabled=busy;
+  by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
   if(!busy)by("tradeStatus").textContent=state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable");
  }
  function pnl(){
@@ -111,7 +112,7 @@ const ASJRTradeAmounts=(()=>{
   finally{polling=false;}
  }
  async function send(payload){
-  if(busy||selecting||!state?.connected||!shown())return;
+  if(busy||selecting||!state?.connected||(payload.action!=="clear_pending"&&!shown()))return;
   busy=true;version++;control();list();by("tradeError").textContent="";by("tradeStatus").textContent="Sending to IBKR…";
   try{
    const r=await fetch("/api/visual/order",{method:"POST",headers:{"Content-Type":"application/json"},
@@ -122,6 +123,12 @@ const ASJRTradeAmounts=(()=>{
   }catch(e){by("tradeError").textContent=String(e);draft=null;state=null;}
   finally{busy=false;control();list();poll();}
  }
+ by("clearPending").onclick=()=>{
+  if(busy||selecting||draft||!state?.can_clear)return;
+  const ids=state.clear_ids||[];
+  if(window.confirm("Clear all ASJR pending PAPER orders across MES, MNQ and COHR? No filled position will be closed. Unconfirmed cancellations remain blocked."))
+    send({action:"clear_pending",confirmed:true,expected_ids:ids});
+ };
  function confirmAction(row){
   if(busy||selecting||!state?.can_manage||!shown())return;
   const p=state.position;
