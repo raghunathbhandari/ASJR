@@ -10,7 +10,7 @@ const ASJRTradeAmounts=(()=>{
   if(v===null||!Number.isFinite(v))return "—";
   return (v>0?"+":v<0?"−":"")+"$"+Math.abs(v).toFixed(2);
  }
- function color(v){return v>0?"#72b6a7":v<0?"#ff7584":"#9ba2aa";}
+ function color(v){return v>0?"#39ff88":v<0?"#ff476f":"#c4cbd1";}
  return {amount,text,color};
 })();
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
@@ -29,7 +29,7 @@ const ASJRTradeAmounts=(()=>{
  function noteState(s){const summary=stateSummary(s);if(summary!==lastSnapshot){lastSnapshot=summary;log("BROKER STATE",summary);}}
  function reportError(msg){by("tradeError").textContent=msg;log("ERROR",msg);}
 
- const colors={TP:"#72b6a7",SL:"#ff7584",ENTRY:"#82b5f0",POSITION:"#82b5f0",CLOSE:"#d1b879",OTHER:"#92999e"};
+ const colors={TP:"#39ff88",SL:"#ff476f",ENTRY:"#38bfff",POSITION:"#38bfff",CLOSE:"#ffc857",OTHER:"#c4cbd1"};
  const symbol=ASJRView.initialSymbol,isFuture=symbol!=="COHR";
  const [step,multiplier]={MES:[0.25,5],MNQ:[0.25,2],COHR:[0.01,1]}[symbol];
  const snap=p=>Number((Math.round(p/step)*step).toFixed(2));
@@ -315,7 +315,7 @@ const ASJRTradeAmounts=(()=>{
    n.row=row;
    const value=drag?.row.key===row.key?drag.price:row.price,y=series.priceToCoordinate(value);
    n.line.style.display=y==null||y<5||y>bottom-5?"none":"flex";
-   n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#d1b879":colors[row.role]||colors.OTHER);
+   n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#ffc857":colors[row.role]||colors.OTHER);
    n.line.className="trade-line"+(row.draft?" draft"+(row.preview?" preview":""):row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
    n.label.textContent=(row.preview?"TEST · ":"")+row.title+": "+(["ENTRY","POSITION"].includes(row.role)?row.quantity+" - ":"")+number(value);

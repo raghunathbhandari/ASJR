@@ -53,3 +53,12 @@
 .visual-tools{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
 .visual-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:5px;border-top:1px solid #2a2e32}
 @media(max-width:650px){.visual-row{gap:5px;padding:4px 0;min-height:34px}.visual-step{min-width:65px;font-size:10px}.visual-direction .buy,.visual-direction .sell{min-width:65px}.visual-parameters label{gap:3px;font-size:11px}.visual-tools{gap:4px}.visual-actions button{font-size:11px}.visual-status{gap:6px}}
+
+/* Neon execution overlays only: preserve all chart/profile reference colours. */
+#tradeLayer .trade-line{border-top-width:2px;filter:none}
+#tradeLayer .trade-line::before{content:"";position:absolute;left:0;right:0;top:-3px;height:4px;background:var(--line);opacity:.19;pointer-events:none;filter:blur(2px);z-index:-1}
+#tradeLayer .trade-line .trade-handle,#tradeLayer .trade-line .trade-remove{background:#101418;color:var(--line);border:1px solid var(--line);box-shadow:0 0 5px color-mix(in srgb,var(--line) 45%,transparent);font-weight:750;font-size:12px;line-height:1.25;text-shadow:0 0 4px color-mix(in srgb,var(--line) 25%,transparent)}
+#tradeLayer .trade-line .trade-handle{padding:4px 8px}
+#tradeLayer .trade-line .trade-amount{font-weight:750}
+#tradeLayer .trade-line .trade-handle:not(.fixed):hover,#tradeLayer .trade-line .trade-handle:not(.fixed):focus-visible{box-shadow:0 0 9px var(--line);outline:1px solid var(--line)}
+@media(max-width:650px){#tradeLayer .trade-line .trade-handle,#tradeLayer .trade-line .trade-remove{font-size:11px}#tradeLayer .trade-line .trade-handle{padding:4px 6px}}
