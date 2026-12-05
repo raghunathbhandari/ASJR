@@ -2,7 +2,7 @@ import unittest
 import asyncio
 import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order, instrument, supported, clear_candidates
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order, instrument, supported, clear_candidates, terminal_cache_filter, matching_completed
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -199,3 +199,19 @@ class VisualTest(unittest.TestCase):
         self.assertEqual(clear_candidates([], [t("ENTRY","Cancelled")]),[])
         with self.assertRaises(ValueError):clear_candidates([object()],[entry,tp])
         with self.assertRaises(ValueError):clear_candidates([],[entry,t("TP","Submitted",0)])
+
+    def test_completed_evidence_removes_only_matching_stale_cache(self):
+        def t(status,client=CLIENT,ref="ASJRVT:test:ENTRY",perm=42,cid=123,account="DU123"):
+            return SimpleNamespace(order=SimpleNamespace(clientId=client,orderRef=ref,
+                account=account,permId=perm,orderId=3),
+                contract=SimpleNamespace(secType="FUT",symbol="MES",currency="USD",conId=cid),
+                orderStatus=SimpleNamespace(status=status,filled=0))
+        stale=t("PendingCancel")
+        done=t("Cancelled")
+        self.assertEqual(terminal_cache_filter([stale],[],[done],"DU123"),[])
+        self.assertEqual(terminal_cache_filter([stale],[stale],[done],"DU123"),[stale])
+        self.assertEqual(terminal_cache_filter([stale],[],[],"DU123"),[stale])
+        self.assertIsNone(matching_completed(stale,[t("Cancelled",cid=456)],"DU123"))
+        self.assertIsNone(matching_completed(stale,[t("Cancelled",account="DU999")],"DU123"))
+        self.assertIsNone(matching_completed(stale,[t("Cancelled",client=0,perm=99)],"DU123"))
+        self.assertIsNotNone(matching_completed(stale,[t("Cancelled",client=0)],"DU123"))

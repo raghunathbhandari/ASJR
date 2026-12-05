@@ -95,6 +95,25 @@ def clear_candidates(positions,orders):
     return [t for t in orders if owned(t) and role(t,None) in ("ENTRY","TP","SL")
             and t.orderStatus.status not in TERMINAL]
 
+def matching_completed(t,completed,account):
+    """A completed record may supersede a local cache only with exact identity."""
+    if not owned(t) or t.order.account!=account or not supported(t.contract):return None
+    for x in completed:
+        if (not supported(x.contract) or x.contract.conId!=t.contract.conId
+            or x.order.account!=account or x.order.orderRef!=t.order.orderRef
+            or x.orderStatus.status not in TERMINAL):continue
+        perm=getattr(t.order,"permId",0)
+        same_perm=bool(perm and perm==getattr(x.order,"permId",0))
+        if owned(x) or same_perm:return x
+    return None
+
+def terminal_cache_filter(orders,broker_orders,completed,account):
+    # A currently reported nonterminal broker order takes precedence over history.
+    fresh={(t.contract.conId,t.order.orderRef) for t in broker_orders
+           if t.orderStatus.status not in TERMINAL}
+    return [t for t in orders if (t.contract.conId,t.order.orderRef) in fresh
+            or not matching_completed(t,completed,account)]
+
 def order_price(o):
     return o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
 
@@ -283,12 +302,40 @@ class VisualTrading:
     async def reconciled(self):
         ps,ts=await self.sync()
         history=list(self.ib.trades())
-        if self.db.execute("SELECT 1 FROM requests WHERE state IN ('sending','uncertain','pending') LIMIT 1").fetchone():
+        completed=[]
+        completed_ok=False
+        if ts or self.db.execute("SELECT 1 FROM requests WHERE state IN ('sending','uncertain','pending') LIMIT 1").fetchone():
             try:
-                history+=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
+                completed=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
+                completed_ok=True
             except Exception:
                 LOG.warning("Visual completed-order reconciliation unavailable")
-        self.reconcile(ts,history,self.broker_orders)
+        # Some completed responses omit client/order ID. Match permanent ID
+        # against an exact owned reference, account and contract before using it.
+        trusted=[]
+        for x in completed:
+            if owned(x) and x.order.account==self.account and supported(x.contract):
+                trusted.append(x)
+        for t in history+ts:
+            x=matching_completed(t,completed,self.account)
+            if x and not owned(x):
+                # Copy identity only for reconciliation; never use this copy to send orders.
+                evidence=copy.copy(x)
+                evidence.order=copy.copy(x.order)
+                evidence.order.clientId=CLIENT
+                trusted.append(evidence)
+        # Preserve the last observed terminal record even when the local cache is stale.
+        ts=terminal_cache_filter(ts,self.broker_orders,trusted,self.account)
+        def summary(trades):
+            return [dict(id=t.order.orderId,client=t.order.clientId,
+                         conId=t.contract.conId,ref=t.order.orderRef,
+                         permId=getattr(t.order,"permId",0),status=t.orderStatus.status,
+                         filled=t.orderStatus.filled)
+                    for t in trades if supported(t.contract) and t.order.account==self.account
+                    and (t.order.orderRef or "").startswith(PREFIX)]
+        self.reconcile_diagnostics=dict(broker_open=summary(self.broker_orders),
+            local_cache=summary(history),broker_completed=summary(completed),completed_ok=completed_ok)
+        self.reconcile(ts,history+trusted,self.broker_orders)
         return ps,ts
 
     def state(self,ps,ts,symbol="MES"):
@@ -316,7 +363,8 @@ class VisualTrading:
                     can_manage=bool(same and len(ps)<=1 and not external),
                     can_clear=bool(not ps and not external and (blocked or any(owned(t) for t in ts))),
                     clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),
-                    uncertain=uncertain,pending=pending)
+                    uncertain=uncertain,pending=pending,
+                    reconciliation=getattr(self,"reconcile_diagnostics",{}))
 
     async def get(self,symbol="MES"):
         instrument(symbol)
