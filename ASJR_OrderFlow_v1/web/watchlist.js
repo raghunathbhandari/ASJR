@@ -5,6 +5,7 @@
  const dialog=by("tickerDialog"),input=by("newTicker"),form=by("tickerForm");
  const message=by("tickerMessage"),save=by("saveTicker"),close=by("cancelTicker"),list=by("tickerEntries");
  let pending=false,state=null;
+ const full=document.body.classList.contains("full-workspace");
  function render(data){
   state=data;list.replaceChildren();
   for(const symbol of data.watchlist){
@@ -31,11 +32,13 @@
    render(data);
    generation++;
    if(!("enabled" in payload)){
-    ASJRView.reload(data.selected);
-    return;
+    if(!full){ASJRView.reload(data.selected);return;}
+    // The visual page retains the current chart/draft. Only the explicit
+    // trading ticker selector may change the instrument and discard a draft.
+    input.value="";by("isFuture").checked=false;
    }
    const sel=by("ticker");sel.replaceChildren(...data.watchlist.map(v=>new Option(v,v)));sel.value=chosen||data.selected;
-   refresh();message.textContent="Saved";
+   refresh();message.textContent=full&&! ("enabled" in payload)?"Added "+payload.symbol+" · use Charts → V1.2 Bubbles for other instruments":"Saved";
   }catch(err){message.textContent=err.message||"Could not save watchlist";}
   finally{locked(false);}
  }
@@ -54,6 +57,7 @@
   e.preventDefault();
   const symbol=input.value.trim().toUpperCase();
   if(!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)){message.textContent="Enter one US ticker, e.g. COHR";return;}
+  if(full&&state?.watchlist.includes(symbol)){message.textContent="Already saved; use Enable or Disable above";return;}
   update({symbol,futures:by("isFuture").checked});
  });
 })();
