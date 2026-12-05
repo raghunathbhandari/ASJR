@@ -84,3 +84,13 @@ The live app loads the file on startup, allows only that hostname in addition to
 - Visual Trading V1: /static/visual-v1.html, separate from read-only /static/v1.2.html. Approved labels: TP: price | signed projected USD | ×; BUY/SELL LIMIT: quantity - price | Est. signed P&L | ×; SL: price | signed projected USD | ×; filled position: quantity - entry price | estimated unrealized P&L | × close. Positive green, negative red, neutral zero/unavailable. Pending status amber. TP/SL quantities not added to labels. MES multiplier $5/point/contract; fees/slippage excluded. Retain stale indication.
 - Backend reconciliation and individual exit cancellation are deployed; unit tests are mocked, not broker acceptance. Check actual browser after Ctrl+F5 and reconcile existing paper orders/positions in IBKR before submitting another order. Never clear uncertain request journal or automatically retry. Cancel unintended resting paper bracket before reopening if appropriate; confirm broker status. No live execution or automatic trading.
 - Next: browser verification, execution-client handshake and paper acceptance checklist in docs/10_VISUAL_TRADING_V1.md; full regression suite still not evidenced in this session. No further restart for documentation or static-only changes.
+
+## Dec 5 — Operator command preference and current diagnostics (20:50 UK)
+Default to Bash/SSH instructions. Only supply Discord commands when operator says they are using Discord. For backend changes after safe pull and tests:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh off &&
+bash bot.sh start &&
+bash bot.sh status
+```
+For documentation-only pulls no restart; static-only updates need browser hard refresh. No Gateway restart unless independently necessary. Keep existing runtime and journal intact. Use the Backfill tab for tick-window starts/completions/retries, IBKR Activity for codes, BOT Health for streams and broker connection, Application Health for web/API/DB responsiveness. Repeated historical TimeoutError is not evidence of general outage. A listening port alone is not handshake; WAITING / STALE on a closed session is not proof of failure. Review actual per-day recovery counts; never claim full data just because candles display.
