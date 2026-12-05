@@ -66,6 +66,17 @@ def role(t,p):
         return {"LMT":"TP","STP":"SL"}.get(o.orderType,"OTHER")
     return "ENTRY" if not p and not o.parentId else "OTHER"
 
+def can_cancel(t,p):
+    r=role(t,p)
+    return (owned(t) and t.orderStatus.status in CANCELLABLE
+            and (r in ("TP","SL") or (r=="ENTRY" and not p)))
+
+def cancellation_group(t,p,orders):
+    if not can_cancel(t,p):raise ValueError("Order not cancellable")
+    if role(t,p)!="ENTRY":return [t]
+    return [t]+[x for x in orders if owned(x) and x.contract.conId==t.contract.conId
+                and x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
+
 def order_info(t,p):
     o=t.order
     price=o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
@@ -74,7 +85,7 @@ def order_info(t,p):
                 filled=float(t.orderStatus.filled),status=t.orderStatus.status,
                 price=price if price is not None and math.isfinite(price) and 0<price<1e7 else None,
                 owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING,
-                cancellable=owned(t) and t.orderStatus.status in CANCELLABLE)
+                cancellable=can_cancel(t,p))
 
 async def connect_paper(ib):
     # Installed ib_insync releases/forks can differ from online documentation.
@@ -275,14 +286,18 @@ class VisualTrading:
                     r=role(t,p)
                     if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
                     if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
-                    if r!="ENTRY" and not p:raise ValueError("Exit editing available after fill")
+                    if a=="modify" and r!="ENTRY" and not p:raise ValueError("Exit editing available after fill")
+                    if a=="cancel":group=cancellation_group(t,p,ts)
                     if a=="modify":
                         v=tick(d.get("price"))
                         o=copy.copy(t.order)
                         if r=="ENTRY":
                             tp=next((x.order.lmtPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="TP"),None)
                             sl=next((x.order.auxPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="SL"),None)
-                            levels(o.action,v,tp,sl)
+                            # Individual exits may have been cancelled by the operator.
+                            if ((tp is not None and not (v<tp if o.action=="BUY" else v>tp))
+                                or (sl is not None and not (sl<v if o.action=="BUY" else sl>v))):
+                                raise ValueError("Entry must remain between any remaining TP/SL levels")
                         if o.orderType=="LMT":o.lmtPrice=v
                         elif o.orderType=="STP":o.auxPrice=v
                         else:raise ValueError("Only limit and stop orders are draggable")
@@ -303,7 +318,6 @@ class VisualTrading:
                     if not found or (found.order.lmtPrice if o.orderType=="LMT" else found.order.auxPrice)!=v:
                         raise ValueError("Modification not confirmed; inspect IBKR")
                 elif a=="cancel":
-                    group=[t]+([x for x in ts if x.order.parentId==t.order.orderId] if r=="ENTRY" else [])
                     self.targets(rid,group)
                     await self.cancel_wait(group)
                 elif a=="close":

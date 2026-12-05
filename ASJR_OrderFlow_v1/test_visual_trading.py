@@ -2,7 +2,7 @@ import unittest
 import asyncio
 import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -73,3 +73,25 @@ class VisualTest(unittest.TestCase):
         info=order_info(t,None)
         self.assertTrue(info["cancellable"])
         self.assertFalse(info["editable"])
+
+    def test_pending_bracket_individual_exit_cancel(self):
+        def trade(r,oid,parent,status,client=CLIENT):
+            return SimpleNamespace(
+                order=SimpleNamespace(clientId=client,orderId=oid,parentId=parent,orderRef="ASJRVT:test:"+r),
+                contract=SimpleNamespace(conId=123),
+                orderStatus=SimpleNamespace(status=status))
+        entry=trade("ENTRY",1,0,"PendingSubmit")
+        tp=trade("TP",2,1,"PreSubmitted")
+        sl=trade("SL",3,1,"PreSubmitted")
+        foreign=trade("TP",4,1,"PreSubmitted",client=0)
+        orders=[entry,tp,sl,foreign]
+        self.assertTrue(can_cancel(tp,None))
+        self.assertTrue(can_cancel(sl,None))
+        self.assertEqual(cancellation_group(tp,None,orders),[tp])
+        self.assertEqual(cancellation_group(sl,None,orders),[sl])
+        self.assertEqual(cancellation_group(entry,None,orders),[entry,tp,sl])
+        self.assertFalse(can_cancel(entry,SimpleNamespace(position=1)))
+        self.assertTrue(can_cancel(sl,SimpleNamespace(position=1)))
+        sl.orderStatus.status="PendingCancel"
+        self.assertFalse(can_cancel(sl,None))
+        self.assertFalse(can_cancel(foreign,None))

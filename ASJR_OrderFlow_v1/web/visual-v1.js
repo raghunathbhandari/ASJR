@@ -42,7 +42,7 @@
   }
   for(const o of state.orders){
    const t=document.createElement("span");t.textContent=o.contract+" "+o.role+" "+o.side+" "+o.quantity+" "+(o.price==null?o.kind:number(o.price))+" · "+o.status+(o.owned?"":" · external");if(pending(o))t.style.color="#d1b879";box.append(t);
-   if(state.can_manage&&o.cancellable&&(o.role==="ENTRY"?!state.position:!!state.position)&&["ENTRY","TP","SL"].includes(o.role)){
+   if(state.can_manage&&o.cancellable){
     const b=document.createElement("button");b.textContent="× "+o.role;b.disabled=busy;b.onclick=()=>send({action:"cancel",order_id:o.id});box.append(b);
    }
   }
@@ -96,7 +96,7 @@
   for(const o of state.orders){
    if(o.conId!==state.conId||o.price==null)continue;
    const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
-   const removable=state.can_manage&&o.cancellable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
+   const removable=state.can_manage&&o.cancellable;
    rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,label:(o.role==="ENTRY"?o.side+" LIMIT":o.role)+" "+number(o.price)+" · "+o.quantity+(pending(o)?" · PENDING":""),editable,remove:removable,order:o.id,pending:pending(o)});
   }
   return rows;
@@ -143,7 +143,7 @@
    n.line.className="trade-line"+(row.draft?" draft":row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
    n.handle.textContent=drag?.row.key===row.key&&!row.draft?row.role+" "+number(value):row.label;
-   n.remove.hidden=!row.remove;n.remove.disabled=busy;n.remove.title=row.close?"Close position at market":"Cancel order";
+   n.remove.hidden=!row.remove;n.remove.disabled=busy;n.remove.title=row.close?"Close position at market":row.role==="ENTRY"?"Cancel entry and attached orders":"Cancel "+row.role+" order";n.remove.setAttribute("aria-label",n.remove.title);
   }
   for(const [k,n] of nodes)if(!keep.has(k)){n.line.remove();nodes.delete(k);}
  }
