@@ -16,9 +16,9 @@ const ASJRTradeAmounts=(()=>{
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
 (()=>{
  const by=id=>document.getElementById(id),layer=by("tradeLayer");
- let state=null,draft=null,kind="LIMIT",busy=false,polling=false,drag=null,version=0,preview=false;
+ let state=null,draft=null,kind=null,busy=false,polling=false,drag=null,version=0,preview=false;
  const nodes=new Map();
- let side="BUY",lastSnapshot="",lastPollError="",activity=[];
+ let side=null,lastSnapshot="",lastPollError="",activity=[];
  const log=(event,detail="")=>{
   const time=new Date().toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
   const safe=String(detail).replace(/[\r\n]+/g," ").slice(0,900);
@@ -82,26 +82,30 @@ const ASJRTradeAmounts=(()=>{
  const matchesDraft=d=>!!(d&&shown()&&(!isFuture||d.contract===state.contract));
  const canSubmit=d=>!!(matchesDraft(d)&&state.connected&&state.can_open&&!busy&&!selecting&&!drag);
  function control(){
-  const can=!!(draftAllowed()&&!busy&&!selecting&&!drag);
-  by("buyTrade").disabled=by("sellTrade").disabled=!can;
+  const locked=busy||selecting||!!drag;
+  by("buyTrade").disabled=by("sellTrade").disabled=locked;
   by("buyTrade").setAttribute("aria-pressed",String(side==="BUY"));
   by("sellTrade").setAttribute("aria-pressed",String(side==="SELL"));
+  by("buyTrade").textContent=side==="BUY"?"✓ BUY":"BUY";
+  by("sellTrade").textContent=side==="SELL"?"✓ SELL":"SELL";
   by("tradeQty").disabled=busy||selecting||!!drag;
   picker.disabled=busy||!!drag||selecting;
-  by("limitType").disabled=by("marketType").disabled=busy||selecting||!!drag;
+  by("limitType").disabled=by("marketType").disabled=locked||!side||!draftAllowed();
   by("limitType").setAttribute("aria-pressed",String(kind==="LIMIT"));
   by("marketType").setAttribute("aria-pressed",String(kind==="MARKET"));
-  by("confirmTrade").hidden=by("discardTrade").hidden=!draft;
-  by("confirmTrade").disabled=busy||selecting||!!drag;
-  by("confirmTrade").title=draft?.preview?"Validate locally; no broker order":canSubmit(draft)?"Submit paper bracket":"Broker submission blocked; click to see reason in log";
+  by("confirmTrade").disabled=!draft||locked;
+  by("confirmTrade").title=!draft?"Select direction and order type first":draft?.preview?"Validate locally; no broker order":canSubmit(draft)?"Submit paper bracket":"Broker submission blocked; click to see reason in log";
   by("confirmTrade").textContent=draft?.preview?"Test OK":"OK";
   by("testDraft").disabled=busy||selecting||!!drag;
   by("testDraft").setAttribute("aria-pressed",String(preview));
-  by("testDraft").textContent="Test draft: "+(preview?"ON":"OFF");
+  by("testDraft").textContent="Test: "+(preview?"ON":"OFF");
   by("openOrders").textContent="Open Orders ("+(state?.connected?state.orders.length:"—")+")";
-  by("discardTrade").disabled=busy;
+  by("discardTrade").disabled=!draft||locked;
   by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
-  if(!busy)by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":draft?"LOCAL DRAFT · "+(canSubmit(draft)?"OK to submit · ":"submission blocked · "):"")+(state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
+  if(!busy){
+   const instruction=!side?"Select BUY or SELL":!draft?(!chartReady()?"Waiting for chart price":"Select LIMIT or MARKET"):preview?"Adjust lines, then Test OK":canSubmit(draft)?"Adjust lines, then OK to submit":"Adjust lines · broker submission blocked";
+   by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":"")+instruction+" · "+(state?.message||(state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
+  }
  }
  function pnl(){
   const p=state?.position,m=mark(),out=by("tradePnl");
@@ -157,8 +161,8 @@ const ASJRTradeAmounts=(()=>{
        body:JSON.stringify(request)});
    const data=await r.json();
    log("API RESPONSE","HTTP "+r.status+" · "+(data.outcome||data.detail||"No outcome"));if(!r.ok)throw Error(data.detail||"Broker request failed");
-   state=data.state;noteState(state);draft=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
-  }catch(e){reportError(String(e));draft=null;state=null;noteState(null);}
+   state=data.state;noteState(state);draft=null;kind=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
+  }catch(e){reportError(String(e));draft=null;kind=null;state=null;noteState(null);}
   finally{busy=false;control();list();poll();}
  }
  by("clearPending").onclick=()=>{
@@ -185,7 +189,8 @@ const ASJRTradeAmounts=(()=>{
  }
  function draftText(d){return d.side+" "+d.kind+" qty="+d.quantity+" entry="+d.entry+" TP="+d.tp+" SL="+d.sl+(d.preview?" TEST":"");}
  function start(nextSide,nextKind){
-  log("CLICK",nextKind!==kind?nextKind:nextSide!==side?nextSide:nextKind+" / "+nextSide);
+  if(!["BUY","SELL"].includes(nextSide)||!["LIMIT","MARKET"].includes(nextKind)){reportError("Select BUY or SELL, then LIMIT or MARKET");return;}
+  log("CLICK",nextKind+" / "+nextSide);
   const m=mark(),n=Number(by("tradeQty").value);
   if(busy||selecting||drag||!draftAllowed()||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100){reportError("Draft requires a chart price and quantity 1–100");return;}
   const entry=draft?.entry??snap(m),sign=nextSide==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
@@ -198,13 +203,19 @@ const ASJRTradeAmounts=(()=>{
  }
  by("limitType").onclick=()=>start(side,"LIMIT");
  by("marketType").onclick=()=>start(side,"MARKET");
- by("buyTrade").onclick=()=>start("BUY",kind);by("sellTrade").onclick=()=>start("SELL",kind);
+ function chooseSide(next){
+  if(busy||selecting||drag)return;
+  log("DIRECTION",next+" selected · local only");
+  if(draft){if(next!==side)start(next,kind);return;}
+  side=next;kind=null;by("tradeError").textContent="";control();draw();
+ }
+ by("buyTrade").onclick=()=>chooseSide("BUY");by("sellTrade").onclick=()=>chooseSide("SELL");
  by("tradeQty").onchange=()=>{
   const n=Number(by("tradeQty").value);log("CHANGE","Quantity "+n);
   if(!Number.isInteger(n)||n<1||n>100){reportError("Quantity must be 1–100");return;}
   if(draft){draft.quantity=n;log("LOCAL DRAFT",draftText(draft));draw();}
  };
- by("discardTrade").onclick=()=>{log("CLICK","Cancel local draft · no broker order");draft=null;control();draw();};
+ by("discardTrade").onclick=()=>{log("CLICK","Cancel local draft · no broker order");draft=null;kind=null;control();draw();};
  by("confirmTrade").onclick=()=>{
   log("CLICK",draft?.preview?"Test OK":"OK");
   if(!draft||busy||selecting||drag)return;
@@ -216,7 +227,7 @@ const ASJRTradeAmounts=(()=>{
    reportError("TP and SL must be positive and on correct sides of entry");return;
   }
   log("VALIDATED",draftText(d));
-  if(d.preview){draft=null;control();draw();log("TEST OK","Validated locally; no order sent to IBKR");return;}
+  if(d.preview){draft=null;kind=null;control();draw();log("TEST OK","Validated locally; no order sent to IBKR");return;}
   if(!canSubmit(d)){reportError("Submission blocked — "+(state?.message||"broker state or matching contract unavailable")+". No order sent.");return;}
   send({action:"open",side:d.side,kind:d.kind,quantity:d.quantity,entry:d.entry,tp:d.tp,sl:d.sl});
  };

@@ -39,3 +39,17 @@
 .activity-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#cbd2d8;font-size:12px}.activity-head strong{margin-right:auto}
 #activityLog{height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:#b6c0c8;font:11px/1.55 monospace;margin:8px 0 0;user-select:text}
 .visual-controls .buy[aria-pressed=true]{outline:1px solid #72b6a7}.visual-controls .sell[aria-pressed=true]{outline:1px solid #ff7584}
+
+/* Approved three-row MONK order toolbar. */
+.visual-controls{display:flex;flex-direction:column;align-items:stretch;gap:0}
+.visual-row{display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 0;flex-wrap:wrap}
+.visual-row+.visual-row{border-top:1px solid #2a2e32}
+.visual-step{font-size:11px;color:#9ba2aa;min-width:76px;flex-shrink:0}
+.visual-direction .buy,.visual-direction .sell{min-width:90px;background:#202428;color:#9ba2aa;border-color:#41474d;outline:none}
+.visual-direction .buy[aria-pressed=true]{background:#174c36;color:#b3ffdb;border-color:#72b6a7;outline:none}
+.visual-direction .sell[aria-pressed=true]{background:#512b33;color:#ffd1d6;border-color:#ff7584;outline:none}
+.visual-direction .paper-tag{margin-left:auto}
+.visual-parameters label{display:flex;align-items:center;gap:5px;font-size:12px}
+.visual-tools{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
+.visual-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-top:5px;border-top:1px solid #2a2e32}
+@media(max-width:650px){.visual-row{gap:5px;padding:4px 0;min-height:34px}.visual-step{min-width:65px;font-size:10px}.visual-direction .buy,.visual-direction .sell{min-width:65px}.visual-parameters label{gap:3px;font-size:11px}.visual-tools{gap:4px}.visual-actions button{font-size:11px}.visual-status{gap:6px}}
