@@ -5,7 +5,7 @@ import re
 import time
 import uuid
 
-TABS=("backfill","ibkr","server","health")
+TABS=("backfill","ibkr","server","health","application")
 SYMBOL=r"(?:FUT:(?:MES|MNQ):[0-9]+|OVERNIGHT:[A-Z0-9.]{1,10}|[A-Z0-9.]{1,10})"
 DETAILS={
     "TICKFILL":r"(?:window complete, recovered_minutes=\d+(?:, day=\d{4}-\d{2}-\d{2}, start=\d+)?|(?:BID_ASK|TRADES) (?:window start day=\d{4}-\d{2}-\d{2} start=\d+|empty/unverified; retry|request failed: [A-Za-z_][A-Za-z0-9_]{0,60}))",

@@ -19,8 +19,8 @@ const ASJRTradeAmounts=(()=>{
  let state=null,draft=null,kind=null,busy=false,polling=false,drag=null,version=0,preview=false;
  const nodes=new Map();
  let side=null,lastSnapshot="",lastPollError="",activity=[];
- const logTabs=["trade","backfill","ibkr","server","health"];
- const serverLogs=Object.fromEntries(logTabs.slice(1).map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null}]));
+ const logTabs=["trade","backfill","ibkr","server","health","application"];
+ const serverLogs=Object.fromEntries(logTabs.slice(1).map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null,application:null}]));
  let activeLog="trade",logVersion=0,logController=null;
  const ukLogTime=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
  function selectedLog(){
@@ -33,6 +33,7 @@ const ASJRTradeAmounts=(()=>{
   const s=activeLog==="trade"?null:serverLogs[activeLog];
   let status=s?s.status:"Browser trade history · records even when tab hidden";
   if(s?.health){const h=s.health;status+=" | Collector: "+h.connection+" | Streams: "+(h.active.join(", ")||"none")+" | Paper: "+(h.paper_connected?"connected":"not connected")+" | Uptime: "+Math.floor(h.uptime_seconds/60)+"m";}
+  if(s?.application){const a=s.application,c=a.chart;status+=" | Web API: "+a.api+" | Database: "+a.database+" | Chart API: "+c.status+" | Last successful chart request: "+(c.last_success?ukLogTime(c.last_success*1000):"—")+" | Chart requests: "+c.requests+" | Errors: "+c.errors+" | Server processing: "+(c.latency_ms==null?"—":c.latency_ms+" ms")+" | Uptime: "+Math.floor(a.uptime_seconds/60)+"m";}
   if(by("activityStatus").textContent!==status)by("activityStatus").textContent=status;
  }
  const log=(event,detail="")=>{
@@ -58,7 +59,7 @@ const ASJRTradeAmounts=(()=>{
     detail=detail.replace(/start=(\d{10})/g,(_,v)=>"window="+ukLogTime(Number(v)*1000));
     s.rows.push(ukLogTime(e.ts*1000)+" | "+e.symbol+" | "+e.event+" | "+detail);
    }
-   s.rows=s.rows.slice(-300);s.stream=d.stream;s.cursor=d.cursor;s.health=d.health||null;
+   s.rows=s.rows.slice(-300);s.stream=d.stream;s.cursor=d.cursor;s.health=d.health||null;s.application=d.application||null;
    s.status="Updated "+ukLogTime(Date.now())+" · bounded server events";
    renderLog();
   }catch(e){if(token===logVersion&&e.name!=="AbortError"){s.status="Log unavailable · "+String(e);renderLog();}}

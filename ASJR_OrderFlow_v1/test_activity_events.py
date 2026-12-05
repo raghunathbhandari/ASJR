@@ -28,3 +28,11 @@ class ActivityEventTest(unittest.TestCase):
         self.assertEqual(nxt["events"][0]["id"],d["cursor"]+1)
         self.assertEqual(len(h.read("backfill")["events"]),50)
         with self.assertRaises(ValueError):h.read("trade")
+
+    def test_application_separate_from_bot(self):
+        h=ActivityEvents()
+        h.add("application","SYSTEM","READY","Web application initialized")
+        self.emit(h,"orderflow","Collector CONNECTED")
+        self.assertEqual(h.read("application")["events"][0]["event"],"READY")
+        self.assertEqual(h.read("health")["events"][0]["event"],"CONNECTION")
+        self.assertEqual(len(h.read("application")["events"]),1)

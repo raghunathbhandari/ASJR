@@ -46,6 +46,7 @@ def require_browser_json(request, https_host):
 def make_app(watchlist, runtime, demo):
     https_host=mobile_host(runtime,demo)
     events=ActivityEvents()
+    chart_health=dict(status="NOT CHECKED",last_success=None,requests=0,errors=0,latency_ms=None)
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -57,6 +58,7 @@ def make_app(watchlist, runtime, demo):
         app.state.collector=c
         app.state.visual=VisualTrading(c,runtime,demo)
         task=asyncio.create_task(c.run())
+        events.add("application","SYSTEM","READY","Web application initialized")
         try:
             yield
         finally:
@@ -80,10 +82,22 @@ def make_app(watchlist, runtime, demo):
         c=request.app.state.collector
         if minutes not in (1,5,15):
             raise HTTPException(400,"Invalid timeframe")
+        started=time.monotonic()
+        chart_health["requests"]+=1
         try:
-            return c.snapshot(symbol or c.selected,minutes)
+            result=c.snapshot(symbol or c.selected,minutes)
         except ValueError as exc:
             raise HTTPException(400,str(exc))
+        except Exception:
+            chart_health["errors"]+=1
+            if chart_health["status"]!="ERROR":
+                events.add("application","SYSTEM","CHART API","Chart state request failed")
+            chart_health["status"]="ERROR"
+            raise
+        if chart_health["status"]!="OK":
+            events.add("application","SYSTEM","CHART API","Chart state responding")
+        chart_health.update(status="OK",last_success=time.time(),latency_ms=round((time.monotonic()-started)*1000,1))
+        return result
 
     @app.post("/api/select")
     async def select(request:Request):
@@ -139,6 +153,18 @@ def make_app(watchlist, runtime, demo):
                 desired=c.desired(),demo=bool(getattr(c,"demo",demo)),
                 paper_connected=bool(ib and ib.isConnected() and getattr(visual,"account",None)),
                 uptime_seconds=int(time.monotonic()-events.started))
+        elif tab=="application":
+            c=getattr(request.app.state,"collector",None)
+            database="NOT CHECKED"
+            db=getattr(c,"db",None)
+            if db is not None:
+                try:
+                    db.execute("SELECT 1").fetchone()
+                    database="RESPONDING"
+                except Exception:
+                    database="ERROR"
+            result["application"]=dict(api="RESPONDING",database=database,
+                uptime_seconds=int(time.monotonic()-events.started),chart=dict(chart_health))
         return result
 
     @app.get("/api/visual/state")

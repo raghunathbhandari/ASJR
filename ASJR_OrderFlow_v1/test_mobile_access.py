@@ -75,3 +75,8 @@ class MobileAccessTest(unittest.TestCase):
     def test_activity_private_host(self):
         self.check(self.app(),"localhost:8765",200,path="/api/visual/activity")
         self.check(self.app(),HOST,400,path="/api/visual/activity")
+
+    def test_application_health_route(self):
+        app=self.app()
+        self.check(app,"localhost:8765",200,path="/api/visual/activity")
+        self.assertIn("application",__import__("activity_events").TABS)
