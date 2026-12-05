@@ -212,6 +212,12 @@ class TestDiscordServerCommands(unittest.TestCase):
         self.assertIn("DENIED",self.run_command("!runSCommand orderflow-resolve","999"))
         shell.assert_not_called()
 
+    @patch.object(c,"_run",return_value=(0,"WATCHDOG | active"))
+    def test_watchdog_commands(self,shell):
+        self.assertIn("WATCHDOG",self.run_command("!runSCommand watchdog-status"))
+        self.assertEqual(shell.call_args.args[0],["/bin/bash","ASJR_OrderFlow_v1/watchdog.sh","status"])
+        self.assertIn("DENIED",self.run_command("!runSCommand watchdog-status --force"))
+
     def test_generic_command_help(self):
         self.assertIn("Read-only", self.run_command("!runSCommand help"))
 

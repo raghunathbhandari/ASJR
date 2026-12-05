@@ -14,7 +14,8 @@ flock -w 10 9
 session_exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
 port_listens() { ss -H -ltn 'sport = :8765' | grep -q .; }
 start_bot() {
-    if session_exists; then echo "ORDERFLOW | ALREADY RUNNING | tmux $SESSION"; return; fi
+    if [[ "${OF_WATCHDOG_START:-0}" == 1 && -e "$RUNTIME/watchdog_hold" ]]; then echo "ORDERFLOW | REFUSED | intentional stop"; return 1; fi
+    if session_exists; then if [[ "${OF_WATCHDOG_START:-0}" != 1 ]]; then rm -f "$RUNTIME/watchdog_hold"; fi; echo "ORDERFLOW | ALREADY RUNNING | tmux $SESSION"; return; fi
     if tmux has-session -t "=orderflow_probe" 2>/dev/null; then echo "ORDERFLOW | REFUSED | probe running"; return 1; fi
     if systemctl is-active --quiet "$UNIT"; then
         echo "ORDERFLOW | REFUSED | legacy systemd service active; use migrate"; return 1
@@ -32,7 +33,9 @@ start_bot() {
     # Close the control lock FD before tmux starts a persistent server.
     tmux new-session -d -s "$SESSION" -c "$ROOT" /bin/bash "$ROOT/run_tmux.sh" 9>&-
     sleep 2
-    if session_exists; then echo "ORDERFLOW | STARTED | tmux $SESSION | API readiness pending"
+    if session_exists; then
+        if [[ "${OF_WATCHDOG_START:-0}" != 1 ]]; then rm -f "$RUNTIME/watchdog_hold"; fi
+        echo "ORDERFLOW | STARTED | tmux $SESSION | API readiness pending"
     else echo "ORDERFLOW | FAILED | inspect private VPS logs"; return 1; fi
 }
 case "${1:-}" in
@@ -41,6 +44,7 @@ case "${1:-}" in
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         start_bot ;;
     off|stop)
+        : > "$RUNTIME/watchdog_hold"
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         if session_exists; then
             tmux send-keys -t "=$SESSION:" C-c

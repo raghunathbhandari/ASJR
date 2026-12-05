@@ -1,0 +1,12 @@
+[Unit]
+Description=ASJR OrderFlow independent health watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+WorkingDirectory=/root/trading/ASJR/ASJR_OrderFlow_v1
+ExecStart=/root/trading/venv_new/bin/python -u /root/trading/ASJR/ASJR_OrderFlow_v1/watchdog.py
+TimeoutStartSec=110
