@@ -119,8 +119,9 @@ def make_app(watchlist, runtime, demo):
         return c.watchlist_state()
 
     @app.get("/api/visual/state")
-    async def visual_state(request:Request):
-        return await request.app.state.visual.get()
+    async def visual_state(request:Request,symbol:str="MES"):
+        try:return await request.app.state.visual.get(symbol)
+        except ValueError as exc:raise HTTPException(400,str(exc))
 
     @app.post("/api/visual/order")
     async def visual_order(request:Request):

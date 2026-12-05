@@ -1,9 +1,9 @@
 "use strict";
 const ASJRTradeAmounts=(()=>{
- // MES multiplier = USD 5 per point per contract; gross price-based estimate.
- function amount(side,entry,target,quantity){
-  if(!["BUY","SELL"].includes(side)||![entry,target,quantity].every(Number.isFinite)||entry<=0||target<=0||quantity<=0)return null;
-  const v=(target-entry)*(side==="BUY"?1:-1)*quantity*5;
+ // Instrument-specific gross price-based estimate.
+ function amount(side,entry,target,quantity,multiplier){
+  if(!["BUY","SELL"].includes(side)||![entry,target,quantity,multiplier].every(Number.isFinite)||entry<=0||target<=0||quantity<=0)return null;
+  const v=(target-entry)*(side==="BUY"?1:-1)*quantity*multiplier;
   return Math.round((v+Number.EPSILON)*100)/100;
  }
  function text(v){
@@ -19,30 +19,69 @@ const ASJRTradeAmounts=(()=>{
  let state=null,draft=null,kind="LIMIT",busy=false,polling=false,drag=null,version=0;
  const nodes=new Map();
  const colors={TP:"#72b6a7",SL:"#ff7584",ENTRY:"#82b5f0",POSITION:"#82b5f0",CLOSE:"#d1b879",OTHER:"#92999e"};
- const snap=p=>Math.round(p*4)/4;
- const shown=()=>latest&&latest.symbol==="MES"&&latest.volume_unit==="contracts"&&latest.contract===state?.contract;
+ const symbol=ASJRView.initialSymbol,isFuture=symbol!=="COHR";
+ const [step,multiplier]={MES:[0.25,5],MNQ:[0.25,2],COHR:[0.01,1]}[symbol];
+ const snap=p=>Number((Math.round(p/step)*step).toFixed(2));
+ const shown=()=>latest&&latest.symbol===symbol&&state?.symbol===symbol&&state.conId
+    &&(isFuture?latest.volume_unit==="contracts"&&latest.contract===state.contract:latest.volume_unit==="shares");
+ const picker=by("visualTicker");
+ picker.value=symbol;by("paperTag").textContent="PAPER · "+symbol;
+ let selecting=false;
+ const post=async(path,payload)=>{
+   const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+   const data=await r.json();if(!r.ok)throw Error(data.detail||"Request failed");return data;
+ };
+ async function prepareSymbol(s){
+   const r=await fetch("/api/watchlist",{cache:"no-store"});if(!r.ok)throw Error("Watchlist unavailable");
+   const w=await r.json(),future=s!=="COHR";
+   if(!w.watchlist.includes(s)){
+     if(!window.confirm("Add "+s+" to the existing watchlist?"))return false;
+     await post("/api/watchlist",{symbol:s,futures:future});
+   }else{
+     if(!!w.futures[s]!==future)throw Error("Correct "+s+" instrument type in the read-only chart watchlist first");
+     if(!w.enabled[s]){
+       if(!window.confirm("Enable "+s+" in the existing watchlist?"))return false;
+       await post("/api/watchlist",{symbol:s,enabled:true});
+     }
+   }
+   return true;
+ }
+ picker.onchange=async()=>{
+   const next=picker.value;
+   if(busy||drag||selecting){picker.value=symbol;return;}
+   if(draft&&!window.confirm("Discard the unsent draft and change ticker?")){picker.value=symbol;return;}
+   selecting=true;control();
+   try{
+     if(await prepareSymbol(next)){
+       await post("/api/select",{symbol:next});
+       draft=null;ASJRView.reload(next);return;
+     }
+   }catch(e){by("tradeError").textContent=String(e);}
+   selecting=false;picker.value=symbol;control();
+ };
  const mark=()=>shown()?latest.bars.at(-1)?.close:null;
  const number=p=>Number(p).toFixed(2);
  const pending=o=>["PendingSubmit","ApiPending","PendingCancel"].includes(o.status);
  function control(){
-  const can=!!(state?.connected&&shown()&&state.can_open&&!busy&&!draft);
+  const can=!!(state?.connected&&shown()&&state.can_open&&!busy&&!draft&&!selecting);
   by("buyTrade").disabled=by("sellTrade").disabled=!can;
-  by("tradeQty").disabled=!!draft||busy;
+  by("tradeQty").disabled=!!draft||busy||selecting;
+  picker.disabled=busy||!!drag||selecting;
   by("limitType").disabled=by("marketType").disabled=!!draft||busy;
   by("limitType").setAttribute("aria-pressed",String(kind==="LIMIT"));
   by("marketType").setAttribute("aria-pressed",String(kind==="MARKET"));
   by("confirmTrade").hidden=by("discardTrade").hidden=!draft;
-  by("confirmTrade").disabled=busy||!state?.can_open||!shown();
+  by("confirmTrade").disabled=busy||selecting||!state?.can_open||!shown();
   by("discardTrade").disabled=busy;
-  if(!busy)by("tradeStatus").textContent=state?.message|| (state?.connected?(state.contract||"MES")+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable");
+  if(!busy)by("tradeStatus").textContent=state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable");
  }
  function pnl(){
   const p=state?.position,m=mark(),out=by("tradePnl");
   if(!p){out.textContent=state?.connected?"Flat":"—";out.style.color="";return;}
   if(!shown()||p.conId!==state.conId||!Number.isFinite(m)){out.textContent=p.side+" "+Math.abs(p.quantity)+" · P&L unavailable";return;}
-  const points=(m-p.entry)*Math.sign(p.quantity),dollars=points*5*Math.abs(p.quantity);
+  const points=(m-p.entry)*Math.sign(p.quantity),dollars=points*multiplier*Math.abs(p.quantity);
   const signed=(n,d=2)=>(n>=0?"+":"")+n.toFixed(d);
-  out.textContent=signed(dollars)+" USD · "+signed(points)+" pt · "+signed(points*4,0)+" ticks"+(latest.age==null||latest.age>30?" (stale)":"");
+  out.textContent=signed(dollars)+" USD · "+signed(points)+" pt · "+signed(points/step,0)+" ticks"+(latest.age==null||latest.age>30?" (stale)":"");
   out.style.color=dollars>=0?"#72b6a7":"#ff7584";
  }
  function list(){
@@ -51,43 +90,59 @@ const ASJRTradeAmounts=(()=>{
   if(state.position){
    const p=state.position,t=document.createElement("span");t.textContent=p.contract+" "+p.side+" "+Math.abs(p.quantity)+" @ "+number(p.entry);box.append(t);
    if(state.can_manage&&p.conId===state.conId){
-    const b=document.createElement("button");b.textContent="× Close position";b.disabled=busy;b.onclick=()=>send({action:"close"});box.append(b);
+    const b=document.createElement("button");b.textContent="× Close position";b.disabled=busy;b.onclick=()=>confirmAction({close:true});box.append(b);
    }
   }
   for(const o of state.orders){
    const t=document.createElement("span");t.textContent=o.contract+" "+o.role+" "+o.side+" "+o.quantity+" "+(o.price==null?o.kind:number(o.price))+" · "+o.status+(o.owned?"":" · external");if(pending(o))t.style.color="#d1b879";box.append(t);
-   if(state.can_manage&&o.cancellable){
-    const b=document.createElement("button");b.textContent="× "+o.role;b.disabled=busy;b.onclick=()=>send({action:"cancel",order_id:o.id});box.append(b);
+   if(state.can_manage&&o.conId===state.conId&&o.cancellable){
+    const b=document.createElement("button");b.textContent="× "+o.role;b.disabled=busy;b.onclick=()=>confirmAction({order:o.id});box.append(b);
    }
   }
  }
  async function poll(){
-  if(busy||polling||drag)return;
+  if(busy||polling||drag||selecting)return;
   polling=true;const token=version;
   try{
-   const r=await fetch("/api/visual/state",{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
+   const r=await fetch("/api/visual/state?symbol="+encodeURIComponent(symbol),{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
    const next=await r.json();
    if(token===version&&!busy&&!drag){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
   }catch(e){if(token===version&&!busy&&!drag){state=null;draft=null;by("tradeError").textContent=String(e);control();list();}}
   finally{polling=false;}
  }
  async function send(payload){
-  if(busy||!state?.connected||!shown())return;
+  if(busy||selecting||!state?.connected||!shown())return;
   busy=true;version++;control();list();by("tradeError").textContent="";by("tradeStatus").textContent="Sending to IBKR…";
   try{
    const r=await fetch("/api/visual/order",{method:"POST",headers:{"Content-Type":"application/json"},
-       body:JSON.stringify({...payload,conId:state.conId,request_id:crypto.randomUUID()})});
+       body:JSON.stringify({...payload,symbol,conId:state.conId,request_id:crypto.randomUUID()})});
    const data=await r.json();
    if(!r.ok)throw Error(data.detail||"Broker request failed");
    state=data.state;draft=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
   }catch(e){by("tradeError").textContent=String(e);draft=null;state=null;}
   finally{busy=false;control();list();poll();}
  }
+ function confirmAction(row){
+  if(busy||selecting||!state?.can_manage||!shown())return;
+  const p=state.position;
+  if(row.close){
+   if(!p||p.conId!==state.conId)return;
+   if(window.confirm("Close "+symbol+" "+p.side+" "+Math.abs(p.quantity)+" at market? Attached orders will be cancelled first."))
+     send({action:"close",confirmed:true,expected_quantity:p.quantity});
+   return;
+  }
+  const o=state.orders.find(x=>x.id===row.order&&x.conId===state.conId&&x.cancellable);
+  if(!o)return;
+  const what=o.role==="ENTRY"?"entry and attached TP/SL":o.role+" order"+(o.price==null?"":" at "+number(o.price));
+  const warning=o.role==="SL"?" This may leave the trade without stop protection.":"";
+  if(window.confirm("Cancel "+symbol+" "+what+"?"+warning))
+    send({action:"cancel",order_id:o.id,confirmed:true,expected_role:o.role});
+ }
  function start(side){
   const m=mark(),n=Number(by("tradeQty").value);
   if(!state?.can_open||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100)return;
-  const entry=snap(m),sign=side==="BUY"?1:-1;
-  draft={side,kind,quantity:n,conId:state.conId,entry,tp:entry+sign*10,sl:entry-sign*10};
+  const entry=snap(m),sign=side==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
+  draft={side,kind,quantity:n,conId:state.conId,entry,tp:snap(entry+sign*offset),sl:snap(entry-sign*offset)};
   by("tradeError").textContent="";control();
  }
  by("limitType").onclick=()=>{kind="LIMIT";control();};
@@ -113,28 +168,28 @@ const ASJRTradeAmounts=(()=>{
   const current=mark();
   let v=null,prefix="",suffix="";
   if(row.role==="POSITION"&&position){
-   v=ASJRTradeAmounts.amount(position.side,position.entry,current,Math.abs(position.quantity));
+   v=ASJRTradeAmounts.amount(position.side,position.entry,current,Math.abs(position.quantity),multiplier);
    suffix=latest.age==null||latest.age>30?" · stale":"";
   }else if(row.role==="ENTRY"){
    // A resting/draft entry has no actual unrealized profit or loss.
-   v=ASJRTradeAmounts.amount(row.side,value,current,row.quantity);
+   v=ASJRTradeAmounts.amount(row.side,value,current,row.quantity,multiplier);
    prefix="Est. ";
    suffix=latest.age==null||latest.age>30?" · stale":"";
   }else if(row.role==="TP"||row.role==="SL"){
    if(position&&row.side===(position.side==="BUY"?"SELL":"BUY")){
     // Remaining order size, limited to the existing position.
     const n=Math.min(row.quantity,Math.abs(position.quantity));
-    v=ASJRTradeAmounts.amount(position.side,position.entry,value,n);
+    v=ASJRTradeAmounts.amount(position.side,position.entry,value,n,multiplier);
    }else if(!position&&parent&&(row.draft||row.owned&&parent.owned)
        &&row.side===(parent.side==="BUY"?"SELL":"BUY")){
-    v=ASJRTradeAmounts.amount(parent.side,linePrice(parent),value,Math.min(row.quantity,parent.quantity));
+    v=ASJRTradeAmounts.amount(parent.side,linePrice(parent),value,Math.min(row.quantity,parent.quantity),multiplier);
    }
   }else return null;
   return {text:prefix+ASJRTradeAmounts.text(v)+(v===null?"":suffix),color:ASJRTradeAmounts.color(v)};
  }
  function entries(){
   if(!shown())return [];
-  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind:k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,field:k,editable:k!=="entry"||draft.kind==="LIMIT"}));
+  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":""):k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,field:k,editable:true}));
   const p=state.position,rows=[];
   if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage,close:true});
   for(const o of state.orders){
@@ -174,12 +229,12 @@ const ASJRTradeAmounts=(()=>{
     const label=document.createElement("span"),amount=document.createElement("span");amount.className="trade-amount";
     handle.append(label,amount);line.append(handle,remove);layer.append(line);n={line,handle,label,amount,remove,row};nodes.set(row.key,n);
     handle.onpointerdown=e=>{
-     if(busy||!n.row.editable||drag)return;
+     if(busy||selecting||!n.row.editable||drag)return;
      e.preventDefault();e.stopPropagation();
      drag={row:{...n.row},price:n.row.price,pointerId:e.pointerId};handle.setPointerCapture(e.pointerId);
     };
     handle.onpointermove=move;handle.onpointerup=e=>end(e,true);handle.onpointercancel=e=>end(e,false);
-    remove.onclick=()=>{if(!busy)send(n.row.close?{action:"close"}:{action:"cancel",order_id:n.row.order});};
+    remove.onclick=()=>confirmAction(n.row);
    }
    n.row=row;
    const value=drag?.row.key===row.key?drag.price:row.price,y=series.priceToCoordinate(value);
@@ -192,15 +247,15 @@ const ASJRTradeAmounts=(()=>{
    n.amount.hidden=!a;
    n.amount.textContent=a?" | "+a.text:"";
    n.amount.style.color=a?.color||"";
-   n.handle.title=(row.pending?"PENDING · ":"")+row.quantity+" contract(s) · "+(row.role==="ENTRY"?"Hypothetical P&L until filled":row.role==="POSITION"?"Estimated unrealized P&L, excluding fees":"Projected gross P&L at order price, excluding fees");
+   n.handle.title=(row.pending?"PENDING · ":"")+row.quantity+(isFuture?" contract(s) · ":" share(s) · ")+(row.role==="ENTRY"?"Hypothetical P&L until filled":row.role==="POSITION"?"Estimated unrealized P&L, excluding fees":"Projected gross P&L at order price, excluding fees");
    n.remove.hidden=!row.remove;n.remove.disabled=busy;n.remove.title=row.close?"Close position at market":row.role==="ENTRY"?"Cancel entry and attached orders":"Cancel "+row.role+" order";n.remove.setAttribute("aria-label",n.remove.title);
   }
   for(const [k,n] of nodes)if(!keep.has(k)){n.line.remove();nodes.delete(k);}
  }
- // Request MES subscription without changing the existing read-only pages.
+ // Explicit ticker choice shares the existing two-stream collector.
  (async()=>{
-  try{const r=await fetch("/api/watchlist",{cache:"no-store"}),w=await r.json();
-   if(w.futures?.MES&&w.enabled?.MES)await fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:"MES"})});
+  try{
+   if(await prepareSymbol(symbol))await post("/api/select",{symbol});
   }catch(e){by("tradeError").textContent=String(e);}
   await poll();
  })();

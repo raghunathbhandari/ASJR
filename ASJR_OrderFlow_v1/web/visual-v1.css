@@ -22,3 +22,5 @@
 
 .trade-line .trade-handle{font-variant-numeric:tabular-nums}
 .trade-line .trade-amount{font-weight:700}
+
+#visualTicker{background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:4px;padding:6px;font:inherit}

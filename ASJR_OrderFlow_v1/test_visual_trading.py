@@ -2,7 +2,7 @@ import unittest
 import asyncio
 import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info, can_cancel, cancellation_group, can_modify, modified_order, instrument, supported
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -68,7 +68,7 @@ class VisualTest(unittest.TestCase):
     def test_pending_entry_cancellable_not_editable(self):
         t=SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=1,orderRef="ASJRVT:test:ENTRY",
                  orderType="LMT",lmtPrice=7300,action="BUY",totalQuantity=1),
-                 contract=SimpleNamespace(conId=123,localSymbol="MESZ6"),
+                 contract=SimpleNamespace(conId=123,localSymbol="MESZ6",symbol="MES"),
                  orderStatus=SimpleNamespace(status="PendingSubmit",filled=0))
         info=order_info(t,None)
         self.assertTrue(info["cancellable"])
@@ -78,7 +78,7 @@ class VisualTest(unittest.TestCase):
         def trade(r,oid,parent,status,client=CLIENT):
             return SimpleNamespace(
                 order=SimpleNamespace(clientId=client,orderId=oid,parentId=parent,orderRef="ASJRVT:test:"+r),
-                contract=SimpleNamespace(conId=123),
+                contract=SimpleNamespace(conId=123,symbol="MES"),
                 orderStatus=SimpleNamespace(status=status))
         entry=trade("ENTRY",1,0,"PendingSubmit")
         tp=trade("TP",2,1,"PreSubmitted")
@@ -102,7 +102,7 @@ class VisualTest(unittest.TestCase):
                 account="DU123",orderRef="ASJRVT:test:"+r,action=side,orderType=kind,
                 lmtPrice=price if kind=="LMT" else 0,auxPrice=price if kind=="STP" else 0,
                 totalQuantity=1,tif="GTC",transmit=True),
-                contract=SimpleNamespace(conId=123,localSymbol="MESZ6"),
+                contract=SimpleNamespace(conId=123,localSymbol="MESZ6",symbol="MES"),
                 orderStatus=SimpleNamespace(status=status,filled=0))
         entry=trade("ENTRY",1,0,"PendingSubmit","BUY","LMT",7300)
         tp=trade("TP",2,1,"PreSubmitted","SELL","LMT",7310)
@@ -130,7 +130,7 @@ class VisualTest(unittest.TestCase):
         t=SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=3,parentId=1,
             orderRef="ASJRVT:test:SL",account="DU123",action="SELL",orderType="STP",
             auxPrice=7290,totalQuantity=1,transmit=True),
-            contract=SimpleNamespace(conId=123),
+            contract=SimpleNamespace(conId=123,symbol="MES"),
             orderStatus=SimpleNamespace(status="Submitted",filled=0))
         self.assertEqual(modified_order(t,p,[t],7305).auxPrice,7305)
         self.assertEqual(modified_order(t,p,[t],7305).parentId,1)
@@ -155,3 +155,35 @@ class VisualTest(unittest.TestCase):
         self.assertTrue(v.modification_unresolved())
         v.reconcile([t],[],[t])
         self.assertFalse(v.modification_unresolved())
+
+    def test_pilot_instruments_and_brackets(self):
+        self.assertEqual(instrument("MES"),(0.25,5))
+        self.assertEqual(instrument("MNQ"),(0.25,2))
+        self.assertEqual(instrument("COHR"),(0.01,1))
+        self.assertEqual(tick(273.13,"COHR"),273.13)
+        with self.assertRaises(ValueError):tick(273.13,"MNQ")
+        with self.assertRaises(ValueError):instrument("AAPL")
+        a,b,c=bracket([1,2,3],"DU123","ASJRVT:test","BUY","LIMIT",3,273.13,275.13,271.13,"COHR")
+        self.assertFalse(a.outsideRth)
+        self.assertFalse(b.outsideRth)
+        self.assertFalse(c.outsideRth)
+        self.assertEqual((b.parentId,c.parentId,b.lmtPrice,c.auxPrice),(1,1,275.13,271.13))
+        a,b,c=bracket([4,5,6],"DU123","ASJRVT:test","SELL","LIMIT",1,25000,24990,25010,"MNQ")
+        self.assertTrue(a.outsideRth)
+        self.assertEqual((b.parentId,c.parentId),(4,4))
+        self.assertTrue(supported(SimpleNamespace(currency="USD",secType="STK",symbol="COHR")))
+        self.assertFalse(supported(SimpleNamespace(currency="USD",secType="STK",symbol="MES")))
+
+    def test_symbol_contract_selection(self):
+        v=VisualTrading.__new__(VisualTrading)
+        mes=SimpleNamespace(currency="USD",secType="FUT",symbol="MES",exchange="CME",conId=123)
+        mnq=SimpleNamespace(currency="USD",secType="FUT",symbol="MNQ",exchange="CME",conId=456)
+        cohr=SimpleNamespace(currency="USD",secType="STK",symbol="COHR",exchange="SMART",conId=789)
+        v.collector=SimpleNamespace(enabled={"MES":True,"MNQ":True,"COHR":True},
+            futures={"MES":True,"MNQ":True,"COHR":False},
+            active={"MES":(mes,[]),"MNQ":(mnq,[]),"COHR":(cohr,[])},
+            future_fill=SimpleNamespace(info=lambda s:{"MES":("MES:123","MESZ6"),"MNQ":("MNQ:456","MNQZ6")}[s]))
+        self.assertEqual(v.chart_contract("MNQ"),(456,"MNQZ6",mnq))
+        self.assertEqual(v.chart_contract("COHR"),(789,"COHR",cohr))
+        v.collector.enabled["COHR"]=False
+        self.assertEqual(v.chart_contract("COHR"),(None,None,None))

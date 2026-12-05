@@ -1,4 +1,4 @@
-"""Dedicated, manually controlled MES paper execution client. No strategy filters."""
+"""Dedicated, manually controlled MES/MNQ/COHR paper execution client. No strategy filters."""
 import asyncio
 import copy
 import logging
@@ -19,32 +19,42 @@ WORKING={"Submitted","PreSubmitted"}
 PENDING={"PendingSubmit","ApiPending"}
 CANCELLABLE=WORKING|PENDING
 
-def is_mes(c):
-    return c.secType=="FUT" and c.symbol=="MES" and c.currency=="USD"
+INSTRUMENTS={"MES":(0.25,5),"MNQ":(0.25,2),"COHR":(0.01,1)}
 
-def tick(value):
-    if type(value) not in (float,int) or not math.isfinite(value) or not 0<value<1e7 or abs(value*4-round(value*4))>1e-7:
-        raise ValueError("MES prices must be positive 0.25-point ticks")
-    return round(value*4)/4
+def instrument(symbol):
+    if not isinstance(symbol,str) or symbol not in INSTRUMENTS:
+        raise ValueError("Choose MES, MNQ or COHR")
+    return INSTRUMENTS[symbol]
+
+def supported(c):
+    return (c.currency=="USD" and ((c.secType=="FUT" and c.symbol in ("MES","MNQ"))
+            or (c.secType=="STK" and c.symbol=="COHR")))
+
+def tick(value,symbol="MES"):
+    step,_=instrument(symbol)
+    if (type(value) not in (float,int) or not math.isfinite(value) or not 0<value<1e7
+        or abs(value/step-round(value/step))>1e-7):
+        raise ValueError(f"{symbol} prices must be positive {step:.2f}-point ticks")
+    return round(round(value/step)*step,2)
 
 def qty(value):
     if type(value) is not int or not 1<=value<=100:
         raise ValueError("Enter a whole quantity from 1 to 100")
     return value
 
-def levels(side,entry,tp,sl):
-    entry,tp,sl=map(tick,(entry,tp,sl))
+def levels(side,entry,tp,sl,symbol="MES"):
+    entry,tp,sl=(tick(v,symbol) for v in (entry,tp,sl))
     if side not in ("BUY","SELL") or not (sl<entry<tp if side=="BUY" else tp<entry<sl):
         raise ValueError("TP and SL must be on correct sides of entry")
     return entry,tp,sl
 
-def bracket(ids,account,ref,side,kind,n,entry,tp,sl):
-    entry,tp,sl=levels(side,entry,tp,sl)
+def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES"):
+    entry,tp,sl=levels(side,entry,tp,sl,symbol)
     qty(n)
     if kind not in ("LIMIT","MARKET"):raise ValueError("Choose LIMIT or MARKET")
     a,b,c=ids
     opposite="SELL" if side=="BUY" else "BUY"
-    common=dict(account=account,totalQuantity=n,outsideRth=True)
+    common=dict(account=account,totalQuantity=n,outsideRth=symbol!="COHR")
     return [
       Order(orderId=a,action=side,orderType="LMT" if kind=="LIMIT" else "MKT",
             tif="GTC" if kind=="LIMIT" else "DAY",transmit=False,orderRef=ref+":ENTRY",
@@ -90,7 +100,8 @@ def can_modify(t,p):
 def modified_order(t,p,orders,value):
     """Amend one existing order; never recreate or detach a bracket."""
     if not can_modify(t,p):raise ValueError("Order not editable")
-    v=tick(value)
+    symbol=t.contract.symbol
+    v=tick(value,symbol)
     o=copy.copy(t.order)
     r=role(t,p)
     def same_bracket(x):
@@ -112,7 +123,7 @@ def modified_order(t,p,orders,value):
             or parent.orderStatus.filled!=0
             or o.action!=("SELL" if parent.order.action=="BUY" else "BUY")):
             raise ValueError("Attached limit parent not confirmed; inspect IBKR")
-        entry=tick(parent.order.lmtPrice)
+        entry=tick(parent.order.lmtPrice,symbol)
         above=(r=="TP")== (parent.order.action=="BUY")
         if not (v>entry if above else v<entry):
             raise ValueError("Exit must be on correct side of pending entry")
@@ -167,13 +178,22 @@ class VisualTrading:
         if self.ib:self.ib.disconnect()
         if self.db:self.db.close()
 
-    def chart_contract(self):
-        info=self.collector.future_fill.info("MES") if self.collector.futures.get("MES") else None
-        cid=int(info[0].rsplit(":",1)[-1]) if info else None
-        active=self.collector.active.get("MES")
+    def chart_contract(self,symbol="MES"):
+        instrument(symbol)
+        future=symbol!="COHR"
+        if (not self.collector.enabled.get(symbol,False)
+            or bool(self.collector.futures.get(symbol,False))!=future):
+            return None,None,None
+        active=self.collector.active.get(symbol)
         c=active[0] if active else None
-        if not (c and is_mes(c) and c.exchange=="CME" and c.conId==cid):c=None
-        return cid,info[1] if info else None,c
+        if not (c and supported(c) and c.symbol==symbol and c.conId>0):c=None
+        if future:
+            info=self.collector.future_fill.info(symbol)
+            cid=int(info[0].rsplit(":",1)[-1]) if info else None
+            if not (c and c.exchange=="CME" and c.conId==cid):c=None
+            return cid,info[1] if info else None,c
+        if not (c and c.secType=="STK" and c.exchange=="SMART"):return None,None,None
+        return c.conId,symbol,c
 
     async def connect(self):
         if not self.enabled:raise ValueError("Paper execution disabled; LIVE not enabled in V1")
@@ -209,10 +229,10 @@ class VisualTrading:
             raise ValueError("Broker reconciliation unavailable; no order sent")
         if not self.ib.isConnected():raise ValueError("Paper connection lost")
         self.broker_orders=list(orders)  # fresh openOrder responses, separate from local cached trades
-        ps=[p for p in positions if p.account==self.account and is_mes(p.contract) and p.position]
-        ts={key(t):t for t in orders if is_mes(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
+        ps=[p for p in positions if p.account==self.account and supported(p.contract) and p.position]
+        ts={key(t):t for t in orders if supported(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
         for t in self.ib.openTrades():
-            if owned(t) and is_mes(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
+            if owned(t) and supported(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
                 ts[key(t)]=t
         return ps,list(ts.values())
 
@@ -220,7 +240,7 @@ class VisualTrading:
         """Positive evidence only. Absence of an order does not prove its outcome."""
         evidence={}
         for t in list(history)+list(ts):
-            if owned(t) and t.order.account==self.account and is_mes(t.contract):
+            if owned(t) and t.order.account==self.account and supported(t.contract):
                 evidence[t.order.orderRef]=t.orderStatus.status
         for rid,action,old in self.db.execute(
                 "SELECT id,action,state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall():
@@ -241,7 +261,7 @@ class VisualTrading:
                     self.finish(rid,"acknowledged")
 
     def matches_price(self,t,ref,cid,price):
-        return (owned(t) and t.order.account==self.account and is_mes(t.contract)
+        return (owned(t) and t.order.account==self.account and supported(t.contract)
                 and t.contract.conId==cid and t.order.orderRef==ref
                 and t.orderStatus.status in WORKING and order_price(t.order)==price)
 
@@ -259,11 +279,12 @@ class VisualTrading:
         self.reconcile(ts,history,self.broker_orders)
         return ps,ts
 
-    def state(self,ps,ts):
-        cid,name,c=self.chart_contract()
+    def state(self,ps,ts,symbol="MES"):
+        step,multiplier=instrument(symbol)
+        cid,name,c=self.chart_contract(symbol)
         p=ps[0] if len(ps)==1 else None
         position=dict(conId=p.contract.conId,contract=p.contract.localSymbol,quantity=float(p.position),
-                      entry=float(p.avgCost)/5,side="BUY" if p.position>0 else "SELL") if p else None
+                      entry=float(p.avgCost)/instrument(p.contract.symbol)[1],side="BUY" if p.position>0 else "SELL") if p else None
         same=all(x.contract.conId==cid for x in ps+ts)
         external=any(not owned(t) for t in ts)
         unresolved=self.db.execute("SELECT state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall()
@@ -271,20 +292,22 @@ class VisualTrading:
         pending=any(r[0]=="pending" for r in unresolved) or any(t.orderStatus.status in PENDING|{"PendingCancel"} for t in ts)
         blocked=bool(unresolved)
         message=""
-        if len(ps)>1 or not same:message="Multiple MES positions or another expiry; manage in IBKR"
+        if len(ps)>1:message="Multiple pilot positions; manage in IBKR"
+        elif not same:message="Another pilot ticker or expiry has an order/position; switch to it or inspect IBKR"
         elif external:message="External orders visible; modify/cancel them in IBKR"
         elif uncertain:message="Prior request unresolved — inspect IBKR; new entry blocked"
         elif pending:message="PENDING — awaiting broker acknowledgement"
-        elif not c:message="Enable MES as Futures in watchlist and wait for contract resolution"
-        return dict(mode="PAPER",connected=True,contract=name,conId=cid,position=position,
+        elif not c:message="Enable "+symbol+" with correct instrument type and wait for contract resolution"
+        return dict(mode="PAPER",connected=True,symbol=symbol,tick=step,multiplier=multiplier,contract=name,conId=cid,position=position,
                     orders=[dict(order_info(t,p),editable=can_modify(t,p) and not self.modification_unresolved()) for t in ts],message=message,
                     can_open=bool(c and not ps and not ts and not blocked),
                     can_manage=bool(same and len(ps)<=1 and not external),
                     uncertain=uncertain,pending=pending)
 
-    async def get(self):
+    async def get(self,symbol="MES"):
+        instrument(symbol)
         async with self.lock:
-            try:return self.state(*(await self.reconciled()))
+            try:return self.state(*(await self.reconciled()),symbol=symbol)
             except Exception as exc:
                 LOG.warning("Visual connection: %s",type(exc).__name__)
                 return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
@@ -330,20 +353,25 @@ class VisualTrading:
     async def command(self,d):
         if not isinstance(d,dict):raise ValueError("JSON object required")
         a,rid=d.get("action"),d.get("request_id")
+        symbol=d.get("symbol","MES")
+        instrument(symbol)
         async with self.lock:
             ps,ts=await self.reconciled()
-            state=self.state(ps,ts)
-            cid,name,c=self.chart_contract()
-            if type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")
+            state=self.state(ps,ts,symbol)
+            cid,name,c=self.chart_contract(symbol)
+            if not c or type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")
             p=ps[0] if len(ps)==1 else None
             if a=="open":
-                if not state["can_open"]:raise ValueError(state["message"] or "One MES position or pending entry at a time")
+                if not state["can_open"]:raise ValueError(state["message"] or "One pilot position or pending entry across MES/MNQ/COHR at a time")
                 orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
-                               d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"))
+                               d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol)
             elif a in ("modify","cancel","close"):
+                if a in ("cancel","close") and d.get("confirmed") is not True:
+                    raise ValueError("Explicit cancellation/close confirmation required")
                 if not state["can_manage"]:raise ValueError(state["message"] or "Cannot manage current order state")
                 if a=="close":
                     if not p:raise ValueError("No open position")
+                    if d.get("expected_quantity")!=float(p.position):raise ValueError("Position size changed; confirm again")
                 else:
                     t=next((x for x in ts if owned(x) and x.order.orderId==d.get("order_id")),None)
                     allowed=CANCELLABLE if a=="cancel" else WORKING
@@ -351,7 +379,9 @@ class VisualTrading:
                     r=role(t,p)
                     if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
                     if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
-                    if a=="cancel":group=cancellation_group(t,p,ts)
+                    if a=="cancel":
+                        if d.get("expected_role")!=r:raise ValueError("Order role changed; confirm again")
+                        group=cancellation_group(t,p,ts)
                     if a=="modify":
                         if self.modification_unresolved():
                             raise ValueError("Previous price modification unresolved; inspect IBKR")
@@ -360,8 +390,8 @@ class VisualTrading:
                                     and x.contract.conId==cid and x.order.account==self.account),None)
                         if not fresh:raise ValueError("Order not confirmed open by IBKR")
                         t=fresh
-                        v=tick(d.get("price"))
-                        if tick(d.get("expected_price"))!=order_price(t.order):
+                        v=tick(d.get("price"),symbol)
+                        if tick(d.get("expected_price"),symbol)!=order_price(t.order):
                             raise ValueError("Order price changed; refresh and drag again")
                         o=modified_order(t,p,self.broker_orders,v)
             else:raise ValueError("Unknown action")
@@ -388,7 +418,7 @@ class VisualTrading:
                     # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
                     await self.cancel_wait(ts)
                     ps2,ts2=await self.sync()
-                    if ts2:raise ValueError("Working MES orders remain; no market exit sent")
+                    if ts2:raise ValueError("Working pilot orders remain; no market exit sent")
                     if ps2:
                         if len(ps2)!=1 or ps2[0].contract.conId!=cid:raise ValueError("Position changed; inspect IBKR")
                         p2=ps2[0]
@@ -396,12 +426,12 @@ class VisualTrading:
                         if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
                         o=Order(orderId=self.ib.client.getReqId(),account=self.account,
                                 action="SELL" if p2.position>0 else "BUY",orderType="MKT",
-                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=True,orderRef=PREFIX+rid+":CLOSE")
+                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=symbol!="COHR",orderRef=PREFIX+rid+":CLOSE")
                         closing=self.ib.placeOrder(p2.contract,o)
                         self.targets(rid,[closing])
                         outcome=await self.ack([closing])
                 self.finish(rid,outcome)
-                return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()))}
+                return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()),symbol=symbol)}
             except BaseException:
                 self.finish(rid,"uncertain")
                 raise
