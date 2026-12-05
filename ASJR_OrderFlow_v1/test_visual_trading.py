@@ -1,6 +1,7 @@
 import unittest
+import asyncio
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -22,3 +23,19 @@ class VisualTest(unittest.TestCase):
     def test_ownership(self):
         self.assertTrue(owned(SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderRef="ASJRVT:x:TP"))))
         self.assertFalse(owned(SimpleNamespace(order=SimpleNamespace(clientId=0,orderRef="ASJRVT:x:TP"))))
+
+    def test_connect_legacy_signature(self):
+        class Legacy:
+            async def connectAsync(self,host,port,clientId,timeout,readonly):
+                self.args=(host,port,clientId,timeout,readonly)
+        ib=Legacy()
+        asyncio.run(connect_paper(ib))
+        self.assertEqual(ib.args,("127.0.0.1",4002,CLIENT,8,False))
+
+    def test_connect_modern_signature(self):
+        class Modern:
+            async def connectAsync(self,host,port,clientId,timeout,readonly,raiseSyncErrors=False):
+                self.args=(host,port,clientId,timeout,readonly,raiseSyncErrors)
+        ib=Modern()
+        asyncio.run(connect_paper(ib))
+        self.assertEqual(ib.args,("127.0.0.1",4002,CLIENT,8,False,True))

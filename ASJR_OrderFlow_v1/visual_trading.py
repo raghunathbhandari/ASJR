@@ -2,6 +2,7 @@
 import asyncio
 import copy
 import logging
+import inspect
 import math
 import os
 import re
@@ -72,6 +73,14 @@ def order_info(t,p):
                 price=price if price is not None and math.isfinite(price) and 0<price<1e7 else None,
                 owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING)
 
+async def connect_paper(ib):
+    # Installed ib_insync releases/forks can differ from online documentation.
+    # The explicit positions/open-orders sync remains mandatory in every case.
+    kwargs=dict(clientId=CLIENT,timeout=8,readonly=False)
+    if "raiseSyncErrors" in inspect.signature(ib.connectAsync).parameters:
+        kwargs["raiseSyncErrors"]=True
+    await ib.connectAsync("127.0.0.1",4002,**kwargs)
+
 class VisualTrading:
     def __init__(self,collector,runtime,demo=False):
         self.collector=collector
@@ -80,6 +89,7 @@ class VisualTrading:
         self.account=None
         self.lock=asyncio.Lock()
         self.last_connect=-1e9
+        self.connection_issue=""
         self.db=None
         if self.enabled:
             self.db=sqlite3.connect(Path(runtime)/"visual_requests.sqlite")
@@ -101,19 +111,24 @@ class VisualTrading:
     async def connect(self):
         if not self.enabled:raise ValueError("Paper execution disabled; LIVE not enabled in V1")
         if self.ib and self.ib.isConnected() and self.account:return
-        if time.monotonic()-self.last_connect<5:raise ValueError("Paper connection retry pending")
+        if time.monotonic()-self.last_connect<5:raise ValueError(self.connection_issue or "Paper connection retry pending")
         self.last_connect=time.monotonic()
         if self.ib:self.ib.disconnect()
         self.account=None
         self.ib=IB()
         self.ib.RaiseRequestErrors=True
         try:
-            await self.ib.connectAsync("127.0.0.1",4002,clientId=CLIENT,timeout=8,readonly=False,raiseSyncErrors=True)
+            await connect_paper(self.ib)
             accounts=self.ib.managedAccounts()
             if len(accounts)!=1 or not re.fullmatch(r"DU[0-9]+",accounts[0]):
                 raise ValueError("Expected a single IBKR DU paper account")
             self.account=accounts[0]
-        except Exception:
+            self.connection_issue=""
+            LOG.info("Visual paper client connected | clientId=%s",CLIENT)
+        except Exception as exc:
+            self.connection_issue="Paper connection failed ("+type(exc).__name__+")"
+            # Full traceback stays in private VPS log; no account data in UI/Discord.
+            LOG.exception("Visual paper handshake failed")
             self.ib.disconnect()
             raise
 
@@ -158,7 +173,7 @@ class VisualTrading:
             except Exception as exc:
                 LOG.warning("Visual connection: %s",type(exc).__name__)
                 return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
-                            message=str(exc) if isinstance(exc,ValueError) else "Paper Gateway unavailable")
+                            message=str(exc) if isinstance(exc,ValueError) else (self.connection_issue or "Paper Gateway unavailable"))
 
     def record(self,rid,action):
         if not isinstance(rid,str) or not re.fullmatch(r"[a-f0-9-]{36}",rid):raise ValueError("Request ID required")
