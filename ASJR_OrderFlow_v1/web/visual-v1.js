@@ -9,6 +9,7 @@
  const shown=()=>latest&&latest.symbol==="MES"&&latest.volume_unit==="contracts"&&latest.contract===state?.contract;
  const mark=()=>shown()?latest.bars.at(-1)?.close:null;
  const number=p=>Number(p).toFixed(2);
+ const pending=o=>["PendingSubmit","ApiPending","PendingCancel"].includes(o.status);
  function control(){
   const can=!!(state?.connected&&shown()&&state.can_open&&!busy&&!draft);
   by("buyTrade").disabled=by("sellTrade").disabled=!can;
@@ -40,8 +41,8 @@
    }
   }
   for(const o of state.orders){
-   const t=document.createElement("span");t.textContent=o.contract+" "+o.role+" "+o.side+" "+o.quantity+" "+(o.price==null?o.kind:number(o.price))+" · "+o.status+(o.owned?"":" · external");box.append(t);
-   if(state.can_manage&&o.editable&&(o.role==="ENTRY"?!state.position:!!state.position)&&["ENTRY","TP","SL"].includes(o.role)){
+   const t=document.createElement("span");t.textContent=o.contract+" "+o.role+" "+o.side+" "+o.quantity+" "+(o.price==null?o.kind:number(o.price))+" · "+o.status+(o.owned?"":" · external");if(pending(o))t.style.color="#d1b879";box.append(t);
+   if(state.can_manage&&o.cancellable&&(o.role==="ENTRY"?!state.position:!!state.position)&&["ENTRY","TP","SL"].includes(o.role)){
     const b=document.createElement("button");b.textContent="× "+o.role;b.disabled=busy;b.onclick=()=>send({action:"cancel",order_id:o.id});box.append(b);
    }
   }
@@ -52,7 +53,7 @@
   try{
    const r=await fetch("/api/visual/state",{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
    const next=await r.json();
-   if(token===version&&!busy){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;control();list();}
+   if(token===version&&!busy){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
   }catch(e){if(token===version&&!busy){state=null;draft=null;by("tradeError").textContent=String(e);control();list();}}
   finally{polling=false;}
  }
@@ -64,7 +65,7 @@
        body:JSON.stringify({...payload,conId:state.conId,request_id:crypto.randomUUID()})});
    const data=await r.json();
    if(!r.ok)throw Error(data.detail||"Broker request failed");
-   state=data.state;draft=null;by("tradeStatus").textContent="Broker request acknowledged";
+   state=data.state;draft=null;by("tradeStatus").textContent=data.outcome==="pending"?"PENDING — awaiting IBKR":"Broker request acknowledged";
   }catch(e){by("tradeError").textContent=String(e);draft=null;state=null;}
   finally{busy=false;control();list();poll();}
  }
@@ -95,7 +96,8 @@
   for(const o of state.orders){
    if(o.conId!==state.conId||o.price==null)continue;
    const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
-   rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,label:(o.role==="ENTRY"?o.side+" LIMIT":o.role)+" "+number(o.price)+" · "+o.quantity,editable,remove:editable,order:o.id});
+   const removable=state.can_manage&&o.cancellable&&(o.role==="ENTRY"?!p:!!p)&&["ENTRY","TP","SL"].includes(o.role);
+   rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,label:(o.role==="ENTRY"?o.side+" LIMIT":o.role)+" "+number(o.price)+" · "+o.quantity+(pending(o)?" · PENDING":""),editable,remove:removable,order:o.id,pending:pending(o)});
   }
   return rows;
  }
@@ -137,7 +139,7 @@
    n.row=row;
    const value=drag?.row.key===row.key?drag.price:row.price,y=series.priceToCoordinate(value);
    n.line.style.display=y==null||y<5||y>bottom-5?"none":"flex";
-   n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",colors[row.role]||colors.OTHER);
+   n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#d1b879":colors[row.role]||colors.OTHER);
    n.line.className="trade-line"+(row.draft?" draft":row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
    n.handle.textContent=drag?.row.key===row.key&&!row.draft?row.role+" "+number(value):row.label;

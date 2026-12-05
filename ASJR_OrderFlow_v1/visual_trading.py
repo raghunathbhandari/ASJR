@@ -16,6 +16,8 @@ CLIENT=185
 PREFIX="ASJRVT:"
 TERMINAL={"Filled","Cancelled","ApiCancelled"}
 WORKING={"Submitted","PreSubmitted"}
+PENDING={"PendingSubmit","ApiPending"}
+CANCELLABLE=WORKING|PENDING
 
 def is_mes(c):
     return c.secType=="FUT" and c.symbol=="MES" and c.currency=="USD"
@@ -71,7 +73,8 @@ def order_info(t,p):
                 role=role(t,p),side=o.action,kind=o.orderType,quantity=float(o.totalQuantity),
                 filled=float(t.orderStatus.filled),status=t.orderStatus.status,
                 price=price if price is not None and math.isfinite(price) and 0<price<1e7 else None,
-                owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING)
+                owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING,
+                cancellable=owned(t) and t.orderStatus.status in CANCELLABLE)
 
 async def connect_paper(ib):
     # Installed ib_insync releases/forks can differ from online documentation.
@@ -94,6 +97,7 @@ class VisualTrading:
         if self.enabled:
             self.db=sqlite3.connect(Path(runtime)/"visual_requests.sqlite")
             self.db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, action TEXT, state TEXT, ts REAL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS request_targets(id TEXT, ref TEXT, PRIMARY KEY(id,ref))")
             self.db.commit()
 
     def close(self):
@@ -148,6 +152,37 @@ class VisualTrading:
                 ts[key(t)]=t
         return ps,list(ts.values())
 
+    def reconcile(self,ts,history):
+        """Positive evidence only. Absence of an order does not prove its outcome."""
+        evidence={}
+        for t in list(history)+list(ts):
+            if owned(t) and t.order.account==self.account and is_mes(t.contract):
+                evidence[t.order.orderRef]=t.orderStatus.status
+        for rid,action,old in self.db.execute(
+                "SELECT id,action,state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall():
+            if action=="open":
+                refs=[PREFIX+rid+":"+r for r in ("ENTRY","TP","SL")]
+                statuses=[evidence.get(r) for r in refs]
+                if all(x in WORKING|TERMINAL for x in statuses):
+                    self.finish(rid,"acknowledged")
+                elif all(x in WORKING|TERMINAL|PENDING|{"PendingCancel"} for x in statuses):
+                    self.finish(rid,"pending")
+            elif action in ("cancel","close"):
+                refs=[r[0] for r in self.db.execute("SELECT ref FROM request_targets WHERE id=?",(rid,))]
+                if refs and all(evidence.get(r) in TERMINAL for r in refs):
+                    self.finish(rid,"acknowledged")
+
+    async def reconciled(self):
+        ps,ts=await self.sync()
+        history=list(self.ib.trades())
+        if self.db.execute("SELECT 1 FROM requests WHERE state IN ('sending','uncertain','pending') LIMIT 1").fetchone():
+            try:
+                history+=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
+            except Exception:
+                LOG.warning("Visual completed-order reconciliation unavailable")
+        self.reconcile(ts,history)
+        return ps,ts
+
     def state(self,ps,ts):
         cid,name,c=self.chart_contract()
         p=ps[0] if len(ps)==1 else None
@@ -155,21 +190,25 @@ class VisualTrading:
                       entry=float(p.avgCost)/5,side="BUY" if p.position>0 else "SELL") if p else None
         same=all(x.contract.conId==cid for x in ps+ts)
         external=any(not owned(t) for t in ts)
-        uncertain=bool(self.db.execute("SELECT 1 FROM requests WHERE state IN ('sending','uncertain') LIMIT 1").fetchone())
+        unresolved=self.db.execute("SELECT state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall()
+        uncertain=any(r[0] in ("sending","uncertain") for r in unresolved)
+        pending=any(r[0]=="pending" for r in unresolved) or any(t.orderStatus.status in PENDING|{"PendingCancel"} for t in ts)
+        blocked=bool(unresolved)
         message=""
         if len(ps)>1 or not same:message="Multiple MES positions or another expiry; manage in IBKR"
         elif external:message="External orders visible; modify/cancel them in IBKR"
-        elif uncertain:message="Prior request needs operator reconciliation; new entry blocked"
+        elif uncertain:message="Prior request unresolved — inspect IBKR; new entry blocked"
+        elif pending:message="PENDING — awaiting broker acknowledgement"
         elif not c:message="Enable MES as Futures in watchlist and wait for contract resolution"
         return dict(mode="PAPER",connected=True,contract=name,conId=cid,position=position,
                     orders=[order_info(t,p) for t in ts],message=message,
-                    can_open=bool(c and not ps and not ts and not uncertain),
+                    can_open=bool(c and not ps and not ts and not blocked),
                     can_manage=bool(same and len(ps)<=1 and not external),
-                    uncertain=uncertain)
+                    uncertain=uncertain,pending=pending)
 
     async def get(self):
         async with self.lock:
-            try:return self.state(*(await self.sync()))
+            try:return self.state(*(await self.reconciled()))
             except Exception as exc:
                 LOG.warning("Visual connection: %s",type(exc).__name__)
                 return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
@@ -185,13 +224,20 @@ class VisualTrading:
     def finish(self,rid,state):
         self.db.execute("UPDATE requests SET state=? WHERE id=?",(state,rid));self.db.commit()
 
+    def targets(self,rid,trades):
+        self.db.executemany("INSERT OR IGNORE INTO request_targets VALUES(?,?)",
+                           [(rid,t.order.orderRef) for t in trades])
+        self.db.commit()
+
     async def ack(self,trades):
         end=time.monotonic()+8
         while time.monotonic()<end and self.ib.isConnected():
             if any(t.orderStatus.status in ("Cancelled","ApiCancelled","Inactive") for t in trades):
                 raise ValueError("Broker rejected or cancelled order; inspect IBKR")
-            if all(t.orderStatus.status in WORKING|{"Filled"} for t in trades):return
+            if all(t.orderStatus.status in WORKING|{"Filled"} for t in trades):return "acknowledged"
             await asyncio.sleep(.1)
+        if self.ib.isConnected() and all(t.orderStatus.status in WORKING|PENDING|{"Filled"} for t in trades):
+            return "pending"
         raise ValueError("Broker acknowledgement uncertain; inspect IBKR")
 
     async def cancel_wait(self,trades):
@@ -209,7 +255,7 @@ class VisualTrading:
         if not isinstance(d,dict):raise ValueError("JSON object required")
         a,rid=d.get("action"),d.get("request_id")
         async with self.lock:
-            ps,ts=await self.sync()
+            ps,ts=await self.reconciled()
             state=self.state(ps,ts)
             cid,name,c=self.chart_contract()
             if type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")
@@ -224,7 +270,8 @@ class VisualTrading:
                     if not p:raise ValueError("No open position")
                 else:
                     t=next((x for x in ts if owned(x) and x.order.orderId==d.get("order_id")),None)
-                    if not t or t.orderStatus.status not in WORKING:raise ValueError("Order not editable")
+                    allowed=CANCELLABLE if a=="cancel" else WORKING
+                    if not t or t.orderStatus.status not in allowed:raise ValueError("Order not "+("cancellable" if a=="cancel" else "editable"))
                     r=role(t,p)
                     if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
                     if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
@@ -242,10 +289,11 @@ class VisualTrading:
                         o.transmit=True
             else:raise ValueError("Unknown action")
             self.record(rid,a)
+            outcome="acknowledged"
             try:
                 if a=="open":
                     submitted=[self.ib.placeOrder(c,o) for o in orders]
-                    await self.ack(submitted)
+                    outcome=await self.ack(submitted)
                 elif a=="modify":
                     self.ib.placeOrder(t.contract,o)
                     # Reconcile broker open orders after request; not an execution claim.
@@ -256,6 +304,7 @@ class VisualTrading:
                         raise ValueError("Modification not confirmed; inspect IBKR")
                 elif a=="cancel":
                     group=[t]+([x for x in ts if x.order.parentId==t.order.orderId] if r=="ENTRY" else [])
+                    self.targets(rid,group)
                     await self.cancel_wait(group)
                 elif a=="close":
                     # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
@@ -270,9 +319,11 @@ class VisualTrading:
                         o=Order(orderId=self.ib.client.getReqId(),account=self.account,
                                 action="SELL" if p2.position>0 else "BUY",orderType="MKT",
                                 totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=True,orderRef=PREFIX+rid+":CLOSE")
-                        await self.ack([self.ib.placeOrder(p2.contract,o)])
-                self.finish(rid,"acknowledged")
-                return {"accepted":True,"state":self.state(*(await self.sync()))}
+                        closing=self.ib.placeOrder(p2.contract,o)
+                        self.targets(rid,[closing])
+                        outcome=await self.ack([closing])
+                self.finish(rid,outcome)
+                return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()))}
             except BaseException:
                 self.finish(rid,"uncertain")
                 raise

@@ -1,7 +1,8 @@
 import unittest
 import asyncio
+import sqlite3
 from types import SimpleNamespace
-from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper
+from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_paper, VisualTrading, order_info
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
@@ -39,3 +40,36 @@ class VisualTest(unittest.TestCase):
         ib=Modern()
         asyncio.run(connect_paper(ib))
         self.assertEqual(ib.args,("127.0.0.1",4002,CLIENT,8,False,True))
+
+    def test_reconcile_legacy_open_requires_all_three_exact_refs(self):
+        v=VisualTrading.__new__(VisualTrading)
+        v.account="DU123"
+        v.db=sqlite3.connect(":memory:")
+        self.addCleanup(v.db.close)
+        v.db.execute("CREATE TABLE requests(id TEXT PRIMARY KEY,action TEXT,state TEXT,ts REAL)")
+        rid="11111111-1111-1111-1111-111111111111"
+        v.db.execute("INSERT INTO requests VALUES(?,?,?,0)",(rid,"open","uncertain"))
+        def trade(role,status):
+            return SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,account=v.account,orderRef="ASJRVT:"+rid+":"+role),
+              contract=SimpleNamespace(secType="FUT",symbol="MES",currency="USD"),
+              orderStatus=SimpleNamespace(status=status))
+        def state():return v.db.execute("SELECT state FROM requests").fetchone()[0]
+        trades=[trade("ENTRY","PendingSubmit"),trade("TP","PreSubmitted"),trade("SL","PreSubmitted")]
+        v.reconcile(trades[:2],[])
+        self.assertEqual(state(),"uncertain")
+        v.reconcile(trades,[])
+        self.assertEqual(state(),"pending")
+        v.reconcile([],[])
+        self.assertEqual(state(),"pending")
+        trades[0].orderStatus.status="Submitted"
+        v.reconcile(trades,[])
+        self.assertEqual(state(),"acknowledged")
+
+    def test_pending_entry_cancellable_not_editable(self):
+        t=SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=1,orderRef="ASJRVT:test:ENTRY",
+                 orderType="LMT",lmtPrice=7300,action="BUY",totalQuantity=1),
+                 contract=SimpleNamespace(conId=123,localSymbol="MESZ6"),
+                 orderStatus=SimpleNamespace(status="PendingSubmit",filled=0))
+        info=order_info(t,None)
+        self.assertTrue(info["cancellable"])
+        self.assertFalse(info["editable"])
