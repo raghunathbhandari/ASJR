@@ -62,3 +62,5 @@
 #tradeLayer .trade-line .trade-amount{font-weight:750}
 #tradeLayer .trade-line .trade-handle:not(.fixed):hover,#tradeLayer .trade-line .trade-handle:not(.fixed):focus-visible{box-shadow:0 0 9px var(--line);outline:1px solid var(--line)}
 @media(max-width:650px){#tradeLayer .trade-line .trade-handle,#tradeLayer .trade-line .trade-remove{font-size:11px}#tradeLayer .trade-line .trade-handle{padding:4px 6px}}
+
+#settingsDialog{box-sizing:border-box;width:min(480px,calc(100vw - 24px));background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:8px;padding:16px}#settingsDialog::backdrop{background:#000a}#settingsDialog p{font-size:12px;line-height:1.5;color:#b6c0c8}.settings-toggle{display:flex;align-items:center;gap:8px;margin:18px 0;font-weight:600}.settings-toggle input{accent-color:#72b6a7;width:18px;height:18px}

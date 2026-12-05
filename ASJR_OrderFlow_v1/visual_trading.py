@@ -199,6 +199,9 @@ class VisualTrading:
             self.db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, action TEXT, state TEXT, ts REAL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS request_targets(id TEXT, ref TEXT, PRIMARY KEY(id,ref))")
             self.db.execute("CREATE TABLE IF NOT EXISTS request_prices(id TEXT PRIMARY KEY, ref TEXT, conid INTEGER, price REAL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS request_scopes(id TEXT PRIMARY KEY, symbol TEXT NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS visual_settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            self.db.execute("INSERT OR IGNORE INTO visual_settings VALUES('multiple_trades',1)")
             self.db.commit()
 
     def close(self):
@@ -296,8 +299,69 @@ class VisualTrading:
                 and t.contract.conId==cid and t.order.orderRef==ref
                 and t.orderStatus.status in WORKING and order_price(t.order)==price)
 
-    def modification_unresolved(self):
-        return bool(self.db.execute("SELECT 1 FROM requests WHERE action='modify' AND state IN ('sending','uncertain','pending') LIMIT 1").fetchone())
+    def settings(self):
+        if self.db is None:return {"multiple_trades":False}
+        row=self.db.execute("SELECT value FROM visual_settings WHERE key='multiple_trades'").fetchone()
+        return {"multiple_trades":bool(row and row[0]==1)}
+
+    async def set_settings(self,d):
+        if not self.enabled or self.db is None:raise ValueError("Paper execution disabled")
+        if not isinstance(d,dict) or set(d)!={"multiple_trades"} or type(d["multiple_trades"]) is not bool:
+            raise ValueError("multiple_trades must be true or false")
+        async with self.lock:
+            with self.db:
+                self.db.execute("UPDATE visual_settings SET value=? WHERE key='multiple_trades'",(int(d["multiple_trades"]),))
+            LOG.info("Paper multiple_trades=%s",d["multiple_trades"])
+            return self.settings()
+
+    def infer_legacy_scopes(self,trades):
+        """Only infer from positively identified owned broker order references."""
+        groups={}
+        for t in trades:
+            if not (owned(t) and supported(t.contract) and t.order.account==self.account):
+                continue
+            ref=t.order.orderRef
+            if re.fullmatch(r"ASJRVT:[a-f0-9-]{36}:(ENTRY|TP|SL|CLOSE)",ref):
+                groups.setdefault(ref.rsplit(":",1)[0],set()).add(t.contract.symbol)
+        for rid,action in self.db.execute(
+                "SELECT r.id,r.action FROM requests r LEFT JOIN request_scopes s ON r.id=s.id "
+                "WHERE s.id IS NULL AND r.state IN ('sending','uncertain','pending')").fetchall():
+            if action=="open":
+                symbols=groups.get(PREFIX+rid,set())
+            else:
+                targets=[r[0] for r in self.db.execute("SELECT ref FROM request_targets WHERE id=?",(rid,))]
+                if action=="modify":
+                    target=self.db.execute("SELECT ref FROM request_prices WHERE id=?",(rid,)).fetchone()
+                    targets=[target[0]] if target else []
+                if action=="close":
+                    targets.append(PREFIX+rid+":CLOSE")
+                candidates=[groups.get(ref.rsplit(":",1)[0],set()) for ref in targets]
+                symbols=set().union(*candidates) if candidates and all(candidates) else set()
+            if len(symbols)==1:
+                self.db.execute("INSERT OR IGNORE INTO request_scopes VALUES(?,?)",(rid,next(iter(symbols))))
+        self.db.commit()
+
+    def unresolved(self,symbol=None,action=None):
+        query=("SELECT r.state FROM requests r LEFT JOIN request_scopes s ON r.id=s.id "
+               "WHERE r.state IN ('sending','uncertain','pending')")
+        args=[]
+        if symbol is not None:
+            query+=" AND (s.symbol=? OR s.symbol IS NULL OR s.symbol NOT IN ('MES','MNQ','COHR'))"
+            args.append(symbol)
+        if action is not None:
+            query+=" AND r.action=?"
+            args.append(action)
+        return self.db.execute(query,args).fetchall()
+
+    def modification_unresolved(self,symbol=None):
+        if symbol is None:
+            return bool(self.db.execute("SELECT 1 FROM requests WHERE action='modify' AND state IN ('sending','uncertain','pending') LIMIT 1").fetchone())
+        return bool(self.unresolved(symbol,"modify"))
+
+    @staticmethod
+    def scope(ps,ts,symbol):
+        return ([x for x in ps if x.contract.symbol==symbol],
+                [x for x in ts if x.contract.symbol==symbol])
 
     async def reconciled(self):
         ps,ts=await self.sync()
@@ -335,33 +399,43 @@ class VisualTrading:
                     and (t.order.orderRef or "").startswith(PREFIX)]
         self.reconcile_diagnostics=dict(broker_open=summary(self.broker_orders),
             local_cache=summary(history),broker_completed=summary(completed),completed_ok=completed_ok)
+        self.infer_legacy_scopes(history+trusted+ts+list(self.broker_orders))
         self.reconcile(ts,history+trusted,self.broker_orders)
         return ps,ts
 
     def state(self,ps,ts,symbol="MES"):
         step,multiplier=instrument(symbol)
         cid,name,c=self.chart_contract(symbol)
-        p=ps[0] if len(ps)==1 else None
-        position=dict(conId=p.contract.conId,contract=p.contract.localSymbol,quantity=float(p.position),
-                      entry=float(p.avgCost)/instrument(p.contract.symbol)[1],side="BUY" if p.position>0 else "SELL") if p else None
-        same=all(x.contract.conId==cid for x in ps+ts)
-        external=any(not owned(t) for t in ts)
-        unresolved=self.db.execute("SELECT state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall()
+        sp,st=self.scope(ps,ts,symbol)
+        p=sp[0] if len(sp)==1 else None
+        def position_info(x):
+            return dict(conId=x.contract.conId,contract=x.contract.localSymbol,
+                        quantity=float(x.position),entry=float(x.avgCost)/instrument(x.contract.symbol)[1],
+                        side="BUY" if x.position>0 else "SELL")
+        position=position_info(p) if p else None
+        same=all(x.contract.conId==cid for x in sp+st)
+        external=any(not owned(t) for t in st)
+        multiple=self.settings()["multiple_trades"]
+        unresolved=self.unresolved(symbol if multiple else None)
         uncertain=any(r[0] in ("sending","uncertain") for r in unresolved)
-        pending=any(r[0]=="pending" for r in unresolved) or any(t.orderStatus.status in PENDING|{"PendingCancel"} for t in ts)
-        blocked=bool(unresolved)
+        pending=any(r[0]=="pending" for r in unresolved) or any(t.orderStatus.status in PENDING|{"PendingCancel"} for t in st)
         message=""
-        if len(ps)>1:message="Multiple pilot positions; manage in IBKR"
-        elif not same:message="Another pilot ticker or expiry has an order/position; switch to it or inspect IBKR"
-        elif external:message="External orders visible; modify/cancel them in IBKR"
-        elif uncertain:message="Prior request unresolved — inspect IBKR; new entry blocked"
+        if len(sp)>1:message="Multiple "+symbol+" positions; manage in IBKR"
+        elif not same:message="Another "+symbol+" expiry has an order/position; inspect IBKR"
+        elif external:message="External "+symbol+" orders visible; manage in IBKR"
+        elif uncertain:message="Prior "+symbol+" or unscoped request unresolved — inspect IBKR"
         elif pending:message="PENDING — awaiting broker acknowledgement"
-        elif not c:message="Enable "+symbol+" with correct instrument type and wait for contract resolution"
+        elif not c:message="Enable "+symbol+" and wait for contract resolution"
+        elif sp or st:message=symbol+" already has a position or working order"
+        elif not multiple and (ps or ts):message="Single-trade mode: another pilot order/position exists"
+        def info(t):
+            tp=next((x for x in ps if x.contract.conId==t.contract.conId),None)
+            return dict(order_info(t,tp),editable=can_modify(t,tp) and not self.modification_unresolved(t.contract.symbol))
         return dict(mode="PAPER",connected=True,symbol=symbol,tick=step,multiplier=multiplier,contract=name,conId=cid,position=position,
-                    orders=[dict(order_info(t,p),editable=can_modify(t,p) and not self.modification_unresolved()) for t in ts],message=message,
-                    can_open=bool(c and not ps and not ts and not blocked),
-                    can_manage=bool(same and len(ps)<=1 and not external),
-                    can_clear=bool(not ps and not external and (blocked or any(owned(t) for t in ts))),
+                    multiple_trades=multiple,positions=[position_info(x) for x in ps],orders=[info(t) for t in ts],message=message,
+                    can_open=bool(c and not sp and not st and not unresolved and (multiple or not (ps or ts))),
+                    can_manage=bool(same and len(sp)<=1 and not external),
+                    can_clear=bool(not ps and not any(not owned(t) for t in ts) and (self.unresolved() or any(owned(t) for t in ts))),
                     clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),
                     uncertain=uncertain,pending=pending,
                     reconciliation=getattr(self,"reconcile_diagnostics",{}))
@@ -375,11 +449,12 @@ class VisualTrading:
                 return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
                             message=str(exc) if isinstance(exc,ValueError) else (self.connection_issue or "Paper Gateway unavailable"))
 
-    def record(self,rid,action):
+    def record(self,rid,action,symbol):
         if not isinstance(rid,str) or not re.fullmatch(r"[a-f0-9-]{36}",rid):raise ValueError("Request ID required")
         try:
-            self.db.execute("INSERT INTO requests VALUES(?,?,?,?)",(rid,action,"sending",time.time()))
-            self.db.commit()
+            with self.db:
+                self.db.execute("INSERT INTO requests VALUES(?,?,?,?)",(rid,action,"sending",time.time()))
+                self.db.execute("INSERT INTO request_scopes VALUES(?,?)",(rid,symbol))
         except sqlite3.IntegrityError:raise ValueError("Duplicate request; inspect broker state")
 
     def finish(self,rid,state):
@@ -433,7 +508,8 @@ class VisualTrading:
         if any(key(t) not in fresh for t in parents):
             raise ValueError("Entry is not confirmed open by IBKR; inspect pending/completed orders in IBKR")
         rid=d.get("request_id")
-        self.record(rid,"clear_pending")
+        symbols={t.contract.symbol for t in group}
+        self.record(rid,"clear_pending",next(iter(symbols)) if len(symbols)==1 else "*")
         self.targets(rid,group)
         try:
             # Cancel entry first. Do not remove protection if it fills during cancellation.
@@ -492,9 +568,10 @@ class VisualTrading:
             state=self.state(ps,ts,symbol)
             cid,name,c=self.chart_contract(symbol)
             if not c or type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")
+            ps,ts=self.scope(ps,ts,symbol)
             p=ps[0] if len(ps)==1 else None
             if a=="open":
-                if not state["can_open"]:raise ValueError(state["message"] or "One pilot position or pending entry across MES/MNQ/COHR at a time")
+                if not state["can_open"]:raise ValueError(state["message"] or "One active bracket per ticker; check paper trading settings")
                 orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
                                d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol)
             elif a in ("modify","cancel","close"):
@@ -505,7 +582,7 @@ class VisualTrading:
                     if not p:raise ValueError("No open position")
                     if d.get("expected_quantity")!=float(p.position):raise ValueError("Position size changed; confirm again")
                 else:
-                    t=next((x for x in ts if owned(x) and x.order.orderId==d.get("order_id")),None)
+                    t=next((x for x in ts if owned(x) and x.contract.conId==cid and x.order.orderId==d.get("order_id")),None)
                     allowed=CANCELLABLE if a=="cancel" else WORKING
                     if not t or t.orderStatus.status not in allowed:raise ValueError("Order not "+("cancellable" if a=="cancel" else "editable"))
                     r=role(t,p)
@@ -515,7 +592,7 @@ class VisualTrading:
                         if d.get("expected_role")!=r:raise ValueError("Order role changed; confirm again")
                         group=cancellation_group(t,p,ts)
                     if a=="modify":
-                        if self.modification_unresolved():
+                        if self.modification_unresolved(symbol):
                             raise ValueError("Previous price modification unresolved; inspect IBKR")
                         fresh=next((x for x in self.broker_orders if key(x)==key(t)
                                     and x.order.orderRef==t.order.orderRef
@@ -527,7 +604,7 @@ class VisualTrading:
                             raise ValueError("Order price changed; refresh and drag again")
                         o=modified_order(t,p,self.broker_orders,v)
             else:raise ValueError("Unknown action")
-            self.record(rid,a)
+            self.record(rid,a,symbol)
             outcome="acknowledged"
             try:
                 if a=="open":
@@ -549,11 +626,12 @@ class VisualTrading:
                 elif a=="close":
                     # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
                     await self.cancel_wait(ts)
-                    ps2,ts2=await self.sync()
-                    if ts2:raise ValueError("Working pilot orders remain; no market exit sent")
+                    ps2,ts2=self.scope(*(await self.sync()),symbol)
+                    if ts2:raise ValueError("Working orders remain for this ticker; no market exit sent")
                     if ps2:
                         if len(ps2)!=1 or ps2[0].contract.conId!=cid:raise ValueError("Position changed; inspect IBKR")
                         p2=ps2[0]
+                        if p2.position*p.position<=0 or abs(p2.position)>abs(p.position):raise ValueError("Position direction or size changed; inspect IBKR")
                         n=abs(p2.position)
                         if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
                         o=Order(orderId=self.ib.client.getReqId(),account=self.account,

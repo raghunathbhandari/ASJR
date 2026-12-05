@@ -116,6 +116,23 @@ const ASJRTradeAmounts=(()=>{
   out.textContent=signed(dollars)+" USD · "+signed(points)+" pt · "+signed(points/step,0)+" ticks"+(latest.age==null||latest.age>30?" (stale)":"");
   out.style.color=dollars>=0?"#72b6a7":"#ff7584";
  }
+ const settingsDialog=by("settingsDialog");
+ let settingsBusy=false;
+ by("tradeSettings").onclick=async()=>{
+  log("CLICK","Settings");if(settingsBusy)return;
+  settingsBusy=true;by("saveSettings").disabled=true;by("multipleTrades").disabled=true;by("settingsMessage").textContent="Loading…";settingsDialog.showModal();
+  try{const r=await fetch("/api/visual/settings",{cache:"no-store"});if(!r.ok)throw Error("Settings unavailable");const d=await r.json();if(typeof d.multiple_trades!=="boolean")throw Error("Settings unavailable");by("multipleTrades").checked=d.multiple_trades;by("multipleTrades").disabled=false;by("saveSettings").disabled=false;by("settingsMessage").textContent="Current mode: "+(d.multiple_trades?"Multiple":"Single");}catch(e){by("settingsMessage").textContent=String(e);log("ERROR",e);}finally{settingsBusy=false;}
+ };
+ by("closeSettings").onclick=by("cancelSettings").onclick=()=>{if(!settingsBusy)settingsDialog.close();};
+ by("saveSettings").onclick=async()=>{
+  if(settingsBusy)return;
+  settingsBusy=true;by("saveSettings").disabled=true;by("multipleTrades").disabled=true;
+  const enabled=by("multipleTrades").checked;
+  log("CLICK","Save Settings · multiple trades "+enabled);
+  try{const d=await post("/api/visual/settings",{multiple_trades:enabled});if(d.multiple_trades!==enabled)throw Error("Settings response not confirmed");log("SETTINGS","Multiple paper trades "+(enabled?"ON":"OFF"));state=null;version++;control();settingsDialog.close();poll();}
+  catch(e){by("settingsMessage").textContent=String(e);log("ERROR",e);}
+  finally{settingsBusy=false;by("saveSettings").disabled=false;by("multipleTrades").disabled=false;}
+ };
  const ordersDialog=by("ordersDialog");
  by("openOrders").onclick=()=>{log("CLICK","Open Orders");list();if(!ordersDialog.open)ordersDialog.showModal();};
  by("closeOrders").onclick=by("closeOrdersBottom").onclick=()=>ordersDialog.close();
@@ -131,8 +148,7 @@ const ASJRTradeAmounts=(()=>{
    if(action){const b=document.createElement("button");b.textContent=action.label;b.disabled=busy;b.onclick=action.click;r.append(b);}
    return t;
   };
-  if(state.position){
-   const p=state.position;
+  for(const p of state.positions||(state.position?[state.position]:[])){
    row("POSITION · "+p.contract+" "+p.side+" "+Math.abs(p.quantity)+" @ "+number(p.entry),state.can_manage&&p.conId===state.conId?{label:"× Close position",click:()=>confirmAction({close:true})}:null);
   }
   if(!state.orders.length)row("No open pilot orders reported.");

@@ -123,6 +123,16 @@ def make_app(watchlist, runtime, demo):
         try:return await request.app.state.visual.get(symbol)
         except ValueError as exc:raise HTTPException(400,str(exc))
 
+    @app.get("/api/visual/settings")
+    async def visual_settings(request:Request):
+        return request.app.state.visual.settings()
+
+    @app.post("/api/visual/settings")
+    async def save_visual_settings(request:Request):
+        require_browser_json(request,https_host)
+        try:return await request.app.state.visual.set_settings(await request.json())
+        except ValueError as exc:raise HTTPException(400,str(exc))
+
     @app.post("/api/visual/order")
     async def visual_order(request:Request):
         require_browser_json(request,https_host)

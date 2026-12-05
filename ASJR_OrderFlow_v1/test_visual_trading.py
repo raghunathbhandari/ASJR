@@ -215,3 +215,47 @@ class VisualTest(unittest.TestCase):
         self.assertIsNone(matching_completed(stale,[t("Cancelled",account="DU999")],"DU123"))
         self.assertIsNone(matching_completed(stale,[t("Cancelled",client=0,perm=99)],"DU123"))
         self.assertIsNotNone(matching_completed(stale,[t("Cancelled",client=0)],"DU123"))
+
+    def test_independent_paper_scopes_and_setting(self):
+        v=VisualTrading.__new__(VisualTrading);v.account="DU123";v.enabled=True;v.lock=asyncio.Lock()
+        v.db=sqlite3.connect(":memory:");self.addCleanup(v.db.close)
+        for sql in ("CREATE TABLE requests(id TEXT PRIMARY KEY,action TEXT,state TEXT,ts REAL)",
+                    "CREATE TABLE request_targets(id TEXT,ref TEXT,PRIMARY KEY(id,ref))",
+                    "CREATE TABLE request_prices(id TEXT PRIMARY KEY,ref TEXT,conid INTEGER,price REAL)",
+                    "CREATE TABLE request_scopes(id TEXT PRIMARY KEY,symbol TEXT NOT NULL)",
+                    "CREATE TABLE visual_settings(key TEXT PRIMARY KEY,value INTEGER NOT NULL)",
+                    "INSERT INTO visual_settings VALUES('multiple_trades',1)"):
+            v.db.execute(sql)
+        contracts={s:SimpleNamespace(symbol=s,conId=i,localSymbol=s,secType="STK" if s=="COHR" else "FUT",currency="USD") for s,i in (("MES",123),("MNQ",456),("COHR",789))}
+        v.chart_contract=lambda s:(contracts[s].conId,s,contracts[s])
+        rid="11111111-1111-1111-1111-111111111111"
+        ref="ASJRVT:"+rid+":ENTRY"
+        entry=SimpleNamespace(contract=contracts["MES"],order=SimpleNamespace(clientId=CLIENT,orderId=3,account=v.account,orderRef=ref,orderType="LMT",lmtPrice=100,action="BUY",totalQuantity=1,parentId=0),orderStatus=SimpleNamespace(status="PendingCancel",filled=0))
+        v.db.execute("INSERT INTO requests VALUES(?,?,?,0)",(rid,"open","pending"))
+        for r,action in (("cancel1","cancel"),("clear1","clear_pending")):
+            v.db.execute("INSERT INTO requests VALUES(?,?,?,0)",(r,action,"uncertain"))
+            v.db.execute("INSERT INTO request_targets VALUES(?,?)",(r,ref))
+        self.assertFalse(v.state([], [entry],"COHR")["can_open"])
+        v.infer_legacy_scopes([entry])
+        self.assertFalse(v.state([], [entry],"MES")["can_open"])
+        self.assertTrue(v.state([], [entry],"COHR")["can_open"])
+        self.assertTrue(v.state([], [entry],"MNQ")["can_open"])
+        self.assertEqual(v.db.execute("SELECT COUNT(*) FROM request_scopes WHERE symbol='MES'").fetchone()[0],3)
+        self.assertEqual(v.db.execute("SELECT state FROM requests WHERE id=?",(rid,)).fetchone()[0],"pending")
+        pos=SimpleNamespace(contract=contracts["MNQ"],position=1,avgCost=200)
+        self.assertTrue(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertIsNone(v.state([pos],[entry],"COHR")["position"])
+        self.assertEqual(len(v.state([pos],[entry],"COHR")["positions"]),1)
+        self.assertFalse(v.state([pos],[entry],"MNQ")["can_open"])
+        self.assertFalse(v.state([pos],[entry],"COHR")["can_clear"])
+        asyncio.run(v.set_settings({"multiple_trades":False}))
+        self.assertFalse(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertTrue(v.state([pos],[entry],"MNQ")["can_manage"])
+        asyncio.run(v.set_settings({"multiple_trades":True}))
+        self.assertTrue(v.state([pos],[entry],"COHR")["can_open"])
+        v.record("22222222-2222-2222-2222-222222222222","open","COHR")
+        self.assertFalse(v.state([],[],"COHR")["can_open"])
+        self.assertTrue(v.state([],[],"MNQ")["can_open"])
+        v.record("33333333-3333-3333-3333-333333333333","clear_pending","*")
+        self.assertFalse(v.state([],[],"MNQ")["can_open"])
+        with self.assertRaises(ValueError):asyncio.run(v.set_settings({"multiple_trades":1}))
