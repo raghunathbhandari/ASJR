@@ -33,3 +33,6 @@ Observed tick histogram and swing VP differ in coverage/method. Futures VP ancho
 
 ## Mobile access update (~22:13 UK)
 Tailscale installed on VPS and iPhone; authenticated same tailnet, both online. Private Serve HTTPS reverse proxy to loopback 8765 active. Initial iPhone browser showed Invalid host header. Fixed by opt-in exact hostname file outside Git (`mobile_https_host` in runtime root), exact HTTPS Origin checks for both POST endpoints, no wildcard/public listen. Operator must configure file and restart only OrderFlow. Mobile chart/watchlist/cellular validation pending. See runbook. No private tailnet address or auth URL committed.
+
+## Dec 5 — Standard chart UI
+Dec 5 mobile chart confirmed working. Operator requested full reload on ticker dropdown because prices appeared mismatched, faint ticker/timeframe watermark and uncluttered header. Commit e9a8ed7b implements shared URL state, confirmed selection then full page navigation, compact diagnostics, all live views. JS syntax and simulated navigation checks passed; actual browser verification pending. Pull and refresh only; no Gateway/BOT restart.

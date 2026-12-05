@@ -30,3 +30,6 @@ Operator screenshots/log excerpts (not independently queried by AI):
 7. Research strategy with historical replay and out-of-sample sessions; no order placement until separately designed and approved.
 
 Mobile security regression: `python -m unittest test_mobile_access -v` exercises actual ASGI host/origin gates without connecting to broker. Exact configured HTTPS hostname accepted; other hostnames/wildcards rejected, cross-origin/missing-origin writes rejected, existing loopback HTTP works, demo stays loopback-only. Operator test needed after deployment; do not claim mobile browser passed until verified.
+
+## Dec 5 — Standard chart UI
+Dec 5 UI: JavaScript syntax and simulated successful navigation/failed-selection rollback passed. Real browser tests pending: MES→COHR→MES fresh document and correct price/scale/profile, timeframe/view retained, no stale poll overwrite, watchlist add/retype, disabled ticker, watermark, diagnostics, phone sizing. Static changes do not require backend restart.
