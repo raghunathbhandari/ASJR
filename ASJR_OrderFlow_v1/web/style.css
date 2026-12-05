@@ -20,3 +20,31 @@
 .timeframe-control{display:inline-flex;align-items:center;gap:4px}.timeframe-control button{min-width:40px;padding:7px 10px;font-weight:500;font-variant-numeric:tabular-nums;color:#a4abb2;background:#181b1e;border:1px solid #353b41}.timeframe-control button[aria-pressed="true"]{background:#293c52;color:#e3ebf5;border-color:#577ba8}.timeframe-control button:hover{border-color:#75899e}.timeframe-control button:focus-visible{outline:2px solid #8eb9f1;outline-offset:2px}
 
 .future-check{display:flex;align-items:center;gap:8px;font-size:13px;color:#c4c8cc}.future-check input{accent-color:#577ba8;width:16px;height:16px}
+
+.standard-chart header{padding:8px 14px;gap:12px;justify-content:flex-start}
+.standard-chart header strong{font-size:16px}
+.standard-chart #status{margin-left:auto;font-size:11px;letter-spacing:.025em}
+.standard-chart .toolbar{padding:8px 14px;gap:8px}
+.standard-chart .metrics{padding:4px 14px 9px;gap:6px}
+.standard-chart .metrics div{padding:7px 9px;font-size:12px;min-width:0}
+.standard-chart .metrics strong{font-size:16px;margin-top:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.chart-versions{position:relative;z-index:5;font-size:12px}
+.chart-versions summary,.chart-diagnostics summary{cursor:pointer;color:#9da3aa;list-style-position:inside}
+.chart-versions nav{position:absolute;top:calc(100% + 8px);left:0;display:grid;gap:2px;min-width:150px;background:#181b1e;border:1px solid #41474d;border-radius:6px;padding:5px;box-shadow:0 5px 16px #0007}
+.chart-versions nav a{display:block;padding:7px 9px;white-space:nowrap;text-decoration:none}
+.chart-versions nav a:hover{background:#293c52}
+.chart-diagnostics{margin:0 14px 8px;font-size:12px;color:#9ba2aa}
+.chart-debug{display:grid;gap:4px;margin-top:8px}
+.chart-diagnostics #coverage{padding:6px 0}
+.standard-chart #error:empty{display:none}
+.standard-chart .legend{padding:8px 14px;gap:8px}
+@media(max-width:650px){
+ .standard-chart header{padding:7px 9px;gap:8px}
+ .standard-chart header strong{font-size:14px}
+ .standard-chart .toolbar{padding:6px 9px;gap:6px}
+ .standard-chart .metrics{padding:3px 9px 7px;gap:5px}
+ .standard-chart .metrics div{padding:6px;font-size:11px}
+ .standard-chart .metrics strong{font-size:14px}
+ .standard-chart .legend{padding:6px 9px}
+ .standard-chart #chartbox{height:clamp(340px,61vh,760px)}
+}

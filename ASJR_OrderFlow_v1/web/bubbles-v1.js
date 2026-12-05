@@ -1,6 +1,6 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen="",generation=0;
+let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen=ASJRView.initialSymbol,generation=0;
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
@@ -12,7 +12,7 @@ function boot(){
   grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
   timeScale:{timeVisible:true,secondsVisible:false,borderColor:"#303437",tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},
   localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
- series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
  el("fit").onclick=()=>chart.timeScale().fitContent();
  setInterval(draw,100);
 }
@@ -24,6 +24,7 @@ function draw(){
  const right=w-chart.priceScale("right").width(), bottom=h-chart.timeScale().height();
  if(right<=0||bottom<=0)return;
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
+ ASJRView.watermark(ctx,latest.symbol,latest.chart_tf||el("tf").value,right,bottom);
  const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
  const vpW=Math.min(190,right*.24), deltaW=Math.min(165,right*.22), colW=Math.max(vpW,deltaW);
  const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
@@ -67,7 +68,7 @@ function draw(){
  ctx.restore();
 }
 function paint(s){
- latest=s;
+ s.chart_tf=el("tf").value;latest=s;
  const sel=el("ticker"),before=sel.value;
  if([...sel.options].map(o=>o.value).join(",")!==s.watchlist.join(",")){
   sel.replaceChildren(...s.watchlist.map(v=>new Option(v,v)));
@@ -84,7 +85,7 @@ function paint(s){
  const vp=s.swing_profile||s.levels;
  el("poc").textContent=money(vp?.poc);el("va").textContent=money(vp?.vah)+" / "+money(vp?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
- if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min | Unfilled: "+s.missing_minutes+" min | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
@@ -116,23 +117,19 @@ function paint(s){
  draw();
 }
 async function refresh(){
- if(busy)return;busy=true;
+ if(busy||ASJRView.switching)return;busy=true;
  const token=generation;
  try{
   const q=new URLSearchParams({symbol:chosen,minutes:el("tf").value});
   let r=await fetch("/api/state?"+q,{cache:"no-store"});
-  if(r.status===400&&chosen){chosen="";r=await fetch("/api/state?minutes="+el("tf").value,{cache:"no-store"});}
   if(!r.ok)throw Error("HTTP "+r.status);
-  const s=await r.json();if(token===generation){chosen=s.symbol;paint(s);}
- }catch(e){el("status").textContent="WEB FEED OFFLINE";el("error").textContent=String(e);}
+  const s=await r.json();if(token===generation&&!ASJRView.switching){
+   if(chosen&&s.symbol!==chosen)throw Error("Unexpected chart ticker");
+   chosen=s.symbol;ASJRView.remember(chosen);paint(s);
+  }
+ }catch(e){if(token===generation&&!ASJRView.switching){el("status").textContent="WEB FEED OFFLINE";el("error").textContent=String(e);}}
  finally{busy=false;}
 }
-el("ticker").onchange=async()=>{
- const s=el("ticker").value;generation++;chosen=s;latest=null;
- if(series){series.setData([]);lines.forEach(l=>series.removePriceLine(l));lines=[];}
- try{const r=await fetch("/api/select",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol:s})});if(!r.ok)throw Error("Selection failed: "+r.status);}
- catch(e){el("error").textContent=String(e);}
- refresh();
-};
-el("tf").onchange=()=>{generation++;refresh();};
+el("ticker").onchange=()=>ASJRView.select(el("ticker").value,chosen,()=>{generation++;});
+el("tf").onchange=()=>{if(ASJRView.switching)return;generation++;ASJRView.remember(chosen);refresh();};
 boot();refresh();setInterval(refresh,1000);

@@ -31,10 +31,8 @@
    render(data);
    generation++;
    if(!("enabled" in payload)){
-    chosen=data.selected;latest=null;
-    if(series){series.setData([]);lines.forEach(l=>series.removePriceLine(l));lines=[];}
-    overlay.getContext("2d").clearRect(0,0,overlay.width,overlay.height);
-    input.value="";by("isFuture").checked=false;
+    ASJRView.reload(data.selected);
+    return;
    }
    const sel=by("ticker");sel.replaceChildren(...data.watchlist.map(v=>new Option(v,v)));sel.value=chosen||data.selected;
    refresh();message.textContent="Saved";
