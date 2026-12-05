@@ -16,7 +16,7 @@ const ASJRTradeAmounts=(()=>{
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
 (()=>{
  const by=id=>document.getElementById(id),layer=by("tradeLayer");
- let state=null,draft=null,kind="LIMIT",busy=false,polling=false,drag=null,version=0;
+ let state=null,draft=null,kind="LIMIT",busy=false,polling=false,drag=null,version=0,preview=false;
  const nodes=new Map();
  const colors={TP:"#72b6a7",SL:"#ff7584",ENTRY:"#82b5f0",POSITION:"#82b5f0",CLOSE:"#d1b879",OTHER:"#92999e"};
  const symbol=ASJRView.initialSymbol,isFuture=symbol!=="COHR";
@@ -62,8 +62,10 @@ const ASJRTradeAmounts=(()=>{
  const mark=()=>shown()?latest.bars.at(-1)?.close:null;
  const number=p=>Number(p).toFixed(2);
  const pending=o=>["PendingSubmit","ApiPending","PendingCancel"].includes(o.status);
+ const previewAllowed=()=>!!(state?.connected&&shown()&&(state.can_open||state.can_clear)&&!state.position);
+ const draftAllowed=()=>preview?previewAllowed():!!(state?.connected&&shown()&&state.can_open);
  function control(){
-  const can=!!(state?.connected&&shown()&&state.can_open&&!busy&&!draft&&!selecting);
+  const can=!!(draftAllowed()&&!busy&&!draft&&!selecting);
   by("buyTrade").disabled=by("sellTrade").disabled=!can;
   by("tradeQty").disabled=!!draft||busy||selecting;
   picker.disabled=busy||!!drag||selecting;
@@ -71,10 +73,15 @@ const ASJRTradeAmounts=(()=>{
   by("limitType").setAttribute("aria-pressed",String(kind==="LIMIT"));
   by("marketType").setAttribute("aria-pressed",String(kind==="MARKET"));
   by("confirmTrade").hidden=by("discardTrade").hidden=!draft;
-  by("confirmTrade").disabled=busy||selecting||!state?.can_open||!shown();
+  by("confirmTrade").disabled=busy||selecting||!(draft?.preview?previewAllowed():state?.can_open&&shown());
+  by("confirmTrade").textContent=draft?.preview?"Test OK":"OK";
+  by("testDraft").disabled=busy||!!draft||selecting||!previewAllowed();
+  by("testDraft").setAttribute("aria-pressed",String(preview));
+  by("testDraft").textContent="Test draft: "+(preview?"ON":"OFF");
+  by("openOrders").textContent="Open Orders ("+(state?.connected?state.orders.length:"—")+")";
   by("discardTrade").disabled=busy;
   by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
-  if(!busy)by("tradeStatus").textContent=state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable");
+  if(!busy)by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":"")+(state?.message|| (state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
  }
  function pnl(){
   const p=state?.position,m=mark(),out=by("tradePnl");
@@ -85,20 +92,28 @@ const ASJRTradeAmounts=(()=>{
   out.textContent=signed(dollars)+" USD · "+signed(points)+" pt · "+signed(points/step,0)+" ticks"+(latest.age==null||latest.age>30?" (stale)":"");
   out.style.color=dollars>=0?"#72b6a7":"#ff7584";
  }
+ const ordersDialog=by("ordersDialog");
+ by("openOrders").onclick=()=>{list();if(!ordersDialog.open)ordersDialog.showModal();};
+ by("closeOrders").onclick=by("closeOrdersBottom").onclick=()=>ordersDialog.close();
+ by("testDraft").onclick=()=>{if(!busy&&!draft&&previewAllowed()){preview=!preview;by("tradeError").textContent="";control();}};
  function list(){
   const box=by("tradeOrders");box.replaceChildren();
+  by("ordersSummary").textContent=state?.connected?(state.message||"Broker snapshot · pilot orders"):"Broker unavailable — order status unknown";
   if(!state?.connected)return;
+  const row=(label,action)=>{
+   const r=document.createElement("div");r.className="order-row";
+   const t=document.createElement("span");t.textContent=label;r.append(t);box.append(r);
+   if(action){const b=document.createElement("button");b.textContent=action.label;b.disabled=busy;b.onclick=action.click;r.append(b);}
+   return t;
+  };
   if(state.position){
-   const p=state.position,t=document.createElement("span");t.textContent=p.contract+" "+p.side+" "+Math.abs(p.quantity)+" @ "+number(p.entry);box.append(t);
-   if(state.can_manage&&p.conId===state.conId){
-    const b=document.createElement("button");b.textContent="× Close position";b.disabled=busy;b.onclick=()=>confirmAction({close:true});box.append(b);
-   }
+   const p=state.position;
+   row("POSITION · "+p.contract+" "+p.side+" "+Math.abs(p.quantity)+" @ "+number(p.entry),state.can_manage&&p.conId===state.conId?{label:"× Close position",click:()=>confirmAction({close:true})}:null);
   }
+  if(!state.orders.length)row("No open pilot orders reported.");
   for(const o of state.orders){
-   const t=document.createElement("span");t.textContent=o.contract+" "+o.role+" "+o.side+" "+o.quantity+" "+(o.price==null?o.kind:number(o.price))+" · "+o.status+(o.owned?"":" · external");if(pending(o))t.style.color="#d1b879";box.append(t);
-   if(state.can_manage&&o.conId===state.conId&&o.cancellable){
-    const b=document.createElement("button");b.textContent="× "+o.role;b.disabled=busy;b.onclick=()=>confirmAction({order:o.id});box.append(b);
-   }
+   const t=row(o.contract+" · "+o.role+" "+o.side+" "+o.quantity+" @ "+(o.price==null?o.kind:number(o.price))+" · "+o.status+" · Filled "+o.filled+(o.owned?"":" · external")+(o.status==="PendingCancel"?" · Chart hidden; awaiting broker":""),state.can_manage&&o.conId===state.conId&&o.cancellable?{label:"× Cancel "+o.role,click:()=>confirmAction({order:o.id})}:null);
+   if(pending(o))t.style.color="#d1b879";
   }
  }
  async function poll(){
@@ -107,8 +122,8 @@ const ASJRTradeAmounts=(()=>{
   try{
    const r=await fetch("/api/visual/state?symbol="+encodeURIComponent(symbol),{cache:"no-store"});if(!r.ok)throw Error("Trading API "+r.status);
    const next=await r.json();
-   if(token===version&&!busy&&!drag){state=next;if(draft&&(!state.can_open||state.conId!==draft.conId))draft=null;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
-  }catch(e){if(token===version&&!busy&&!drag){state=null;draft=null;by("tradeError").textContent=String(e);control();list();}}
+   if(token===version&&!busy&&!drag){state=next;if(draft&&(!(draft.preview?previewAllowed():state.can_open)||state.conId!==draft.conId))draft=null;if(preview&&!previewAllowed())preview=false;if(state.connected&&!state.uncertain&&by("tradeError").textContent.includes("Broker acknowledgement uncertain"))by("tradeError").textContent="";control();list();}
+  }catch(e){if(token===version&&!busy&&!drag){state=null;draft=null;preview=false;by("tradeError").textContent=String(e);control();list();}}
   finally{polling=false;}
  }
  async function send(payload){
@@ -147,9 +162,9 @@ const ASJRTradeAmounts=(()=>{
  }
  function start(side){
   const m=mark(),n=Number(by("tradeQty").value);
-  if(!state?.can_open||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100)return;
+  if(!draftAllowed()||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100)return;
   const entry=snap(m),sign=side==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
-  draft={side,kind,quantity:n,conId:state.conId,entry,tp:snap(entry+sign*offset),sl:snap(entry-sign*offset)};
+  draft={side,kind,preview,quantity:n,conId:state.conId,entry,tp:snap(entry+sign*offset),sl:snap(entry-sign*offset)};
   by("tradeError").textContent="";control();
  }
  by("limitType").onclick=()=>{kind="LIMIT";control();};
@@ -162,6 +177,11 @@ const ASJRTradeAmounts=(()=>{
   if(!(d.side==="BUY"?d.sl<d.entry&&d.entry<d.tp:d.tp<d.entry&&d.entry<d.sl)){
    by("tradeError").textContent="TP and SL must be on correct sides of entry";return;
   }
+  if(d.preview){
+   if(!previewAllowed())return;
+   draft=null;control();draw();window.alert("Test draft validated. No order was sent to IBKR.");return;
+  }
+  if(!state?.can_open)return;
   send({action:"open",side:d.side,kind:d.kind,quantity:d.quantity,entry:d.entry,tp:d.tp,sl:d.sl});
  };
  function linePrice(row){
@@ -196,11 +216,11 @@ const ASJRTradeAmounts=(()=>{
  }
  function entries(){
   if(!shown())return [];
-  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":""):k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,field:k,editable:true}));
+  if(draft)return ["tp","entry","sl"].map(k=>({key:"draft-"+k,role:k.toUpperCase(),price:draft[k],title:k==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":""):k.toUpperCase(),side:k==="entry"?draft.side:draft.side==="BUY"?"SELL":"BUY",quantity:draft.quantity,draft:true,preview:draft.preview,field:k,editable:true}));
   const p=state.position,rows=[];
   if(p&&p.conId===state.conId)rows.push({key:"position",role:"POSITION",price:p.entry,title:p.side,side:p.side,quantity:Math.abs(p.quantity),remove:state.can_manage,close:true});
   for(const o of state.orders){
-   if(o.conId!==state.conId||o.price==null)continue;
+   if(o.conId!==state.conId||o.price==null||o.status==="PendingCancel")continue;
    const editable=state.can_manage&&o.editable&&(o.role==="ENTRY"?!p:["TP","SL"].includes(o.role));
    const removable=state.can_manage&&o.cancellable;
    rows.push({key:"order-"+o.client+"-"+o.id,role:o.role,price:o.price,title:o.role==="ENTRY"?o.side+" LIMIT":o.role,side:o.side,quantity:Math.max(0,o.quantity-o.filled),owned:o.owned,editable,remove:removable,order:o.id,pending:pending(o)});
@@ -247,9 +267,9 @@ const ASJRTradeAmounts=(()=>{
    const value=drag?.row.key===row.key?drag.price:row.price,y=series.priceToCoordinate(value);
    n.line.style.display=y==null||y<5||y>bottom-5?"none":"flex";
    n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#d1b879":colors[row.role]||colors.OTHER);
-   n.line.className="trade-line"+(row.draft?" draft":row.close?" position":"");
+   n.line.className="trade-line"+(row.draft?" draft"+(row.preview?" preview":""):row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
-   n.label.textContent=row.title+": "+(["ENTRY","POSITION"].includes(row.role)?row.quantity+" - ":"")+number(value);
+   n.label.textContent=(row.preview?"TEST · ":"")+row.title+": "+(["ENTRY","POSITION"].includes(row.role)?row.quantity+" - ":"")+number(value);
    const a=lineAmount(row,rows);
    n.amount.hidden=!a;
    n.amount.textContent=a?" | "+a.text:"";

@@ -24,3 +24,13 @@
 .trade-line .trade-amount{font-weight:700}
 
 #visualTicker{background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:4px;padding:6px;font:inherit}
+
+#ordersDialog{box-sizing:border-box;width:min(580px,calc(100vw - 24px));max-height:85vh;overflow:auto;background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:8px;padding:16px}
+#ordersDialog::backdrop{background:rgba(0,0,0,.65)}
+.orders-head,.orders-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#ordersSummary,.orders-note{font-size:12px;color:#d1b879;line-height:1.5}
+#tradeOrders{display:grid;gap:8px;padding:0;margin:12px 0}
+.order-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;background:#202428;border:1px solid #34393d;padding:10px;border-radius:5px;color:#d5d9dc;font-size:12px}
+.order-row span{flex:1;min-width:150px;overflow-wrap:anywhere;line-height:1.5}
+#testDraft[aria-pressed=true]{color:#f4d58c;border-color:#a38a51;background:#39301f}
+.trade-line.draft.preview .trade-handle{border-style:dashed}
