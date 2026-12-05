@@ -71,3 +71,7 @@ class MobileAccessTest(unittest.TestCase):
         with self.assertRaises(ValueError):self.app()
         self.config.write_text(HOST,encoding="ascii")
         self.check(self.app(demo=True),HOST,400)
+
+    def test_activity_private_host(self):
+        self.check(self.app(),"localhost:8765",200,path="/api/visual/activity")
+        self.check(self.app(),HOST,400,path="/api/visual/activity")

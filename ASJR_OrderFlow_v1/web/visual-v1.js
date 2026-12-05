@@ -19,12 +19,59 @@ const ASJRTradeAmounts=(()=>{
  let state=null,draft=null,kind=null,busy=false,polling=false,drag=null,version=0,preview=false;
  const nodes=new Map();
  let side=null,lastSnapshot="",lastPollError="",activity=[];
+ const logTabs=["trade","backfill","ibkr","server","health"];
+ const serverLogs=Object.fromEntries(logTabs.slice(1).map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null}]));
+ let activeLog="trade",logVersion=0,logController=null;
+ const ukLogTime=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
+ function selectedLog(){
+  if(activeLog==="trade")return activity.join("\n");
+  return serverLogs[activeLog].rows.join("\n");
+ }
+ function renderLog(){
+  const out=by("activityLog"),text=selectedLog();
+  if(out.textContent!==text){const follow=out.scrollHeight-out.scrollTop-out.clientHeight<24;out.textContent=text;if(follow)out.scrollTop=out.scrollHeight;}
+  const s=activeLog==="trade"?null:serverLogs[activeLog];
+  let status=s?s.status:"Browser trade history · records even when tab hidden";
+  if(s?.health){const h=s.health;status+=" | Collector: "+h.connection+" | Streams: "+(h.active.join(", ")||"none")+" | Paper: "+(h.paper_connected?"connected":"not connected")+" | Uptime: "+Math.floor(h.uptime_seconds/60)+"m";}
+  if(by("activityStatus").textContent!==status)by("activityStatus").textContent=status;
+ }
  const log=(event,detail="")=>{
-  const time=new Date().toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
   const safe=String(detail).replace(/[\r\n]+/g," ").slice(0,900);
-  activity.push(time+" | "+symbol+" | "+event+(safe?" | "+safe:""));if(activity.length>180)activity.shift();
-  const out=by("activityLog");out.textContent=activity.join("\n");out.scrollTop=out.scrollHeight;
+  activity.push(ukLogTime(Date.now())+" | "+symbol+" | "+event+(safe?" | "+safe:""));
+  if(activity.length>180)activity.shift();
+  if(activeLog==="trade")renderLog();
  };
+ async function fetchLog(){
+  if(activeLog==="trade"||document.hidden||logController)return;
+  const tab=activeLog,s=serverLogs[tab],token=logVersion,controller=new AbortController();
+  logController=controller;
+  try{
+   const query=new URLSearchParams({tab,stream:s.stream,after:String(s.cursor)});
+   const r=await fetch("/api/visual/activity?"+query,{cache:"no-store",signal:controller.signal});
+   if(!r.ok)throw Error("HTTP "+r.status);
+   const d=await r.json();
+   if(token!==logVersion||tab!==activeLog)return;
+   if(d.reset&&s.stream)s.rows.push(ukLogTime(Date.now())+" | SYSTEM | Server restarted · new log stream");
+   if(d.truncated)s.rows.push(ukLogTime(Date.now())+" | SYSTEM | Older events expired from server buffer");
+   for(const e of d.events||[]){
+    let detail=e.detail;
+    detail=detail.replace(/start=(\d{10})/g,(_,v)=>"window="+ukLogTime(Number(v)*1000));
+    s.rows.push(ukLogTime(e.ts*1000)+" | "+e.symbol+" | "+e.event+" | "+detail);
+   }
+   s.rows=s.rows.slice(-300);s.stream=d.stream;s.cursor=d.cursor;s.health=d.health||null;
+   s.status="Updated "+ukLogTime(Date.now())+" · bounded server events";
+   renderLog();
+  }catch(e){if(token===logVersion&&e.name!=="AbortError"){s.status="Log unavailable · "+String(e);renderLog();}}
+  finally{if(logController===controller)logController=null;}
+ }
+ function chooseLog(tab){
+  if(!logTabs.includes(tab)||tab===activeLog)return;
+  logVersion++;if(logController){logController.abort();logController=null;}
+  activeLog=tab;
+  for(const b of document.querySelectorAll("[data-log-tab]")){const chosen=b.dataset.logTab===tab;b.setAttribute("aria-selected",String(chosen));b.tabIndex=chosen?0:-1;}
+  by("activityTabPanel").setAttribute("aria-labelledby","logTab-"+tab);
+  renderLog();by("activityLog").scrollTop=by("activityLog").scrollHeight;fetchLog();
+ }
  const stateSummary=s=>s?JSON.stringify({connected:s.connected,contract:s.contract,can_open:s.can_open,can_clear:s.can_clear,uncertain:s.uncertain,pending:s.pending,message:s.message,position:s.position?{contract:s.position.contract,side:s.position.side,quantity:s.position.quantity}:null,orders:(s.orders||[]).map(o=>({id:o.id,contract:o.contract,role:o.role,status:o.status,quantity:o.quantity,filled:o.filled,price:o.price})),completed:(s.reconciliation?.broker_completed||[]).map(o=>({status:o.status,filled:o.filled,ref:o.ref}))}):"Unavailable";
  function noteState(s){const summary=stateSummary(s);if(summary!==lastSnapshot){lastSnapshot=summary;log("BROKER STATE",summary);}}
  function reportError(msg){by("tradeError").textContent=msg;log("ERROR",msg);}
@@ -39,8 +86,27 @@ const ASJRTradeAmounts=(()=>{
  picker.value=symbol;by("paperTag").textContent="PAPER · "+symbol;
  let selecting=false;
  log("PAGE","Visual Trading V1 · paper · draft UI ready when chart price available");
- by("clearActivity").onclick=()=>{activity=[];log("LOG","Cleared browser activity history");};
- by("copyActivity").onclick=async()=>{log("CLICK","Copy log");try{await navigator.clipboard.writeText(activity.join("\n"));log("LOG","Copied");}catch(e){reportError("Clipboard unavailable; select log text to copy");}};
+ document.querySelectorAll("[data-log-tab]").forEach(b=>{
+  b.addEventListener("click",()=>chooseLog(b.dataset.logTab));
+  b.addEventListener("keydown",e=>{
+   if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();
+   const i=logTabs.indexOf(activeLog),next=e.key==="Home"?0:e.key==="End"?logTabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+logTabs.length)%logTabs.length;
+   chooseLog(logTabs[next]);by("logTab-"+logTabs[next]).focus();
+  });
+ });
+ by("clearActivity").onclick=()=>{
+  if(activeLog==="trade"){activity=[];log("LOG","Cleared browser trade history");}
+  else{serverLogs[activeLog].rows=[];renderLog();}
+ };
+ by("copyActivity").onclick=async()=>{
+  try{await navigator.clipboard.writeText(selectedLog());}
+  catch(e){by("activityStatus").textContent="Clipboard unavailable; select log text to copy";}
+ };
+ document.addEventListener("visibilitychange",()=>{
+  if(document.hidden&&logController){logVersion++;logController.abort();logController=null;}
+  else if(!document.hidden)fetchLog();
+ });
+ setInterval(fetchLog,5000);
  document.querySelectorAll("[data-tf]").forEach(b=>b.addEventListener("click",()=>log("CLICK","Timeframe "+b.textContent)));
  by("fit").addEventListener("click",()=>log("CLICK","Fit chart"));
  const post=async(path,payload)=>{

@@ -456,9 +456,12 @@ class VisualTrading:
                 self.db.execute("INSERT INTO requests VALUES(?,?,?,?)",(rid,action,"sending",time.time()))
                 self.db.execute("INSERT INTO request_scopes VALUES(?,?)",(rid,symbol))
         except sqlite3.IntegrityError:raise ValueError("Duplicate request; inspect broker state")
+        LOG.info("Paper request %s %s sending",action,symbol)
 
     def finish(self,rid,state):
         self.db.execute("UPDATE requests SET state=? WHERE id=?",(state,rid));self.db.commit()
+        info=self.db.execute("SELECT r.action,s.symbol FROM requests r LEFT JOIN request_scopes s ON r.id=s.id WHERE r.id=?",(rid,)).fetchone()
+        if info:LOG.info("Paper request %s %s %s",info[0],info[1] or "*",state)
 
     def targets(self,rid,trades):
         self.db.executemany("INSERT OR IGNORE INTO request_targets VALUES(?,?)",

@@ -344,6 +344,7 @@ class Collector:
             rng=random.Random(42)
             prices={}
             self.state="DEMO"
+            LOG.info("Collector DEMO")
             while True:
                 self.reload()
                 for s in self.desired():
@@ -359,6 +360,7 @@ class Collector:
             gap_task=None
             try:
                 self.state="CONNECTING"
+                LOG.info("Collector CONNECTING")
                 self.ib=IB()
                 self.ib.pendingTickersEvent += self.on_ticks
                 self.ib.errorEvent += self.on_error
@@ -366,6 +368,7 @@ class Collector:
                     int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
                     timeout=10,readonly=True)
                 self.state="CONNECTED"
+                LOG.info("Collector CONNECTED")
                 self.connection_error=""
                 self.ib.reqMarketDataType(1)
                 if self.gapfill:
@@ -376,6 +379,7 @@ class Collector:
                     self.db.commit()
                     await asyncio.sleep(.5)
                 self.state="DISCONNECTED"
+                LOG.info("Collector DISCONNECTED")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

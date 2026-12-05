@@ -137,7 +137,7 @@ class TickBackfill:
                         (symbol,flow.day,ts,flow.bin_cents,flow.big_size,json.dumps(payload,separators=(",",":"))))
                 self.db.execute("INSERT INTO gap_tick_built VALUES(?,?,?,?,?)",key)
             self.cache.pop((symbol,flow.day,flow.bin_cents,flow.big_size),None)
-            LOG.info("TICKFILL | %s | window complete, recovered_minutes=%d",symbol,len(mins))
+            LOG.info("TICKFILL | %s | window complete, recovered_minutes=%d, day=%s, start=%d",symbol,len(mins),flow.day,start)
 
     def ready(self,symbol,flow):
         key=(symbol,flow.day,flow.bin_cents,flow.big_size)
@@ -162,6 +162,7 @@ class TickBackfill:
         if not (futures or historical) and day!=day_et(time.time()):
             return
         try:
+            if cursor==start:LOG.info("TICKFILL | %s | %s window start day=%s start=%d",symbol,kind,day,start)
             page=await asyncio.wait_for(ib.reqHistoricalTicksAsync(
                 contract,datetime.fromtimestamp(cursor,timezone.utc),"",PAGE,kind,False,False),45)
             if not self.save_page(job,page):

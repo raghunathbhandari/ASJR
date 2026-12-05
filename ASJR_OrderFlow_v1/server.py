@@ -12,6 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
 from visual_trading import VisualTrading
+from activity_events import ActivityEvents,TABS
+import time
 
 def mobile_host(runtime, demo):
     # Keep the private hostname in operator-owned runtime, not the Git tree.
@@ -43,10 +45,14 @@ def require_browser_json(request, https_host):
 
 def make_app(watchlist, runtime, demo):
     https_host=mobile_host(runtime,demo)
+    events=ActivityEvents()
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
         asyncio.set_event_loop(asyncio.get_running_loop())
+        logger=logging.getLogger("orderflow")
+        logger.addHandler(events)
+        events.add("server","SYSTEM","START","Private dashboard started")
         c=Collector(watchlist,runtime,demo)
         app.state.collector=c
         app.state.visual=VisualTrading(c,runtime,demo)
@@ -59,6 +65,7 @@ def make_app(watchlist, runtime, demo):
                 await task
             app.state.visual.close()
             c.close()
+            logger.removeHandler(events)
 
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"]+([https_host] if https_host else []),www_redirect=False)
@@ -117,6 +124,22 @@ def make_app(watchlist, runtime, demo):
             logging.getLogger("orderflow").exception("Watchlist write failed")
             raise HTTPException(500,"Could not save watchlist")
         return c.watchlist_state()
+
+    @app.get("/api/visual/activity")
+    async def visual_activity(request:Request,tab:str="backfill",stream:str="",after:int=0):
+        if tab not in TABS or after<0 or len(stream)>64:
+            raise HTTPException(400,"Invalid activity cursor or tab")
+        result=events.read(tab,stream,after)
+        if tab=="health":
+            c=request.app.state.collector
+            visual=getattr(request.app.state,"visual",None)
+            ib=getattr(visual,"ib",None)
+            result["health"]=dict(connection=str(getattr(c,"state","UNKNOWN")),
+                selected=str(getattr(c,"selected","")),active=list(getattr(c,"active",{})),
+                desired=c.desired(),demo=bool(getattr(c,"demo",demo)),
+                paper_connected=bool(ib and ib.isConnected() and getattr(visual,"account",None)),
+                uptime_seconds=int(time.monotonic()-events.started))
+        return result
 
     @app.get("/api/visual/state")
     async def visual_state(request:Request,symbol:str="MES"):

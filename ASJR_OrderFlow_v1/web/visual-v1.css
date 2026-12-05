@@ -64,3 +64,6 @@
 @media(max-width:650px){#tradeLayer .trade-line .trade-handle,#tradeLayer .trade-line .trade-remove{font-size:11px}#tradeLayer .trade-line .trade-handle{padding:4px 6px}}
 
 #settingsDialog{box-sizing:border-box;width:min(480px,calc(100vw - 24px));background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:8px;padding:16px}#settingsDialog::backdrop{background:#000a}#settingsDialog p{font-size:12px;line-height:1.5;color:#b6c0c8}.settings-toggle{display:flex;align-items:center;gap:8px;margin:18px 0;font-weight:600}.settings-toggle input{accent-color:#72b6a7;width:18px;height:18px}
+
+/* Only the selected activity category is displayed. */
+.activity-tabs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0 4px}.activity-tabs button{font-size:11px;padding:6px 10px;color:#a4abb2}.activity-tabs button[aria-selected=true]{border-color:#d1b879;color:#e8d6a8;background:#292820}#activityStatus{font-size:11px;color:#9ba2aa;margin:6px 0;overflow-wrap:anywhere}.activity-tabs button:focus-visible{outline:2px solid #d1b879}
