@@ -1,0 +1,21 @@
+.visual-v1 .ticker-control{display:none}
+.visual-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px;border-top:1px solid #303437}
+.visual-controls .paper-tag{font-weight:700;font-size:11px;color:#d1b879;white-space:nowrap}
+.visual-types{display:flex;gap:3px}.visual-types button[aria-pressed=true]{background:#293c52;border-color:#577ba8}
+.visual-controls input{width:56px;background:#181b1e;color:#ddd;border:1px solid #41474d;border-radius:4px;padding:6px;font:inherit}
+.visual-controls .buy{background:#174c36;color:#b3ffdb;border-color:#387d5b;font-weight:700}
+.visual-controls .sell{background:#512b33;color:#ffd1d6;border-color:#90515c;font-weight:700}
+#confirmTrade{background:#293c52;color:#e5efff;border-color:#577ba8}
+.visual-controls button:disabled{opacity:.4;cursor:default}
+#tradePnl{font-weight:600;font-variant-numeric:tabular-nums}#tradeStatus{font-size:11px;color:#d1b879}
+#tradeLayer{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.trade-line{position:absolute;left:0;display:flex;align-items:center;justify-content:center;border-top:1px dashed var(--line);height:0;pointer-events:none}
+.trade-line .trade-handle{pointer-events:auto;touch-action:none;cursor:ns-resize;background:#181b1e;border:1px solid var(--line);color:var(--line);padding:3px 7px;font:600 11px system-ui;white-space:nowrap;transform:translateY(-50%);border-radius:4px}
+.trade-line .trade-handle.fixed{cursor:default}
+.trade-line .trade-remove{pointer-events:auto;touch-action:manipulation;background:#181b1e;color:var(--line);border:1px solid var(--line);padding:3px 8px;transform:translateY(-50%);font:600 12px system-ui;border-radius:4px}
+.trade-line.draft{border-top-style:solid}.trade-line.position{border-top-style:solid}
+#tradeOrders{display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px;font-size:11px;color:#9ba2aa}
+#tradeOrders button{font-size:11px;padding:4px 6px}
+#tradeError{margin:0;padding:4px 14px;color:#e39898;font-size:12px;white-space:pre-wrap}
+#tradeError:empty{display:none}
+@media(max-width:650px){.visual-controls{padding:6px 9px;gap:5px}.visual-controls button{padding:7px 8px;font-size:12px}.trade-line .trade-handle{font-size:10px;padding:4px 6px}.trade-line .trade-remove{padding:4px 10px}}

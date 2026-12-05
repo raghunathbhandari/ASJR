@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
+from visual_trading import VisualTrading
 
 def mobile_host(runtime, demo):
     # Keep the private hostname in operator-owned runtime, not the Git tree.
@@ -48,6 +49,7 @@ def make_app(watchlist, runtime, demo):
         asyncio.set_event_loop(asyncio.get_running_loop())
         c=Collector(watchlist,runtime,demo)
         app.state.collector=c
+        app.state.visual=VisualTrading(c,runtime,demo)
         task=asyncio.create_task(c.run())
         try:
             yield
@@ -55,6 +57,7 @@ def make_app(watchlist, runtime, demo):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+            app.state.visual.close()
             c.close()
 
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
@@ -114,6 +117,21 @@ def make_app(watchlist, runtime, demo):
             logging.getLogger("orderflow").exception("Watchlist write failed")
             raise HTTPException(500,"Could not save watchlist")
         return c.watchlist_state()
+
+    @app.get("/api/visual/state")
+    async def visual_state(request:Request):
+        return await request.app.state.visual.get()
+
+    @app.post("/api/visual/order")
+    async def visual_order(request:Request):
+        require_browser_json(request,https_host)
+        try:
+            return await request.app.state.visual.command(await request.json())
+        except ValueError as exc:
+            raise HTTPException(409,str(exc))
+        except Exception:
+            logging.getLogger("orderflow.visual").exception("Manual request failed; inspect broker state")
+            raise HTTPException(503,"Broker request uncertain; inspect IBKR before retrying")
 
     return app
 

@@ -42,3 +42,6 @@ Private browser: SSH tunnel `ssh -N -o ExitOnForwardFailure=yes -L 8765:127.0.0.
 See handoff for known gaps and next actions. Never infer full data coverage from chart continuity.
 
 Mobile: Tailscale Serve private HTTPS may proxy to live loopback 8765. Configure one exact hostname in the private runtime file `mobile_https_host`; see VPS guide. SSH access stays supported. Never enable Funnel/public access.
+
+## Visual Trading V1 (separate paper pilot)
+[Specification and acceptance checklist](docs/10_VISUAL_TRADING_V1.md). Existing charts remain read-only; separate Charts menu link /static/visual-v1.html enables manual MES paper requests via dedicated client 185. No live execution. Requires paper Gateway API write permission and acceptance testing.

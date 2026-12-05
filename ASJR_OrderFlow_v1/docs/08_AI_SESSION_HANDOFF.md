@@ -36,3 +36,6 @@ Tailscale installed on VPS and iPhone; authenticated same tailnet, both online. 
 
 ## Dec 5 — Standard chart UI
 Dec 5 mobile chart confirmed working. Operator requested full reload on ticker dropdown because prices appeared mismatched, faint ticker/timeframe watermark and uncluttered header. Commit e9a8ed7b implements shared URL state, confirmed selection then full page navigation, compact diagnostics, all live views. JS syntax and simulated navigation checks passed; actual browser verification pending. Pull and refresh only; no Gateway/BOT restart.
+
+## Dec 5 — Visual Trading V1
+User confirmed MES manual order UI (LIMIT/MARKET, BUY/SELL, default 1 adjustable, TP/SL 10 points, drag, individual cancel, one-click close, GTC resting, USD/points/ticks, existing positions). Separate page shares current chart. Prior read-only rule still applies to data client and old pages; separate paper execution client 185 now added. LIVE not enabled until successful paper tests. Read docs/10_VISUAL_TRADING_V1.md; broker/browser acceptance pending, no order sent by development. Discord-only deployment preferred.

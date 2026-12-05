@@ -1,0 +1,263 @@
+"""Dedicated, manually controlled MES paper execution client. No strategy filters."""
+import asyncio
+import copy
+import logging
+import math
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from ib_insync import IB, Order
+
+LOG=logging.getLogger("orderflow.visual")
+CLIENT=185
+PREFIX="ASJRVT:"
+TERMINAL={"Filled","Cancelled","ApiCancelled"}
+WORKING={"Submitted","PreSubmitted"}
+
+def is_mes(c):
+    return c.secType=="FUT" and c.symbol=="MES" and c.currency=="USD"
+
+def tick(value):
+    if type(value) not in (float,int) or not math.isfinite(value) or not 0<value<1e7 or abs(value*4-round(value*4))>1e-7:
+        raise ValueError("MES prices must be positive 0.25-point ticks")
+    return round(value*4)/4
+
+def qty(value):
+    if type(value) is not int or not 1<=value<=100:
+        raise ValueError("Enter a whole quantity from 1 to 100")
+    return value
+
+def levels(side,entry,tp,sl):
+    entry,tp,sl=map(tick,(entry,tp,sl))
+    if side not in ("BUY","SELL") or not (sl<entry<tp if side=="BUY" else tp<entry<sl):
+        raise ValueError("TP and SL must be on correct sides of entry")
+    return entry,tp,sl
+
+def bracket(ids,account,ref,side,kind,n,entry,tp,sl):
+    entry,tp,sl=levels(side,entry,tp,sl)
+    qty(n)
+    if kind not in ("LIMIT","MARKET"):raise ValueError("Choose LIMIT or MARKET")
+    a,b,c=ids
+    opposite="SELL" if side=="BUY" else "BUY"
+    common=dict(account=account,totalQuantity=n,outsideRth=True)
+    return [
+      Order(orderId=a,action=side,orderType="LMT" if kind=="LIMIT" else "MKT",
+            tif="GTC" if kind=="LIMIT" else "DAY",transmit=False,orderRef=ref+":ENTRY",
+            **({"lmtPrice":entry} if kind=="LIMIT" else {}),**common),
+      Order(orderId=b,action=opposite,orderType="LMT",lmtPrice=tp,parentId=a,
+            tif="GTC",transmit=False,orderRef=ref+":TP",**common),
+      Order(orderId=c,action=opposite,orderType="STP",auxPrice=sl,parentId=a,
+            tif="GTC",transmit=True,orderRef=ref+":SL",**common)]
+
+def owned(t):
+    return t.order.clientId==CLIENT and (t.order.orderRef or "").startswith(PREFIX)
+
+def key(t):return (t.order.clientId,t.order.orderId)
+
+def role(t,p):
+    o=t.order
+    if owned(t):return o.orderRef.rsplit(":",1)[-1]
+    if p and o.action==("SELL" if p.position>0 else "BUY"):
+        return {"LMT":"TP","STP":"SL"}.get(o.orderType,"OTHER")
+    return "ENTRY" if not p and not o.parentId else "OTHER"
+
+def order_info(t,p):
+    o=t.order
+    price=o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
+    return dict(id=o.orderId,client=o.clientId,conId=t.contract.conId,contract=t.contract.localSymbol,
+                role=role(t,p),side=o.action,kind=o.orderType,quantity=float(o.totalQuantity),
+                filled=float(t.orderStatus.filled),status=t.orderStatus.status,
+                price=price if price is not None and math.isfinite(price) and 0<price<1e7 else None,
+                owned=owned(t),editable=owned(t) and t.orderStatus.status in WORKING)
+
+class VisualTrading:
+    def __init__(self,collector,runtime,demo=False):
+        self.collector=collector
+        self.enabled=not demo and os.getenv("OF_TRADE_MODE","PAPER").upper()=="PAPER"
+        self.ib=None
+        self.account=None
+        self.lock=asyncio.Lock()
+        self.last_connect=-1e9
+        self.db=None
+        if self.enabled:
+            self.db=sqlite3.connect(Path(runtime)/"visual_requests.sqlite")
+            self.db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, action TEXT, state TEXT, ts REAL)")
+            self.db.commit()
+
+    def close(self):
+        if self.ib:self.ib.disconnect()
+        if self.db:self.db.close()
+
+    def chart_contract(self):
+        info=self.collector.future_fill.info("MES") if self.collector.futures.get("MES") else None
+        cid=int(info[0].rsplit(":",1)[-1]) if info else None
+        active=self.collector.active.get("MES")
+        c=active[0] if active else None
+        if not (c and is_mes(c) and c.exchange=="CME" and c.conId==cid):c=None
+        return cid,info[1] if info else None,c
+
+    async def connect(self):
+        if not self.enabled:raise ValueError("Paper execution disabled; LIVE not enabled in V1")
+        if self.ib and self.ib.isConnected() and self.account:return
+        if time.monotonic()-self.last_connect<5:raise ValueError("Paper connection retry pending")
+        self.last_connect=time.monotonic()
+        if self.ib:self.ib.disconnect()
+        self.account=None
+        self.ib=IB()
+        self.ib.RaiseRequestErrors=True
+        try:
+            await self.ib.connectAsync("127.0.0.1",4002,clientId=CLIENT,timeout=8,readonly=False,raiseSyncErrors=True)
+            accounts=self.ib.managedAccounts()
+            if len(accounts)!=1 or not re.fullmatch(r"DU[0-9]+",accounts[0]):
+                raise ValueError("Expected a single IBKR DU paper account")
+            self.account=accounts[0]
+        except Exception:
+            self.ib.disconnect()
+            raise
+
+    async def sync(self):
+        await self.connect()
+        try:
+            positions=await asyncio.wait_for(self.ib.reqPositionsAsync(),8)
+            orders=await asyncio.wait_for(self.ib.reqAllOpenOrdersAsync(),8)
+        except Exception:
+            self.ib.disconnect();self.account=None
+            raise ValueError("Broker reconciliation unavailable; no order sent")
+        if not self.ib.isConnected():raise ValueError("Paper connection lost")
+        ps=[p for p in positions if p.account==self.account and is_mes(p.contract) and p.position]
+        ts={key(t):t for t in orders if is_mes(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
+        for t in self.ib.openTrades():
+            if owned(t) and is_mes(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
+                ts[key(t)]=t
+        return ps,list(ts.values())
+
+    def state(self,ps,ts):
+        cid,name,c=self.chart_contract()
+        p=ps[0] if len(ps)==1 else None
+        position=dict(conId=p.contract.conId,contract=p.contract.localSymbol,quantity=float(p.position),
+                      entry=float(p.avgCost)/5,side="BUY" if p.position>0 else "SELL") if p else None
+        same=all(x.contract.conId==cid for x in ps+ts)
+        external=any(not owned(t) for t in ts)
+        uncertain=bool(self.db.execute("SELECT 1 FROM requests WHERE state IN ('sending','uncertain') LIMIT 1").fetchone())
+        message=""
+        if len(ps)>1 or not same:message="Multiple MES positions or another expiry; manage in IBKR"
+        elif external:message="External orders visible; modify/cancel them in IBKR"
+        elif uncertain:message="Prior request needs operator reconciliation; new entry blocked"
+        elif not c:message="Enable MES as Futures in watchlist and wait for contract resolution"
+        return dict(mode="PAPER",connected=True,contract=name,conId=cid,position=position,
+                    orders=[order_info(t,p) for t in ts],message=message,
+                    can_open=bool(c and not ps and not ts and not uncertain),
+                    can_manage=bool(same and len(ps)<=1 and not external),
+                    uncertain=uncertain)
+
+    async def get(self):
+        async with self.lock:
+            try:return self.state(*(await self.sync()))
+            except Exception as exc:
+                LOG.warning("Visual connection: %s",type(exc).__name__)
+                return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
+                            message=str(exc) if isinstance(exc,ValueError) else "Paper Gateway unavailable")
+
+    def record(self,rid,action):
+        if not isinstance(rid,str) or not re.fullmatch(r"[a-f0-9-]{36}",rid):raise ValueError("Request ID required")
+        try:
+            self.db.execute("INSERT INTO requests VALUES(?,?,?,?)",(rid,action,"sending",time.time()))
+            self.db.commit()
+        except sqlite3.IntegrityError:raise ValueError("Duplicate request; inspect broker state")
+
+    def finish(self,rid,state):
+        self.db.execute("UPDATE requests SET state=? WHERE id=?",(state,rid));self.db.commit()
+
+    async def ack(self,trades):
+        end=time.monotonic()+8
+        while time.monotonic()<end and self.ib.isConnected():
+            if any(t.orderStatus.status in ("Cancelled","ApiCancelled","Inactive") for t in trades):
+                raise ValueError("Broker rejected or cancelled order; inspect IBKR")
+            if all(t.orderStatus.status in WORKING|{"Filled"} for t in trades):return
+            await asyncio.sleep(.1)
+        raise ValueError("Broker acknowledgement uncertain; inspect IBKR")
+
+    async def cancel_wait(self,trades):
+        for t in trades:
+            if not owned(t):raise ValueError("External order cannot be cancelled here")
+        for t in trades:
+            if t.orderStatus.status not in TERMINAL:self.ib.cancelOrder(t.order)
+        end=time.monotonic()+8
+        while time.monotonic()<end and self.ib.isConnected():
+            if all(t.orderStatus.status in TERMINAL for t in trades):return
+            await asyncio.sleep(.1)
+        raise ValueError("Cancellation not confirmed; inspect IBKR")
+
+    async def command(self,d):
+        if not isinstance(d,dict):raise ValueError("JSON object required")
+        a,rid=d.get("action"),d.get("request_id")
+        async with self.lock:
+            ps,ts=await self.sync()
+            state=self.state(ps,ts)
+            cid,name,c=self.chart_contract()
+            if type(d.get("conId")) is not int or d["conId"]!=cid:raise ValueError("Chart contract changed")
+            p=ps[0] if len(ps)==1 else None
+            if a=="open":
+                if not state["can_open"]:raise ValueError(state["message"] or "One MES position or pending entry at a time")
+                orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
+                               d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"))
+            elif a in ("modify","cancel","close"):
+                if not state["can_manage"]:raise ValueError(state["message"] or "Cannot manage current order state")
+                if a=="close":
+                    if not p:raise ValueError("No open position")
+                else:
+                    t=next((x for x in ts if owned(x) and x.order.orderId==d.get("order_id")),None)
+                    if not t or t.orderStatus.status not in WORKING:raise ValueError("Order not editable")
+                    r=role(t,p)
+                    if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
+                    if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
+                    if r!="ENTRY" and not p:raise ValueError("Exit editing available after fill")
+                    if a=="modify":
+                        v=tick(d.get("price"))
+                        o=copy.copy(t.order)
+                        if r=="ENTRY":
+                            tp=next((x.order.lmtPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="TP"),None)
+                            sl=next((x.order.auxPrice for x in ts if x.order.parentId==o.orderId and role(x,p)=="SL"),None)
+                            levels(o.action,v,tp,sl)
+                        if o.orderType=="LMT":o.lmtPrice=v
+                        elif o.orderType=="STP":o.auxPrice=v
+                        else:raise ValueError("Only limit and stop orders are draggable")
+                        o.transmit=True
+            else:raise ValueError("Unknown action")
+            self.record(rid,a)
+            try:
+                if a=="open":
+                    submitted=[self.ib.placeOrder(c,o) for o in orders]
+                    await self.ack(submitted)
+                elif a=="modify":
+                    self.ib.placeOrder(t.contract,o)
+                    # Reconcile broker open orders after request; not an execution claim.
+                    await asyncio.sleep(.25)
+                    _,check=await self.sync()
+                    found=next((x for x in check if key(x)==key(t)),None)
+                    if not found or (found.order.lmtPrice if o.orderType=="LMT" else found.order.auxPrice)!=v:
+                        raise ValueError("Modification not confirmed; inspect IBKR")
+                elif a=="cancel":
+                    group=[t]+([x for x in ts if x.order.parentId==t.order.orderId] if r=="ENTRY" else [])
+                    await self.cancel_wait(group)
+                elif a=="close":
+                    # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
+                    await self.cancel_wait(ts)
+                    ps2,ts2=await self.sync()
+                    if ts2:raise ValueError("Working MES orders remain; no market exit sent")
+                    if ps2:
+                        if len(ps2)!=1 or ps2[0].contract.conId!=cid:raise ValueError("Position changed; inspect IBKR")
+                        p2=ps2[0]
+                        n=abs(p2.position)
+                        if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
+                        o=Order(orderId=self.ib.client.getReqId(),account=self.account,
+                                action="SELL" if p2.position>0 else "BUY",orderType="MKT",
+                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=True,orderRef=PREFIX+rid+":CLOSE")
+                        await self.ack([self.ib.placeOrder(p2.contract,o)])
+                self.finish(rid,"acknowledged")
+                return {"accepted":True,"state":self.state(*(await self.sync()))}
+            except BaseException:
+                self.finish(rid,"uncertain")
+                raise
