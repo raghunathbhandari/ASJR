@@ -6,6 +6,7 @@ RUNTIME=/root/trading/ASJR_OrderFlow_runtime
 P=/root/trading/venv_new/bin/python
 SESSION=orderflow_bot
 UNIT=asjr-orderflow-v1.service
+if [[ "${1:-}" == healthcheck ]]; then exec "$P" "$ROOT/diagnostics.py"; fi
 mkdir -p "$RUNTIME"
 exec 9>"$RUNTIME/bot-control.lock"
 flock -w 10 9
@@ -55,5 +56,5 @@ case "${1:-}" in
         if [[ -f "$RUNTIME/orderflow.log" ]]; then
             grep -E 'API connection ready|Subscribed [A-Z0-9.]+ (BidAsk|Last)|Collector failed|IBKR (10089|10189|10197) req=|Uvicorn running|Application startup complete' "$RUNTIME/orderflow.log" | tail -15 || true
         else echo "ORDERFLOW | No tmux log yet"; fi ;;
-    *) echo "Usage: bash bot.sh start|migrate|off|status|logs"; exit 2 ;;
+    *) echo "Usage: bash bot.sh start|migrate|off|status|healthcheck|logs"; exit 2 ;;
 esac

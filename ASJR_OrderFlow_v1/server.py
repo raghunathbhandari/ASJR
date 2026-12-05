@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
 from visual_trading import VisualTrading
 from activity_events import ActivityEvents,TABS
+from diagnostics import runtime_checks,report as diagnostic_report
 import time
 
 def mobile_host(runtime, demo):
@@ -47,6 +48,8 @@ def make_app(watchlist, runtime, demo):
     https_host=mobile_host(runtime,demo)
     events=ActivityEvents()
     chart_health=dict(status="NOT CHECKED",last_success=None,requests=0,errors=0,latency_ms=None)
+    diagnostic_lock=asyncio.Lock()
+    runtime_lock=asyncio.Lock()
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -58,6 +61,7 @@ def make_app(watchlist, runtime, demo):
         app.state.collector=c
         app.state.visual=VisualTrading(c,runtime,demo)
         task=asyncio.create_task(c.run())
+        app.state.collector_task=task
         events.add("application","SYSTEM","READY","Web application initialized")
         try:
             yield
@@ -138,6 +142,26 @@ def make_app(watchlist, runtime, demo):
             logging.getLogger("orderflow").exception("Watchlist write failed")
             raise HTTPException(500,"Could not save watchlist")
         return c.watchlist_state()
+
+    @app.get("/api/diagnostics/runtime")
+    async def diagnostic_runtime(request:Request):
+        if runtime_lock.locked():
+            raise HTTPException(429,"Diagnostic already running")
+        async with runtime_lock:
+            checks=await runtime_checks(request.app.state.collector,request.app.state.visual,
+                request.app.state.collector_task,events,chart_health,demo)
+            return {"kind":"ASJR diagnostics","checks":checks}
+
+    @app.post("/api/diagnostics")
+    async def diagnostics(request:Request):
+        require_browser_json(request,https_host)
+        if demo:raise HTTPException(409,"Run production diagnostics from SSH")
+        if diagnostic_lock.locked():raise HTTPException(429,"Diagnostic already running")
+        async with diagnostic_lock:
+            result=await asyncio.to_thread(diagnostic_report)
+            first=result["first_failure"]
+            events.add("health","SYSTEM","HEALTH CHECK",result["overall"]+(" | "+first["name"] if first else " | No definite failure"))
+            return result
 
     @app.get("/api/visual/activity")
     async def visual_activity(request:Request,tab:str="backfill",stream:str="",after:int=0):

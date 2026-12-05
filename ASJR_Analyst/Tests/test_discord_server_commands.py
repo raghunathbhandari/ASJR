@@ -194,6 +194,15 @@ class TestDiscordServerCommands(unittest.TestCase):
         self.assertIn("DENIED", self.run_command("!runSCommand orderflow-restart --force"))
         shell.assert_not_called()
 
+    @patch.object(c, "_run", return_value=(2,"ASJR HEALTH CHECK | FAIL"))
+    def test_healthcheck_fixed_readonly_command(self,shell):
+        self.assertIn("FAIL",self.run_command("!runSCommand orderflow-healthcheck"))
+        self.assertEqual(shell.call_args.args[0],[str(c.PYTHON),"ASJR_OrderFlow_v1/diagnostics.py","--compact"])
+        shell.reset_mock()
+        self.assertIn("DENIED",self.run_command("!runSCommand orderflow-healthcheck --fix"))
+        self.assertIn("DENIED",self.run_command("!runSCommand orderflow-healthcheck","999"))
+        shell.assert_not_called()
+
     def test_generic_command_help(self):
         self.assertIn("Read-only", self.run_command("!runSCommand help"))
 

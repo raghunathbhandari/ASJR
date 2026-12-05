@@ -67,3 +67,5 @@
 
 /* Only the selected activity category is displayed. */
 .activity-tabs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0 4px}.activity-tabs button{font-size:11px;padding:6px 10px;color:#a4abb2}.activity-tabs button[aria-selected=true]{border-color:#d1b879;color:#e8d6a8;background:#292820}#activityStatus{font-size:11px;color:#9ba2aa;margin:6px 0;overflow-wrap:anywhere}.activity-tabs button:focus-visible{outline:2px solid #d1b879}
+
+#diagnosticDialog{width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;background:#181b1e;color:#dce1e5;border:1px solid #41474d;border-radius:10px;padding:16px}#diagnosticDialog::backdrop{background:#0009}#diagnosticStatus{color:#d1b879;font-size:12px}#diagnosticResult{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60dvh;overflow:auto;background:#111315;color:#c4c8cc;padding:12px;font:12px/1.55 monospace;user-select:text}

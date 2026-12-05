@@ -82,6 +82,7 @@ class Collector:
         self.connection_error = ""
         self.watch_error = ""
         self.ib = None
+        self.gap_task = None
 
     def storage_key(self,s):
         return self.future_keys.get(s,"FUT:"+s+":unresolved") if self.futures.get(s) else s
@@ -373,6 +374,7 @@ class Collector:
                 self.ib.reqMarketDataType(1)
                 if self.gapfill:
                     gap_task=asyncio.create_task(self.gapfill.run(self))
+                    self.gap_task=gap_task
                 while self.ib.isConnected():
                     self.reload()
                     await self.reconcile()
@@ -395,6 +397,7 @@ class Collector:
                         pass
                     except Exception:
                         LOG.exception("Gapfill worker stopped")
+                self.gap_task=None
                 for s in list(self.active):
                     self.cancel(s)
                 if self.ib and self.ib.isConnected():
