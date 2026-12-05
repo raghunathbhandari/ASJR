@@ -97,3 +97,42 @@
  .full-menu summary{width:28px;height:28px}
  .full-topbar .chart-versions summary{padding:5px;font-size:11px}
 }
+
+/* MONK floating action menu: flat icon rows, no stacked button outlines. */
+.full-workspace .full-menu nav{width: min(270px, calc(100vw - 16px));min-width:0;padding:8px;gap:3px;border:1px solid #30353a;border-radius:10px;background:#191c20;box-shadow:0 12px 32px #0009;white-space:normal}
+.full-menu-heading{display:flex;align-items:center;gap:9px;padding:8px 9px 14px;margin-bottom:7px;border-bottom:1px solid #34393d;color:#e1e5e9}
+.full-menu-heading svg{width:19px;height:19px;flex:none}.full-workspace .full-menu-heading strong{font-size:15px;font-weight:650;color:inherit}
+.full-workspace .full-menu nav button,.full-workspace .full-menu nav a{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:9px 10px;border:0;border-radius:6px;background:transparent;box-shadow:none;text-decoration:none;color:#d8dde2;font-size:14px;font-weight:500;line-height:1.35;text-align:left;cursor:pointer;white-space:normal}
+.full-workspace .full-menu nav #addTicker{background:#293c52;color:#e4edf6}
+.full-workspace .full-menu nav button:hover,.full-workspace .full-menu nav a:hover{background:#293c52;color:#f0f4f7}
+.full-workspace .full-menu nav button:focus-visible,.full-workspace .full-menu nav a:focus-visible{outline:2px solid #8eb9f1;outline-offset:-2px}
+.full-workspace .full-menu nav button:disabled{opacity:.45;cursor:not-allowed}
+.full-workspace .full-menu nav #testDraft[aria-pressed=true]{color:#d1b879}
+.full-workspace .full-menu nav button::before,.full-workspace .full-menu nav a::before{content:"";display:block;width:18px;height:18px;flex:0 0 18px;background:currentColor;mask-size:contain;mask-repeat:no-repeat;mask-position:center}
+.full-workspace .full-menu nav #addTicker::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M4%206h12M4%2011h9M4%2016h7M18%2010v8M14%2014h8%22%2F%3E%3C%2Fsvg%3E")}
+.full-workspace .full-menu nav #tradeSettings::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%223%22%2F%3E%3Cpath%20d%3D%22m10%203%204%200%20.7%202.5%202%20.9%202.3-1.1%202%203.5-1.8%201.7v2.5l1.8%201.7-2%203.5-2.3-1.1-2%20.9L14%2021h-4l-.7-2.5-2-.9L5%2018.7l-2-3.5%201.8-1.7V11L3%209.3l2-3.5%202.3%201.1%202-.9z%22%2F%3E%3C%2Fsvg%3E")}
+.full-workspace .full-menu nav #openOrders::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%225%22%20y%3D%225%22%20width%3D%2214%22%20height%3D%2216%22%20rx%3D%222%22%2F%3E%3Crect%20x%3D%229%22%20y%3D%223%22%20width%3D%226%22%20height%3D%224%22%20rx%3D%221%22%2F%3E%3Cpath%20d%3D%22M8%2011h8M8%2015h8%22%2F%3E%3C%2Fsvg%3E")}
+.full-workspace .full-menu nav #testDraft::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9%203h6M10%203v7l-6%2010h16l-6-10V3M7%2015h10%22%2F%3E%3C%2Fsvg%3E")}
+.full-workspace .full-menu nav .full-log-link::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%225%22%20y%3D%223%22%20width%3D%2214%22%20height%3D%2218%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M9%208h6M9%2012h6M9%2016h4%22%2F%3E%3C%2Fsvg%3E")}
+.full-workspace .full-menu nav #toggleLevelLabels::before{mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M3%204h9l9%209-8%208-10-10z%22%2F%3E%3Ccircle%20cx%3D%227.5%22%20cy%3D%228%22%20r%3D%221%22%2F%3E%3C%2Fsvg%3E")}
+/* Dialog is outside header so toolbar nowrap and scroll rules cannot leak in. */
+.full-workspace #tickerDialog{width:min(460px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 32px);margin:auto;padding:20px;overflow-y:auto;overflow-x:hidden;white-space:normal;border:1px solid #3a4047;border-radius:12px;background:#191c20;box-shadow:0 14px 50px #0009}
+.full-workspace #tickerDialog::backdrop{background:#0009}
+.full-workspace #tickerForm{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;white-space:normal}
+.full-workspace #tickerForm>*{min-width:0;max-width:100%}
+.ticker-dialog-heading{display:grid;gap:3px;padding-bottom:12px;border-bottom:1px solid #34393d}
+.full-workspace #tickerForm .ticker-dialog-heading strong{font-size:18px;color:#e2e6ea}
+.ticker-dialog-heading small{font-size:12px;color:#9ba2aa}
+.full-workspace #tickerEntries{min-width:0;gap:0;margin:0;border-bottom:1px solid #34393d;padding-bottom:5px}
+.full-workspace .ticker-entry{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(65px,auto);gap:8px;min-width:0;padding:10px 0;border:0}
+.full-workspace .ticker-entry strong,.full-workspace .ticker-entry span{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.full-workspace .ticker-entry span{font-size:11px;line-height:1.3}
+.full-workspace .ticker-entry button{font-size:11px;padding:6px 8px;background:#24292e;border:1px solid #424a51;border-radius:5px}
+.full-workspace .ticker-add-title{font-size:13px;font-weight:650;color:#dce1e5}
+.full-workspace #newTicker{width:100%;min-width:0;max-width:100%;padding:10px 12px;border:1px solid #41474d;border-radius:6px;background:#111315;color:#e2e6ea;font:inherit}
+.full-workspace #tickerForm .future-check{display:flex;align-items:center;gap:7px;font-size:12px;white-space:normal}
+.full-workspace #tickerForm small,.full-workspace #tickerMessage{white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+.full-workspace #tickerForm .ticker-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #34393d;padding-top:12px}
+.full-workspace #saveTicker{background:#293c52;border-color:#577ba8;color:#e3ebf5;min-width:72px}
+.full-workspace #cancelTicker{min-width:72px}
+@media(max-width:400px){.full-workspace #tickerDialog{padding:13px}.full-workspace .ticker-entry{gap:5px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 65px}}

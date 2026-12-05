@@ -79,7 +79,7 @@ function boot(){
   grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:fullChart?.20:.12}},
   timeScale:{timeVisible:true,secondsVisible:false,barSpacing:90,borderColor:"#303437",tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},
   localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
- series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:true,priceLineColor:fullChart?"#c4c8cc":"#858b93",priceLineWidth:1,priceLineStyle:fullChart?1:2});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:!fullChart,priceLineColor:fullChart?"#c4c8cc":"#858b93",priceLineWidth:1,priceLineStyle:fullChart?1:2});
  if(fullChart){
   fullVolume=chart.addSeries(L.HistogramSeries,{priceScaleId:"full-volume",priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false});
   chart.priceScale("full-volume").applyOptions({scaleMargins:{top:.86,bottom:0}});
@@ -229,8 +229,10 @@ function paint(s){
   const name=isRth?(key==="rthh"?"RTH H":"RTH L"):label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
   const style=fullChart?fullLevelStyle(key):{color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2};
   referenceLabels.push({price:p,name,...style});
-  lines.push(series.createPriceLine({price:p,...style,axisLabelVisible:false,title:name}));
+  lines.push(series.createPriceLine({price:p,...style,axisLabelVisible:fullChart,title:fullChart?"":name,...(fullChart?{axisLabelColor:style.color,axisLabelTextColor:"#111315"}:{})}));
  }
+ // Numeric tags only on native scale; descriptive labels remain in the scroll extension.
+ if(fullChart&&Number.isFinite(b?.close))lines.push(series.createPriceLine({price:b.close,color:"#c4c8cc",lineWidth:1,lineStyle:1,axisLabelVisible:true,axisLabelColor:"#c4c8cc",axisLabelTextColor:"#111315",title:""}));
  draw();
 }
 async function refresh(){
