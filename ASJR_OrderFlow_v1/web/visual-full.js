@@ -1,9 +1,26 @@
 "use strict";
 (()=>{
- const toggle=document.getElementById("toggleTradePane"),main=document.getElementById("fullMain");
+ const by=id=>document.getElementById(id);
+ const toggle=by("toggleTradePane"),main=by("fullMain"),scroll=by("chartScroll"),labels=by("toggleLevelLabels");
  toggle.addEventListener("click",()=>{
   const hidden=main.classList.toggle("pane-hidden");
   toggle.setAttribute("aria-expanded",String(!hidden));
   toggle.textContent=hidden?"Show trade panel":"Trade panel";
  });
+ const fmt=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+ function clock(){const now=new Date(),out=by("fullClock");out.textContent=fmt.format(now).replace(",","");out.dateTime=now.toISOString();}
+ clock();setInterval(clock,1000);
+ const menus=[by("fullMenu"),by("fullChartMenu")];
+ function position(menu){if(!menu.open)return;const nav=menu.querySelector("nav"),r=menu.querySelector("summary").getBoundingClientRect();nav.style.top=(r.bottom+6)+"px";nav.style.left=Math.max(4,Math.min(r.left,window.innerWidth-nav.offsetWidth-4))+"px";}
+ for(const menu of menus){
+  menu.addEventListener("toggle",()=>{if(menu.open){for(const other of menus)if(other!==menu)other.open=false;position(menu);}});
+  menu.querySelector("nav").addEventListener("click",e=>{if(e.target.closest("button:not(:disabled),a"))menu.open=false;});
+ }
+ document.addEventListener("pointerdown",e=>{for(const menu of menus)if(menu.open&&!menu.contains(e.target))menu.open=false;});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")for(const menu of menus)if(menu.open){menu.open=false;menu.querySelector("summary").focus();}});
+ window.addEventListener("resize",()=>menus.forEach(position));
+ function updateLabels(){const visible=scroll.scrollLeft>2;labels.setAttribute("aria-pressed",String(visible));labels.textContent=visible?"Hide market labels":"Show market labels";}
+ scroll.scrollLeft=0;updateLabels();
+ scroll.addEventListener("scroll",updateLabels,{passive:true});
+ labels.addEventListener("click",()=>{scroll.scrollLeft=scroll.scrollLeft>2?0:scroll.scrollWidth-scroll.clientWidth;updateLabels();});
 })();

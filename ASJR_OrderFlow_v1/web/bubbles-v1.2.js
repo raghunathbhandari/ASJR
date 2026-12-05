@@ -42,14 +42,6 @@ function fullLaneWidths(right){
  const lane=Math.min(210,Math.max(0,Math.floor(right*.18)));
  return {left:lane,right:lane};
 }
-// Reserve only an invisible text gutter after the delta bars.
-function fullLabelGutter(ctx,right,refs,last){
- ctx.save();ctx.font="11px system-ui";
- const widths=refs.filter(r=>Number.isFinite(r.price)).map(r=>ctx.measureText(r.name+"  "+r.price.toFixed(2)).width);
- if(Number.isFinite(last))widths.push(ctx.measureText("LAST  "+last.toFixed(2)).width,ctx.measureText("00:00  "+last.toFixed(2)).width);
- ctx.restore();
- return Math.min(Math.max(0,right-20),Math.max(90,Math.ceil(Math.max(0,...widths))+26));
-}
 function fullProfileBins(rows,tickSize,pixelsPerTick){
  const ticksPerBin=Math.max(1,Math.min(10000,Math.ceil(4/Math.max(.0004,pixelsPerTick))));
  const bins=new Map();
@@ -110,8 +102,8 @@ function draw(){
  const laneBottom=fullChart?Math.floor(bottom*.86):bottom;
  if(fullChart){
   const lanes=fullLaneWidths(right);
-  const gutter=fullLabelGutter(ctx,right,referenceLabels,latest.bars.at(-1)?.close);
-  deltaEnd=right-gutter;
+  // Delta is anchored at the native price-axis boundary, no label gutter.
+  deltaEnd=right;
   vpW=Math.max(0,Math.min(lanes.left-5,(deltaEnd-12)*.4));
   deltaW=Math.max(0,Math.min(lanes.right-5,deltaEnd-vpW-12));
   const tick=latest.volume_unit==="contracts"?.25:.01;
@@ -175,9 +167,20 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
- // Labels follow the delta bars at the far right, immediately before the native price scale.
- ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,fullChart?laneBottom:bottom,Number(el("tf").value)*60);
+ // The full view has a separate scroll-only label canvas, beyond the native axis.
+ if(!fullChart)ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,tf);
  ctx.restore();
+ if(fullChart){
+  const labelCanvas=el("fullLabelCanvas"),scroll=el("chartScroll");
+  if(labelCanvas&&scroll&&scroll.scrollLeft>0){
+   const lw=labelCanvas.clientWidth,lh=labelCanvas.clientHeight;
+   if(lw>0&&lh>0){
+    if(labelCanvas.width!==Math.round(lw*dpr)||labelCanvas.height!==Math.round(lh*dpr)){labelCanvas.width=Math.round(lw*dpr);labelCanvas.height=Math.round(lh*dpr);}
+    const lc=labelCanvas.getContext("2d");lc.setTransform(dpr,0,0,dpr,0,0);lc.clearRect(0,0,lw,lh);
+    ASJRLabels.draw(lc,chart,series,latest,referenceLabels,lw,Math.min(bottom,lh),tf);
+   }
+  }
+ }
 }
 function paint(s){
  s.chart_tf=el("tf").value;latest=s;
