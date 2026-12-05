@@ -105,15 +105,6 @@ function draw(){
   const y=series.priceToCoordinate(ref),y2=series.priceToCoordinate(ref+tick);
   const pixels=y!=null&&y2!=null?Math.abs(y-y2):4;
   const grouped=fullProfileBins(raw,tick,pixels);rows=grouped.rows;step=grouped.step;
-  ctx.globalAlpha=1;ctx.fillStyle="rgba(23,27,31,.88)";
-  ctx.fillRect(0,0,lanes.left,laneBottom);ctx.fillRect(right-lanes.right,0,lanes.right,laneBottom);
-  ctx.strokeStyle="#384049";ctx.lineWidth=1;ctx.beginPath();
-  ctx.moveTo(lanes.left+.5,0);ctx.lineTo(lanes.left+.5,laneBottom);
-  ctx.moveTo(right-lanes.right-.5,0);ctx.lineTo(right-lanes.right-.5,laneBottom);
-  ctx.moveTo(0,laneBottom+.5);ctx.lineTo(lanes.left,laneBottom+.5);
-  ctx.moveTo(right-lanes.right,laneBottom+.5);ctx.lineTo(right,laneBottom+.5);ctx.stroke();
-  const deltaLabel=document.querySelector(".full-delta-label");
-  if(deltaLabel)deltaLabel.style.right=(w-right+5)+"px";
   ctx.save();ctx.beginPath();ctx.rect(0,0,right,laneBottom);ctx.clip();
  }
  const maxV=rows.reduce((m,r)=>Math.max(m,r.volume),1),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
@@ -121,27 +112,15 @@ function draw(){
   const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
   if(y==null||y2==null)continue;
   const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.94));
-  let vx=2;ctx.globalAlpha=fullChart?.86:.67;
+  let vx=2;ctx.globalAlpha=fullChart?.48:.67;
   for(const [vol,color] of [[r.buy,"#72b6a7"],[r.sell,"#b57883"],[r.unknown,"#858b93"]]){
    const vw=vpW*Math.max(0,Number(vol)||0)/maxV;
    if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
   }
-  ctx.fillStyle=fullChart?(r.delta>=0?"#39c987":"#df526a"):(r.delta>=0?"#72b6a7":"#b57898");ctx.globalAlpha=fullChart?.92:.80;
+  ctx.fillStyle=fullChart?(r.delta>=0?"#39c987":"#df526a"):(r.delta>=0?"#72b6a7":"#b57898");ctx.globalAlpha=fullChart?.54:.80;
   const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
  }
- if(fullChart){
-  // Continue the market levels across both lanes at their exact chart coordinates.
-  const lanes=fullLaneWidths(right);
-  const last=latest.bars.at(-1)?.close;
-  const marks=referenceLabels.concat(Number.isFinite(last)?[{price:last,color:"#c4c8cc",lineWidth:1,lineStyle:1}]:[]);
-  ctx.globalAlpha=.85;
-  for(const r of marks){
-   const y=series.priceToCoordinate(r.price);if(y==null||y<0||y>laneBottom)continue;
-   ctx.strokeStyle=r.color;ctx.lineWidth=r.lineWidth||1;ctx.setLineDash(r.lineStyle===0?[]:r.lineStyle===1?[1,3]:[5,4]);ctx.beginPath();
-   ctx.moveTo(0,y);ctx.lineTo(lanes.left,y);ctx.moveTo(right-lanes.right,y);ctx.lineTo(right,y);ctx.stroke();
-  }
-  ctx.setLineDash([]);ctx.restore();
- }
+ if(fullChart)ctx.restore();
  ctx.globalAlpha=1;
  const tf=Number(el("tf").value)*60;
  const spacing=chart.timeScale().options().barSpacing;
@@ -153,8 +132,7 @@ function draw(){
   const r=bubbleRadius(b.size,spacing);
   candidates.push({...b,x,y,r,label});
  }
- const lane=fullChart?fullLaneWidths(right).left:0;
- const placed=placeBubbles(candidates.filter(p=>p.r>0&&p.x-p.r>=lane&&p.x+p.r<=right-lane),3,(fullChart?laneBottom:bottom)-3);
+ const placed=placeBubbles(candidates.filter(p=>p.r>0&&p.x-p.r>=0&&p.x+p.r<=right),3,(fullChart?laneBottom:bottom)-3);
  el("bubblecount").textContent="Visible "+placed.length+" / "+candidates.length+" large trades · zoom in to reveal hidden prints";
  // Leaders drawn first: displaced circles still point to the exact price.
  for(const p of placed){

@@ -45,8 +45,6 @@
 .full-workspace .metrics strong{font-size:12px;margin:0}
 .full-workspace #chartbox{flex:1;min-height:260px;height:auto;margin:0;border:0;overflow:hidden}
 .full-workspace .legend{padding:5px 8px;font-size:10px;flex-wrap:wrap;border-top:1px solid #303437}
-.full-profile-label{position:absolute;top:6px;z-index:3;pointer-events:none;color:#b6c0c8;background:#111315dd;font-size:10px;padding:2px 5px;border-radius:3px}
-.full-vp-label{left:5px}.full-delta-label{right:76px}
 .full-workspace #activityPanel{margin:5px 5px 10px}
 .full-workspace #activityLog{height:220px}
 .full-workspace .chart-diagnostics{margin:8px}
@@ -60,7 +58,6 @@
  .full-workspace .visual-direction,.full-workspace .visual-parameters{align-content:start}
  .full-workspace .visual-actions{align-content:start}
  .full-workspace .visual-status{grid-column:1/-1}
- .full-workspace .full-profile-label{font-size:9px}
  .full-workspace .full-brand strong{font-size:12px}
  .full-workspace .full-topbar .full-brand svg{width:20px}
  .full-workspace .metrics{gap:6px}
@@ -68,6 +65,4 @@
  .full-workspace .metrics strong{font-size:10px}
 }
 
-/* Distinct price-aligned lanes, not separate price scales. */
-.full-profile-label{color:#c4c8cc;background:#171b1fee;border:1px solid #384049;padding:3px 6px;letter-spacing:.015em}
 .full-workspace .legend{color:#a7adb4}
