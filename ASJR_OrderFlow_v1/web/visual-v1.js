@@ -102,6 +102,7 @@ const ASJRTradeAmounts=(()=>{
   by("openOrders").textContent="Open Orders ("+(state?.connected?state.orders.length:"—")+")";
   by("discardTrade").disabled=!draft||locked;
   by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
+  if(by("fullDraftDetails"))paintFullDraft();
   if(!busy){
    const instruction=!side?"Select BUY or SELL":!draft?(!chartReady()?"Waiting for chart price":"Select LIMIT or MARKET"):preview?"Adjust lines, then Test OK":canSubmit(draft)?"Adjust lines, then OK to submit":"Adjust lines · broker submission blocked";
    by("tradeStatus").textContent=(preview?"TEST ONLY — no order sent · ":"")+instruction+" · "+(state?.message||(state?.connected?(state.contract||symbol)+" · "+(state.position?"POSITION":state.orders.length?"ORDERS":"READY"):"Connecting / unavailable"));
@@ -202,6 +203,35 @@ const ASJRTradeAmounts=(()=>{
   const warning=o.role==="SL"?" This may leave the trade without stop protection.":"";
   if(window.confirm("Cancel "+symbol+" "+what+"?"+warning))
     send({action:"cancel",order_id:o.id,confirmed:true,expected_role:o.role});else log("UI","Cancel declined");
+ }
+ // Optional full-workspace price fields share the exact draft object used by chart dragging.
+ function paintFullDraft(){
+  const locked=busy||selecting||!!drag;
+  const d=draft;
+  const p=state?.position,selected=(state?.orders||[]).filter(o=>o.conId===state?.conId&&o.status!=="PendingCancel");
+  const e=selected.find(o=>o.role==="ENTRY");
+  const sl=selected.find(o=>o.role==="SL"),tp=selected.find(o=>o.role==="TP");
+  const values=d||{entry:p?.entry??e?.price,sl:sl?.price,tp:tp?.price,side:p?.side??e?.side,quantity:p?Math.abs(p.quantity):e?.quantity};
+  for(const [id,k] of [["fullEntry","entry"],["fullSL","sl"],["fullTP","tp"]]){
+   const input=by(id);input.step=String(step);input.disabled=!d||locked;
+   if(document.activeElement!==input||locked)input.value=Number.isFinite(values[k])?number(values[k]):"";
+  }
+  const risk=ASJRTradeAmounts.amount(values.side,values.entry,values.sl,values.quantity,multiplier);
+  const reward=ASJRTradeAmounts.amount(values.side,values.entry,values.tp,values.quantity,multiplier);
+  by("fullRisk").textContent=ASJRTradeAmounts.text(risk);by("fullRisk").style.color=ASJRTradeAmounts.color(risk);
+  by("fullReward").textContent=ASJRTradeAmounts.text(reward);by("fullReward").style.color=ASJRTradeAmounts.color(reward);
+  by("fullRR").textContent=risk<0&&reward>0?"1 : "+(reward/-risk).toFixed(2):"—";
+  by("fullDraftNote").textContent=d?(d.kind==="MARKET"?"Market entry is a reference only. ":"")+"Draft only · edit or drag; OK submits.":p||e?"Broker values · use chart handles to amend working orders.":"Select direction and order type.";
+ }
+ for(const [id,k] of [["fullEntry","entry"],["fullSL","sl"],["fullTP","tp"]]){
+  const input=by(id);if(!input)continue;
+  input.addEventListener("change",()=>{
+   if(!draft||busy||selecting||drag)return;
+   const n=Number(input.value);
+   if(!Number.isFinite(n)||n<=0||n>=1e7){reportError("Enter a positive valid "+k+" price");input.value=number(draft[k]);return;}
+   const prev=draft[k];draft[k]=snap(n);
+   input.value=number(draft[k]);log("LOCAL PRICE",k.toUpperCase()+" "+prev+" → "+draft[k]+" · local only");draw();
+  });
  }
  function draftText(d){return d.side+" "+d.kind+" qty="+d.quantity+" entry="+d.entry+" TP="+d.tp+" SL="+d.sl+(d.preview?" TEST":"");}
  function start(nextSide,nextKind){

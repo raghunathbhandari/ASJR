@@ -1,6 +1,7 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let chart,series,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen=ASJRView.initialSymbol,generation=0;
+let chart,series,fullVolume,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen=ASJRView.initialSymbol,generation=0;
+const fullChart=document.body.classList.contains("full-workspace");
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
@@ -40,10 +41,14 @@ function boot(){
  if(!window.LightweightCharts){el("empty").textContent="Chart library not installed. See docs/05_VPS_BOT.md.";return;}
  const L=window.LightweightCharts;
  chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:"#111315"},textColor:"#9da3aa",attributionLogo:true},
-  grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:.12}},
+  grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:"#303437",scaleMargins:{top:.12,bottom:fullChart?.20:.12}},
   timeScale:{timeVisible:true,secondsVisible:false,barSpacing:90,borderColor:"#303437",tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},
   localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
- series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:fullChart?"#39c987":"#bfc4c7",downColor:fullChart?"#df526a":"#3975cb",wickUpColor:fullChart?"#39c987":"#bfc4c7",wickDownColor:fullChart?"#df526a":"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:true,priceLineColor:"#858b93",priceLineWidth:1,priceLineStyle:2});
+ if(fullChart){
+  fullVolume=chart.addSeries(L.HistogramSeries,{priceScaleId:"full-volume",priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false});
+  chart.priceScale("full-volume").applyOptions({scaleMargins:{top:.86,bottom:0}});
+ }
  el("fit").onclick=()=>chart.timeScale().fitContent();
  setInterval(draw,100);
 }
@@ -57,7 +62,7 @@ function draw(){
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  ASJRView.watermark(ctx,latest.symbol,latest.chart_tf||el("tf").value,right,bottom);
  const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
- const vpW=Math.min(190,right*.24), deltaW=Math.min(165,right*.22), colW=Math.max(vpW,deltaW);
+ const vpW=Math.min(190,right*(fullChart?.17:.24)), deltaW=Math.min(165,right*(fullChart?.16:.22));
  const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
  for(const r of rows){
   const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
@@ -69,7 +74,7 @@ function draw(){
    const vw=vpW*Math.max(0,Number(vol)||0)/maxV;
    if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
   }
-  ctx.fillStyle=r.delta>=0?"#72b6a7":"#b57898";ctx.globalAlpha=.80;
+  ctx.fillStyle=fullChart?(r.delta>=0?"#39c987":"#df526a"):(r.delta>=0?"#72b6a7":"#b57898");ctx.globalAlpha=.80;
   const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
  }
  ctx.globalAlpha=1;
@@ -112,7 +117,8 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
- ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,Number(el("tf").value)*60);
+ // Full view reserves the right-side delta bars inside the price plot; labels sit just inside them.
+ ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,fullChart&&right>260?right-deltaW-8:right,bottom,Number(el("tf").value)*60);
  ctx.restore();
 }
 function paint(s){
@@ -142,6 +148,7 @@ function paint(s){
  const key=s.symbol+"/"+el("tf").value;
  series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
  series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ if(fullVolume)fullVolume.setData(s.bars.filter(v=>Number.isFinite(v.volume)&&v.volume>=0).map(v=>({time:v.time,value:v.volume,color:v.close>=v.open?"#247d59":"#984151"})));
  const historyCount=s.reference_chart_bars||0;
  if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
   if(historyCount){chart.timeScale().fitContent();lastKey=key;}

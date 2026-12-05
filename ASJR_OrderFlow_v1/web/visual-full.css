@@ -1,0 +1,69 @@
+/* Full-page MONK workspace; all order behaviour is shared with Visual V1. */
+.full-workspace{background:#101214;--gold:#d1b879;--panel:#171a1d}
+.full-workspace .full-topbar{height:50px;flex-wrap:nowrap;gap:9px;padding:5px 12px;background:#171a1d;border-bottom:1px solid #343a3f;overflow-x:auto;overflow-y:hidden;white-space:nowrap}
+.full-topbar>*{flex-shrink:0}
+.full-topbar .chart-versions{position:static}
+.full-topbar .chart-versions nav{position:fixed;top:46px;left:9px;z-index:30}
+.full-topbar .full-ticker label{font-size:12px;display:flex;gap:5px;align-items:center}
+.full-topbar .full-log-link{font-size:12px;color:#b4bdc6;text-decoration:none;padding:6px}
+.full-topbar #status{margin-left:auto;font-size:11px}
+.full-brand{display:flex;align-items:center;gap:7px;color:var(--gold)}
+.full-topbar .full-brand strong{font-size:15px;color:var(--gold)}
+.full-main{display:grid;grid-template-columns:216px minmax(0,1fr);gap:5px;min-height:620px;height:calc(100dvh - 50px);padding:5px}
+.full-main.pane-hidden{grid-template-columns:minmax(0,1fr)}
+.full-main.pane-hidden .full-trade-pane{display:none}
+.full-trade-pane,.full-chart-pane{background:var(--panel);border:1px solid #343a3f;border-radius:6px;min-width:0}
+.full-trade-pane{overflow:auto;padding:8px;display:flex;flex-direction:column}
+.full-pane-heading{display:flex;align-items:center;justify-content:space-between;padding:5px 4px 10px;border-bottom:1px solid #343a3f;font-size:13px}
+.full-pane-heading span{font-size:10px;color:#d1b879}
+.full-workspace .visual-controls{border:0;padding:4px;gap:0;display:flex;flex-direction:column}
+.full-workspace .visual-row{padding:8px 0;gap:5px;min-height:0;justify-content:flex-start}
+.full-workspace .visual-step{width:100%;font-size:10px;color:#9ba2aa}
+.full-workspace .visual-direction .buy,.full-workspace .visual-direction .sell{flex:1;min-width:0}
+.full-workspace .visual-direction .paper-tag{display:none}
+.full-workspace .visual-parameters label{width:100%;justify-content:space-between}
+.full-workspace .visual-parameters input{width:80px}
+.full-workspace .visual-types{width:100%;gap:5px}
+.full-workspace .visual-types button{flex:1;min-width:0}
+.full-workspace .visual-actions #confirmTrade,.full-workspace .visual-actions #discardTrade{flex:1;min-width:0}
+.full-workspace .visual-tools{margin:5px 0 0;width:100%;display:grid;grid-template-columns:1fr 1fr}
+.full-workspace #openOrders{grid-column:1/-1;grid-row:1}
+.full-workspace .visual-status{align-items:flex-start;flex-direction:column;gap:5px}
+.full-workspace #tradeStatus{line-height:1.45;overflow-wrap:anywhere}
+.full-workspace #tradeError{padding:8px 4px;font-size:11px;overflow-wrap:anywhere}
+.full-draft-details{border-top:1px solid #343a3f;border-bottom:1px solid #343a3f;padding:9px 0;display:grid;gap:7px}
+.full-field{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:12px}
+.full-field input{width:116px!important;text-align:right;font-variant-numeric:tabular-nums}
+.full-field input:disabled{opacity:.6}
+.full-risk{display:grid;gap:4px;font-size:11px}
+.full-risk span{display:flex;justify-content:space-between}
+#fullRisk{color:#ff476f}#fullReward{color:#39ff88}#fullRR{color:#d1b879}
+#fullDraftNote{font-size:10px;line-height:1.4}
+.full-chart-pane{display:flex;flex-direction:column;overflow:hidden}
+.full-workspace .metrics{display:flex;gap:12px;padding:6px 9px;flex-wrap:wrap;flex-shrink:0;border-bottom:1px solid #303437}
+.full-workspace .metrics div{background:transparent;display:flex;gap:5px;align-items:baseline;font-size:10px;padding:0}
+.full-workspace .metrics strong{font-size:12px;margin:0}
+.full-workspace #chartbox{flex:1;min-height:260px;height:auto;margin:0;border:0;overflow:hidden}
+.full-workspace .legend{padding:5px 8px;font-size:10px;flex-wrap:wrap;border-top:1px solid #303437}
+.full-profile-label{position:absolute;top:6px;z-index:3;pointer-events:none;color:#b6c0c8;background:#111315dd;font-size:10px;padding:2px 5px;border-radius:3px}
+.full-vp-label{left:5px}.full-delta-label{right:76px}
+.full-workspace #activityPanel{margin:5px 5px 10px}
+.full-workspace #activityLog{height:220px}
+.full-workspace .chart-diagnostics{margin:8px}
+@media(max-width:700px){
+ .full-workspace .full-topbar{height:46px;padding:4px 6px;gap:5px}
+ .full-topbar button,.full-topbar select,.full-topbar .timeframe-control button{font-size:11px;min-width:0;padding:5px 7px}
+ .full-main{height:auto;min-height:0;grid-template-columns:minmax(0,1fr);gap:5px;padding:4px}
+ .full-trade-pane{order:2;overflow:visible}
+ .full-chart-pane{order:1;height:max(420px,calc(75dvh - 46px))}
+ .full-workspace .visual-controls{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+ .full-workspace .visual-direction,.full-workspace .visual-parameters{align-content:start}
+ .full-workspace .visual-actions{align-content:start}
+ .full-workspace .visual-status{grid-column:1/-1}
+ .full-workspace .full-profile-label{font-size:9px}
+ .full-workspace .full-brand strong{font-size:12px}
+ .full-workspace .full-topbar .full-brand svg{width:20px}
+ .full-workspace .metrics{gap:6px}
+ .full-workspace .metrics div{font-size:9px}
+ .full-workspace .metrics strong{font-size:10px}
+}
