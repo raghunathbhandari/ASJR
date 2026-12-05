@@ -67,3 +67,7 @@
  .full-workspace .metrics div{font-size:9px}
  .full-workspace .metrics strong{font-size:10px}
 }
+
+/* Distinct price-aligned lanes, not separate price scales. */
+.full-profile-label{color:#c4c8cc;background:#171b1fee;border:1px solid #384049;padding:3px 6px;letter-spacing:.015em}
+.full-workspace .legend{color:#a7adb4}
