@@ -14,6 +14,7 @@ import fcntl
 import os
 import re
 import subprocess
+import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +36,7 @@ HELP = (
     "!runSCommand bridge-start | bridge-status\n"
     "!runSCommand gateway-start | gateway-status\n"
     "!runSCommand orderflow-start | orderflow-migrate | orderflow-off\n"
-    "!runSCommand orderflow-status | orderflow-logs\n"
+    "!runSCommand orderflow-status | orderflow-logs | orderflow-restart\n"
     "!runSCommand orderflow-test | orderflow-test-status\n"
     "!runSCommand history-start | history-status | history-off\n"
     "Read-only tools/tests plus fixed lifecycle operations. Git pull/push remain !gitpull / !gitpush."
@@ -170,6 +171,60 @@ def _files(root, args):
     return "FILES | %s\n%s" % (args[0], "\n".join(names) or "(empty)")
 
 
+def _orderflow_restart(root):
+    """Fixed recovery sequence, under the existing admin command lock.
+    Never kill Gateway, cancel orders, or clear the execution journal.
+    """
+    results = []
+    def step(label, script, action, timeout):
+        code, output = _run(["/bin/bash", "ASJR_OrderFlow_v1/" + script, action],
+                            root, timeout=timeout)
+        results.append("%s | exit=%s\n%s" % (label, code, output))
+        return code, output
+
+    def gateway_ready(code, output):
+        return code == 0 and "GATEWAY | PORT 4002 LISTENING" in output
+
+    code, output = step("GATEWAY BEFORE", "gateway.sh", "status", 10)
+    step("BOT BEFORE", "bot.sh", "status", 15)
+    ready = gateway_ready(code, output)
+    if not ready and code == 0:
+        started, _ = step("GATEWAY START", "gateway.sh", "start", 20)
+        if started == 0:
+            for attempt in range(3):
+                if attempt:
+                    time.sleep(2)
+                code, output = step("GATEWAY CHECK", "gateway.sh", "status", 10)
+                if gateway_ready(code, output):
+                    ready = True
+                    break
+    outcome = "GATEWAY NOT READY — finish IBKR login / authentication; bot not restarted"
+    if ready:
+        code, _ = step("BOT STOP", "bot.sh", "off", 25)
+        if code == 0:
+            code, _ = step("BOT START", "bot.sh", "start", 20)
+            outcome = "BOT START REQUESTED" if code == 0 else "BOT START FAILED"
+        else:
+            outcome = "BOT STOP FAILED — no duplicate start"
+    code, output = step("GATEWAY AFTER", "gateway.sh", "status", 10)
+    gateway_ok = gateway_ready(code, output)
+    code, output = step("BOT AFTER", "bot.sh", "status", 15)
+    if outcome == "BOT START REQUESTED":
+        if (gateway_ok and code == 0 and "ORDERFLOW | TMUX RUNNING" in output
+                and "connection=CONNECTED" in output):
+            outcome = "BOT RESTARTED | collector connected (execution handshake not tested)"
+        else:
+            outcome = "BOT START REQUESTED | final readiness not confirmed"
+    _, logs = _run(["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "logs"], root, timeout=15)
+    # Preserve final checks and result under Discord's message limit.
+    # Earlier checks are condensed if needed; logs are a short operational tail.
+    before = "\n".join(results[:-2])
+    after = "\n".join(results[-2:])
+    tail = "\n".join(logs.splitlines()[-4:])
+    return ("SCOMMAND | ORDERFLOW-RESTART | " + outcome
+            + "\n" + before[:550] + "\n" + after[:600]
+            + "\nLOGS (recent)\n" + tail[:350])[:MAX_MESSAGE]
+
 def _execute(tokens, root):
     command, *args = tokens
     if command in ("help", "?") and not args:
@@ -180,6 +235,9 @@ def _execute(tokens, root):
         return _files(root, args)
     if args:
         return "DENIED | This command does not accept arguments\n" + HELP
+
+    if command == "orderflow-restart":
+        return _orderflow_restart(root)
 
     python = str(PYTHON)
     scan = "RudraScanner/scan_now.py"

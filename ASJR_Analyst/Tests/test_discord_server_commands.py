@@ -148,6 +148,52 @@ class TestDiscordServerCommands(unittest.TestCase):
         self.assertIn("DENIED", self.run_command("!runSCommand gateway-start arbitrary"))
         shell.assert_not_called()
 
+    @patch.object(c, "_run")
+    def test_orderflow_restart_sequence(self, shell):
+        gateway = (0, "GATEWAY | PORT 4002 LISTENING | API handshake not tested")
+        bot = (0, "ORDERFLOW | TMUX RUNNING\nORDERFLOW | connection=CONNECTED")
+        shell.side_effect = [gateway, bot, (0, "STOPPED"), (0, "STARTED"),
+                             gateway, bot, (0, "API connection ready")]
+        result = self.run_command("!runSCommand orderflow-restart")
+        self.assertIn("BOT RESTARTED", result)
+        self.assertIn("API connection ready", result)
+        self.assertEqual([x.args[0][1:] for x in shell.call_args_list], [
+            ["ASJR_OrderFlow_v1/gateway.sh", "status"],
+            ["ASJR_OrderFlow_v1/bot.sh", "status"],
+            ["ASJR_OrderFlow_v1/bot.sh", "off"],
+            ["ASJR_OrderFlow_v1/bot.sh", "start"],
+            ["ASJR_OrderFlow_v1/gateway.sh", "status"],
+            ["ASJR_OrderFlow_v1/bot.sh", "status"],
+            ["ASJR_OrderFlow_v1/bot.sh", "logs"]])
+
+    @patch.object(c, "time")
+    @patch.object(c, "_run")
+    def test_orderflow_restart_gateway_unready_never_stops_bot(self, shell, clock):
+        gateway = (0, "GATEWAY | PORT 4002 NOT LISTENING")
+        bot = (0, "ORDERFLOW | TMUX RUNNING")
+        shell.side_effect = [gateway, bot, (0, "starting"), gateway,
+                             gateway, gateway, gateway, bot, (0, "no logs")]
+        result = self.run_command("!runSCommand orderflow-restart")
+        self.assertIn("GATEWAY NOT READY", result)
+        self.assertFalse(any(x.args[0][1:]==["ASJR_OrderFlow_v1/bot.sh","off"]
+                             for x in shell.call_args_list))
+
+    @patch.object(c, "_run")
+    def test_orderflow_restart_does_not_start_if_stop_fails(self, shell):
+        gateway = (0, "GATEWAY | PORT 4002 LISTENING")
+        bot = (0, "ORDERFLOW | TMUX RUNNING")
+        shell.side_effect = [gateway, bot, (1, "STOP PENDING"),
+                             gateway, bot, (0, "no logs")]
+        self.assertIn("BOT STOP FAILED", self.run_command("!runSCommand orderflow-restart"))
+        self.assertFalse(any(x.args[0][1:]==["ASJR_OrderFlow_v1/bot.sh","start"]
+                             for x in shell.call_args_list))
+
+    @patch.object(c, "_run")
+    def test_orderflow_restart_authorization_and_args(self, shell):
+        self.assertIn("DENIED", self.run_command("!runSCommand orderflow-restart", "999"))
+        self.assertIn("DENIED", self.run_command("!runSCommand orderflow-restart --force"))
+        shell.assert_not_called()
+
     def test_generic_command_help(self):
         self.assertIn("Read-only", self.run_command("!runSCommand help"))
 
