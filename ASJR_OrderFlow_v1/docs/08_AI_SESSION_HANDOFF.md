@@ -1,5 +1,38 @@
 # 08 — AI session handoff (2026-12-06, 15:29 UK)
 
+## Mandatory SSH command-path rule — 6 Dec 2026, 15:36 UK
+Operator explicitly requires every copy/paste shell command block to establish its own working directory; never assume the previous SSH command or block left the shell in the right folder. Git root: `/root/trading/ASJR`. OrderFlow script/test directory: `/root/trading/ASJR/ASJR_OrderFlow_v1`. The parent ASJR directory does not contain this OrderFlow bot.sh. Prepend `cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&` before every standalone OrderFlow bot.sh, gateway.sh, watchdog.sh, relative Python test or other project-local command block. Use the absolute repo directory before Git update commands. Chain with && so failure stops execution. Bash/SSH is the default unless operator requests Discord.
+
+Safe Git update (no reset, force, clean or stash):
+```bash
+cd /root/trading/ASJR &&
+git fetch origin &&
+git merge --ff-only --no-overwrite-ignore origin/main
+```
+
+After an approved backend deployment, passed tests and verification of outstanding broker orders:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh off &&
+bash bot.sh start &&
+bash bot.sh status
+```
+
+For status only:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh healthcheck
+```
+
+For recovery:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh resolve
+```
+
+No BOT restart for documentation-only/static-only changes. No unnecessary Gateway restart. This rule supersedes older examples that omit cd. The operator observed a missing-script error from the parent ASJR directory; correct working directory is required in future sessions.
+
+
 ## Current handover — 6 December 2026, 15:29 UK (supersedes older status notes)
 - Reviewed code baseline: `c5dd185bdc51e7d21c6491a5e02b8a5c85c2bd87`. Operator's latest UI feedback: “all good so far.” This is acceptance of UI direction, not complete mode-by-mode, broker or automated regression testing.
 - Institutional V1 at /static/institutional-v1.html: left context and shared paper order panel, captured Time & Sales, right L1 best bid/ask ladder, inferred footprint and volume profile. Default Visual Full and older V1.2/V2.1 retained. No fabricated Level 2 or historical tape. UK time, USD, shares/contracts.

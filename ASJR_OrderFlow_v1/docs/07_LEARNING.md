@@ -1,5 +1,38 @@
 # 07 — Learning journal and ASJR VP research
 
+## Mandatory SSH command-path rule — 6 Dec 2026, 15:36 UK
+Operator explicitly requires every copy/paste shell command block to establish its own working directory; never assume the previous SSH command or block left the shell in the right folder. Git root: `/root/trading/ASJR`. OrderFlow script/test directory: `/root/trading/ASJR/ASJR_OrderFlow_v1`. The parent ASJR directory does not contain this OrderFlow bot.sh. Prepend `cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&` before every standalone OrderFlow bot.sh, gateway.sh, watchdog.sh, relative Python test or other project-local command block. Use the absolute repo directory before Git update commands. Chain with && so failure stops execution. Bash/SSH is the default unless operator requests Discord.
+
+Safe Git update (no reset, force, clean or stash):
+```bash
+cd /root/trading/ASJR &&
+git fetch origin &&
+git merge --ff-only --no-overwrite-ignore origin/main
+```
+
+After an approved backend deployment, passed tests and verification of outstanding broker orders:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh off &&
+bash bot.sh start &&
+bash bot.sh status
+```
+
+For status only:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh healthcheck
+```
+
+For recovery:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh resolve
+```
+
+No BOT restart for documentation-only/static-only changes. No unnecessary Gateway restart. This rule supersedes older examples that omit cd. The operator observed a missing-script error from the parent ASJR directory; correct working directory is required in future sessions.
+
+
 ## Session lessons (2026-12-04)
 - Chart completeness ≠ tick completeness. First restore OHLCV, then actual trade/quote pages. Do not fabricate order-flow for historical candles.
 - A stock SMART contract did not supply the full overnight session. Direct OVERNIGHT historical request supplied missing candles; COHR OVH improved from 272.83 toward TV 275.62 (ASJR 275.49).

@@ -1,5 +1,38 @@
 # 05 — VPS operations (current runbook)
 
+## Mandatory SSH command-path rule — 6 Dec 2026, 15:36 UK
+Operator explicitly requires every copy/paste shell command block to establish its own working directory; never assume the previous SSH command or block left the shell in the right folder. Git root: `/root/trading/ASJR`. OrderFlow script/test directory: `/root/trading/ASJR/ASJR_OrderFlow_v1`. The parent ASJR directory does not contain this OrderFlow bot.sh. Prepend `cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&` before every standalone OrderFlow bot.sh, gateway.sh, watchdog.sh, relative Python test or other project-local command block. Use the absolute repo directory before Git update commands. Chain with && so failure stops execution. Bash/SSH is the default unless operator requests Discord.
+
+Safe Git update (no reset, force, clean or stash):
+```bash
+cd /root/trading/ASJR &&
+git fetch origin &&
+git merge --ff-only --no-overwrite-ignore origin/main
+```
+
+After an approved backend deployment, passed tests and verification of outstanding broker orders:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh off &&
+bash bot.sh start &&
+bash bot.sh status
+```
+
+For status only:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh healthcheck
+```
+
+For recovery:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 &&
+bash bot.sh resolve
+```
+
+No BOT restart for documentation-only/static-only changes. No unnecessary Gateway restart. This rule supersedes older examples that omit cd. The operator observed a missing-script error from the parent ASJR directory; correct working directory is required in future sessions.
+
+
 Existing AlmaLinux VPS, shared Python VENV /root/trading/venv_new/bin/python, repo /root/trading/ASJR. All times operator-facing UK. Keep Git safe: root GIT_SAFETY_HANDOFF.md; no reset/stash broadly/force. Do not change other bots, shared packages or Gateway unless needed and authorized.
 
 ## Safe update
@@ -16,17 +49,26 @@ $P -m unittest discover -s tests -v
 Stop on failed tests or merge conflicts; preserve local work. Python change: `bash bot.sh off && bash bot.sh start`. UI-only: Ctrl+F5 after sync. Docs-only: no restart.
 
 ## Lifecycle
+Run only the intended action. Each command is safe to copy from any current directory (startup/migration/stop still require their existing operational prerequisites).
 ```bash
-bash gateway.sh status
-bash bot.sh status
-bash bot.sh logs
-# Only if Gateway not running:
-bash gateway.sh start
-# Only if legacy systemd OrderFlow is active:
-bash bot.sh migrate
-# Normal start/stop:
-bash bot.sh start
-bash bot.sh off
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash gateway.sh status
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh status
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh logs
+```
+Only if Gateway is not running and startup is appropriate:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash gateway.sh start
+```
+Only if legacy OrderFlow is active and migration is approved:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh migrate
+```
+Start or stop separately as needed:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh start
+```
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh off
 ```
 bot.sh uses lock, detached tmux orderflow_bot, exact session targeting, graceful Ctrl+C. Refuses occupied 8765, missing port 4002, active legacy unit, probe or existing trading_bot. Does not stop existing trading bot automatically. Gateway script checks active service/process/display locks; starts tmux ibgateway with IBC paper mode in systemd-run scope ibgateway.slice and Xvfb :99. No broad pkill or competing instance. Port listening is not API handshake. Gateway launcher currently IBC version 1045; operator reported upgrade required before Dec 15 2026. Verify current supported release and migrate separately; do not edit config or credentials casually.
 
