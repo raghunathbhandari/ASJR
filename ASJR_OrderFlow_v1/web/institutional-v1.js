@@ -30,7 +30,7 @@ el("instTheme").addEventListener("change",()=>setTheme(el("instTheme").value));
 const CANDLE_SCHEMES={
  "green-red":null, // Original theme-aware green/red.
  "white-blue":["#f2f4f5","#4289e8"],
- "purple-green":["#a97be9","#38b978"],
+ "purple-green":["#38b978","#a97be9"], // Legacy saved key; green bullish, purple bearish.
  "grey-white":["#8a969f","#f2f4f5"],
  "monk":["#e8c64d","#db4b51"],
  "teal-red":["#26a69a","#ef5350"],
