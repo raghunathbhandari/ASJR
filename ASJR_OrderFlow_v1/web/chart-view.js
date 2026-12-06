@@ -41,9 +41,9 @@ const ASJRView=(()=>{
    by("ticker").value=previous;by("status").textContent="SELECTION FAILED";by("error").textContent=String(e);
   }
  }
- function watermark(ctx,symbol,tf,right,bottom){
+ function watermark(ctx,symbol,tf,right,bottom,color="#c4c8cc"){
   if(!valid(symbol)||!Object.hasOwn(timeframeNames,String(tf)))return;
-  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle="#c4c8cc";
+  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=color;
   ctx.font="600 "+Math.round(Math.max(24,Math.min(64,right*.12)))+"px system-ui, sans-serif";
   ctx.textAlign="center";ctx.textBaseline="middle";
   ctx.fillText(symbol+" · "+timeframeNames[String(tf)],right/2,bottom/2,right*.78);ctx.restore();

@@ -246,6 +246,8 @@ function draw(){
  const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
  const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=chartMode==="renko"?bottom:bottom-28;
  if(right<60||floor<40)return;
+ // Background only: use the rendered data identity, not a pending selection.
+ ASJRView.watermark(ctx,latest.symbol,latest.chart_tf,right,floor,palette.text);
  const bars=displayBars,mark=bars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round(px()*100);
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){el("instRowInfo").textContent="Renko · "+money(renkoBrick)+" points · no completed bricks";el("instModeLegend").textContent="Completed source closes only";el("instDeltaLegend").textContent="No per-brick delta";}return;}
  const y0=series.priceToCoordinate(mark),y1=series.priceToCoordinate(mark+base/100);

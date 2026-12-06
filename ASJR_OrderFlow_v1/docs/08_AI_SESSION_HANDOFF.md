@@ -1,5 +1,8 @@
 # 08 — AI session handoff (2026-12-06, 20:43 UK)
 
+## Dec 6 — 21:00 UK UI-only follow-up
+Institutional V1 is the operator's preferred workspace for now. Added its background ticker/timeframe watermark using existing shared helper with theme-aware color. No root-route change, no backend change, no VPS deployment or new operational evidence. Static pull/hard refresh only. The operational checkpoint below remains authoritative.
+
 ## Latest checkpoint — 6 December 2026, 20:43 UK (takes precedence over older notes)
 
 **State: paper-only ASJR OrderFlow; operator-confirmed historical tick access during simultaneous primary-user mobile login.** Code baseline `4db4d825759cd9688f5b116b480a6faa6174c80a`. This is a documentation checkpoint, not a new VPS deployment.
