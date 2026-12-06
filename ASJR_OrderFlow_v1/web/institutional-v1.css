@@ -117,3 +117,20 @@
 .inst-chart-type[hidden]{display:none!important}
 .inst-chart-type select{max-width:185px;min-width:150px;padding:6px;font-size:11px}
 .inst-chart-type input{width:64px;padding:6px;font-size:11px}
+
+/* Icon chart picker; fixed popup avoids clipping inside the scrolling toolbar. */
+.inst-chart-mode-menu{display:block}
+.inst-chart-mode-menu summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;padding:6px 8px;border:1px solid #3b4148;border-radius:5px;background:#1c2024;color:#d8dde2;font-size:12px;white-space:nowrap}
+.inst-chart-mode-menu summary::-webkit-details-marker{display:none}
+.inst-chart-mode-menu summary:hover{background:#293c52}
+.inst-chart-mode-menu summary:focus-visible,.inst-mode-options button:focus-visible{outline:2px solid #8eb9f1;outline-offset:-2px}
+#instChartModeIcon{display:flex;align-items:center;flex:none}
+.inst-mode-chevron{margin-left:3px}
+.inst-mode-options{position:fixed;top:46px;left:10px;z-index:50;width:min(254px,calc(100vw - 12px));padding:6px;display:grid;gap:3px;border:1px solid #343b42;border-radius:8px;background:#191c20;box-shadow:0 12px 32px #0009;white-space:normal}
+.inst-chart-mode-menu:not([open]) .inst-mode-options{display:none}
+.institutional-workspace .inst-mode-options button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:7px 8px;text-align:left;background:transparent;border:0;border-radius:5px;color:#d8dde2;font-size:12px;box-shadow:none;white-space:normal}
+.inst-mode-options button>svg{flex:none;color:#a9b8c5}
+.inst-mode-options button>span{flex:1}
+.institutional-workspace .inst-mode-options button:hover,.institutional-workspace .inst-mode-options button[aria-pressed=true]{background:#293c52;color:#f0f4f7}
+.inst-mode-options button .inst-mode-check{visibility:hidden}
+.inst-mode-options button[aria-pressed=true] .inst-mode-check{visibility:visible;color:#dbe7f6}

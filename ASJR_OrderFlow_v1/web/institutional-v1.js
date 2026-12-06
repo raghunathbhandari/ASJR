@@ -5,7 +5,34 @@ const fullChart=document.body.classList.contains("full-workspace");
 const MODE_KEY="asjr.institutional.chartType";
 let chartMode="footprint",displayBars=[],displayIndex=new Map(),renkoBrick=2;
 try{const v=localStorage.getItem(MODE_KEY);if(ASJRChartModes.modes.includes(v))chartMode=v;}catch(e){}
-el("instChartType").value=chartMode;
+const modeMenu=el("instChartModeMenu"),modeSummary=modeMenu.querySelector("summary"),modeOptions=modeMenu.querySelector(".inst-mode-options");
+const modeButtons=[...modeOptions.querySelectorAll("[data-chart-mode]")];
+function syncChartMenu(){
+ for(const b of modeButtons)b.setAttribute("aria-pressed",String(b.dataset.chartMode===chartMode));
+ const selected=modeButtons.find(b=>b.dataset.chartMode===chartMode);
+ if(!selected)return;
+ el("instChartModeIcon").replaceChildren(selected.querySelector("svg").cloneNode(true));
+ el("instChartModeName").textContent=selected.dataset.shortLabel;
+ modeSummary.setAttribute("aria-label","Chart type: "+selected.dataset.shortLabel);
+}
+function positionChartMenu(){
+ if(!modeMenu.open)return;
+ const rect=modeSummary.getBoundingClientRect(),w=modeOptions.offsetWidth;
+ modeOptions.style.top=(rect.bottom+6)+"px";
+ modeOptions.style.left=Math.max(4,Math.min(rect.left,window.innerWidth-w-4))+"px";
+}
+syncChartMenu();
+modeMenu.addEventListener("toggle",()=>{if(modeMenu.open)positionChartMenu();});
+window.addEventListener("resize",positionChartMenu);
+document.addEventListener("pointerdown",e=>{if(modeMenu.open&&!modeMenu.contains(e.target))modeMenu.open=false;});
+modeMenu.addEventListener("keydown",e=>{
+ if(e.key==="Escape"&&modeMenu.open){e.preventDefault();modeMenu.open=false;modeSummary.focus();return;}
+ if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
+ e.preventDefault();modeMenu.open=true;positionChartMenu();
+ const i=modeButtons.indexOf(document.activeElement),n=modeButtons.length;
+ const next=e.key==="Home"?0:e.key==="End"?n-1:e.key==="ArrowDown"?(i+1)%n:i<0?n-1:(i+n-1)%n;
+ modeButtons[next].focus();
+});
 function currentBrick(s){
  const tick=s?.volume_unit==="contracts"?.25:.01;
  const key="asjr.institutional.brick."+(s?.symbol||chosen||"MES");
@@ -24,13 +51,16 @@ function updateChartControls(s){
 }
 function changeChartMode(value){
  if(!ASJRChartModes.modes.includes(value))return;
- chartMode=value;lastKey="";candleHoverTime=null;
+ chartMode=value;lastKey="";candleHoverTime=null;syncChartMenu();
  try{localStorage.setItem(MODE_KEY,value);}catch(e){}
  updateChartControls(latest);
  if(chart)chart.timeScale().applyOptions({barSpacing:value==="footprint"?146:value==="balloon"?64:18});
  if(latest)paint(latest);else draw();
 }
-el("instChartType").addEventListener("change",()=>changeChartMode(el("instChartType").value));
+for(const b of modeButtons)b.addEventListener("click",()=>{
+ changeChartMode(b.dataset.chartMode);
+ modeMenu.open=false;modeSummary.focus();
+});
 el("instBrick").addEventListener("change",()=>{
  const tick=latest?.volume_unit==="contracts"?.25:.01;
  const n=Number(el("instBrick").value);
