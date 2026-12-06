@@ -26,7 +26,10 @@ case "$1" in
     systemctl is-active "$TIMER" 2>/dev/null || true
     [[ ! -e "$RUNTIME/watchdog_hold" ]] || echo "WATCHDOG | intentional BOT stop; automatic startup suspended"
     [[ -s "$RUNTIME/watchdog_discord_webhook" ]] && echo "WATCHDOG | Discord configuration exists; test-alert verifies delivery" || echo "WATCHDOG | Discord webhook not configured"
-    journalctl -u "$SERVICE" -n 12 --no-pager
+    journalctl -u "$SERVICE" -n 8 --no-pager
+    printf 'GIT REPORT TIMER | '; systemctl is-active asjr-orderflow-report.timer 2>/dev/null || true
+    if [[ -s "$RUNTIME/incident_report_repo" ]]; then echo "GIT REPORT | destination configured (visibility verified at publish)"; else echo "GIT REPORT | private destination not configured"; fi
+    journalctl -u asjr-orderflow-report.service -n 4 --no-pager
     ;;
  report) exec "$P" "$ROOT/incident_report.py" --show ;;
  publish-report) exec "$P" "$ROOT/incident_report.py" --force ;;

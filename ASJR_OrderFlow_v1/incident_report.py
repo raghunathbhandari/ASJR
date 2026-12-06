@@ -12,6 +12,11 @@ import os
 import re
 import subprocess
 import tempfile
+import time
+import sqlite3
+from datetime import datetime, timezone
+from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
+from urllib.parse import urlencode
 from pathlib import Path
 from diagnostics import RUNTIME
 
@@ -106,6 +111,109 @@ def private_repo(name):
     branch=d.get("default_branch")
     if not isinstance(branch,str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}",branch):return None
     return branch
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+def local_activity(params):
+    url="http://127.0.0.1:8765/api/visual/activity?"+urlencode(params)
+    opener=build_opener(NoRedirect(),ProxyHandler({}))
+    with opener.open(url,timeout=2) as response:
+        return json.loads(response.read(262145))
+
+def checkpoint_key(data):
+    # UTC buckets also handle the repeated hour at the BST/GMT transition.
+    when=datetime.fromisoformat(data["time_uk"])
+    if when.tzinfo is None:raise ValueError("Missing timezone")
+    bucket=int(when.timestamp())//300
+    return hashlib.sha256(json.dumps([data["history"],bucket],sort_keys=True).encode()).hexdigest()
+
+def activity_summary(now=None,fetch=local_activity):
+    """Read bounded, already-sanitized WebView events, never raw log files."""
+    now=time.time() if now is None else now
+    result={"status":"unavailable","window_seconds":300,"symbols":{}}
+    try:
+        first=fetch({"tab":"backfill"})
+        stream=first["stream"]
+        if not isinstance(stream,str) or not re.fullmatch(r"[a-f0-9]{32}",stream):return result
+        cursor=0; rows=[]; truncated=False
+        for _ in range(4):
+            page=fetch({"tab":"backfill","stream":stream,"after":cursor})
+            if page.get("reset") or page.get("stream")!=stream:return result
+            batch=page["events"]
+            if not isinstance(batch,list) or len(batch)>100:return result
+            truncated=truncated or bool(page.get("truncated"))
+            rows.extend(batch)
+            new=page["cursor"]
+            if type(new) is not int or new<cursor:return result
+            if len(batch)<100 or new==cursor:break
+            cursor=new
+        else:truncated=True
+        result["status"]="observed_bounded"
+        result["buffer_truncated"]=truncated
+        recent=[e for e in rows if isinstance(e,dict) and type(e.get("ts")) in (int,float) and now-300<=e["ts"]<=now]
+        # A restart/eviction can remove earlier events. Counts are observations,
+        # never a guarantee of complete request accounting.
+        for e in recent:
+            symbol=e.get("symbol","")
+            if not isinstance(symbol,str) or not re.fullmatch(r"[A-Z0-9.]{1,10}",symbol):continue
+            event=e.get("event");detail=e.get("detail","")
+            if not isinstance(detail,str):continue
+            detail=detail.removeprefix("OVERNIGHT · ")
+            if event not in ("TICKFILL","FUTFILL","GAPFILL","REFFILL"):continue
+            d=result["symbols"].setdefault(symbol,dict(tick_responses=0,quote_ticks_received=0,trade_ticks_received=0,
+                candle_rows_accepted=0,candle_rows_received=0,schedule_responses=0,completed_windows=0,
+                recovered_minutes_reported=0,observed_errors=0,observed_empty_retries=0,error_codes=[],_ms=[]))
+            tick=re.fullmatch(r"(BID_ASK|TRADES) response ticks=(\d+) elapsed_ms=(\d+)",detail)
+            bars=re.fullmatch(r"candles=(\d+) received=(\d+) elapsed_ms=(\d+)",detail)
+            schedule=re.fullmatch(r"sessions=(\d+) elapsed_ms=(\d+)",detail)
+            complete=re.fullmatch(r"window complete, recovered_minutes=(\d+)(?:, day=\d{4}-\d{2}-\d{2}, start=\d+)?",detail)
+            err=re.fullmatch(r"(?:BID_ASK|TRADES|connect|history|schedule|rth|post|pre|overnight) request failed: code=(\d{1,6}) reason=(?:permission|pacing|different_ip|unsupported|no_data|timeout|connection|broker_error|local_error) elapsed_ms=\d+ retry_s=\d+",detail)
+            if event=="TICKFILL" and tick:
+                d["tick_responses"]+=1
+                d["quote_ticks_received" if tick[1]=="BID_ASK" else "trade_ticks_received"]+=int(tick[2])
+                d["_ms"].append(int(tick[3]))
+            elif event=="FUTFILL" and bars:
+                d["candle_rows_accepted"]+=int(bars[1]);d["candle_rows_received"]+=int(bars[2])
+                d["_ms"].append(int(bars[3]))
+            elif event=="FUTFILL" and schedule:
+                d["schedule_responses"]+=1;d["_ms"].append(int(schedule[2]))
+            elif event=="TICKFILL" and complete:
+                d["completed_windows"]+=1;d["recovered_minutes_reported"]+=int(complete[1])
+            elif err:
+                d["observed_errors"]+=1
+                if int(err[1]):d["error_codes"].append(int(err[1]))
+            elif re.fullmatch(r"(?:BID_ASK|TRADES) empty/unverified; retry(?:_s=\d+ elapsed_ms=\d+)?",detail):
+                d["observed_empty_retries"]+=1
+        for d in result["symbols"].values():
+            ms=d.pop("_ms")
+            d["response_ms_mean"]=round(sum(ms)/len(ms),1) if ms else None
+            d["response_ms_max"]=max(ms) if ms else None
+            d["error_codes"]=sorted(set(d["error_codes"]))
+    except (OSError,ValueError,KeyError,TypeError):
+        return {"status":"unavailable","window_seconds":300,"symbols":{}}
+    return result
+
+def mes_job_progress(path=None):
+    """Read only scheduled tick jobs for the current MES contract, not prices."""
+    path=RUNTIME/"live"/"ticks.sqlite" if path is None else Path(path)
+    try:
+        with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1) as db:
+            try:
+                row=db.execute("SELECT storage_key FROM future_contracts WHERE root='MES'").fetchone()
+                if not row:return {"status":"unavailable"}
+                if not re.fullmatch(r"FUT:MES:\d+",row[0]):return {"status":"unavailable"}
+                rows=db.execute("""SELECT day,kind,count(*),sum(CASE WHEN done=1 THEN 1 ELSE 0 END)
+                    FROM gap_tick_jobs WHERE symbol=? AND day IN
+                    (SELECT DISTINCT day FROM gap_tick_jobs WHERE symbol=? ORDER BY day DESC LIMIT 2)
+                    GROUP BY day,kind ORDER BY day DESC,kind""",(row[0],row[0])).fetchall()
+                days={}
+                for day,kind,total,done in rows:
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) and kind in ("TRADES","BID_ASK"):
+                        days.setdefault(day,{})[kind]={"scheduled_windows":total,"completed_windows":done,"pending_windows":total-done}
+                return {"status":"scheduled_jobs_only","days":days}
+            finally:db.close()
+    except (OSError,sqlite3.Error,TypeError,ValueError):return {"status":"unavailable"}
+
 def publish(force=False):
     try:
         if CONFIG.is_symlink() or CONFIG.stat().st_mode&0o077:return False
@@ -115,14 +223,24 @@ def publish(force=False):
     data=read_json(LATEST,None)
     if not isinstance(data,dict) or data.get("schema")!=1:
         print("GIT REPORT | no watchdog snapshot");return False
-    # Publish incidents/status changes, plus at most one normal hourly checkpoint.
-    key=hashlib.sha256(json.dumps([data["history"],data["time_uk"][:13]],sort_keys=True).encode()).hexdigest()
+    # Publish incidents/status changes plus a checkpoint for each five-minute
+    # snapshot bucket. The existing one-minute timer retries failed uploads.
+    try:key=checkpoint_key(data)
+    except (KeyError,TypeError,ValueError):
+        print("GIT REPORT | invalid snapshot time");return False
+    age=time.time()-datetime.fromisoformat(data["time_uk"]).timestamp()
+    if age>180 or age< -30:
+        print("GIT REPORT | stale watchdog snapshot; no upload");return False
     last=read_json(PUBLISHED,{})
     if not force and isinstance(last,dict) and last.get("repo")==name and last.get("key")==key:
         print("GIT REPORT | no new status change");return True
     branch=private_repo(name)
     if not branch:
         print("GIT REPORT | refused: private repository and authentication not verified");return False
+    data=dict(data)
+    data["activity_observed_5min"]=activity_summary()
+    data["mes_tick_job_progress"]=mes_job_progress()
+    data["published_at_utc"]=datetime.now(timezone.utc).isoformat(timespec="seconds")
     endpoint="repos/"+name+"/contents/"+GIT_PATH
     from urllib.parse import quote
     old=gh(endpoint+"?ref="+quote(branch,safe=""))

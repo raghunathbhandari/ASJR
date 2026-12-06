@@ -32,3 +32,40 @@ class ReportTest(unittest.TestCase):
             c=r.stage(data,state)
             self.assertEqual(len(c["history"]),2)
             self.assertNotIn("secret",json.dumps(c))
+
+    def test_five_minute_checkpoint(self):
+        data={"history":[],"time_uk":"2026-12-06T10:00:01+00:00"}
+        first=r.checkpoint_key(data)
+        data["time_uk"]="2026-12-06T10:04:59+00:00"
+        self.assertEqual(first,r.checkpoint_key(data))
+        data["time_uk"]="2026-12-06T10:05:00+00:00"
+        self.assertNotEqual(first,r.checkpoint_key(data))
+
+    def test_activity_counts_and_redaction(self):
+        stream="a"*32
+        def fetch(params):
+            return dict(stream=stream,cursor=3,events=[
+                dict(ts=999,symbol="MES",event="TICKFILL",detail="BID_ASK response ticks=1073 elapsed_ms=345"),
+                dict(ts=998,symbol="MES",event="TICKFILL",detail="TRADES response ticks=1000 elapsed_ms=400"),
+                dict(ts=997,symbol="COHR",event="TICKFILL",detail="OVERNIGHT · BID_ASK request failed: code=162 reason=permission elapsed_ms=5 retry_s=1800"),
+                dict(ts=500,symbol="MES",event="TICKFILL",detail="TRADES response ticks=9999 elapsed_ms=1"),
+                dict(ts=996,symbol="MES",event="TICKFILL",detail="secret DU1234")])
+        out=r.activity_summary(1000,fetch)
+        self.assertEqual(out["symbols"]["MES"]["quote_ticks_received"],1073)
+        self.assertEqual(out["symbols"]["MES"]["trade_ticks_received"],1000)
+        self.assertEqual(out["symbols"]["COHR"]["error_codes"],[162])
+        self.assertNotIn("DU1234",json.dumps(out))
+        self.assertNotIn("9999",json.dumps(out))
+
+    def test_mes_job_counts_read_only(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"ticks.sqlite"
+            with sqlite3.connect(p) as db:
+                db.executescript("CREATE TABLE future_contracts(root,storage_key);CREATE TABLE gap_tick_jobs(symbol,day,kind,done);")
+                db.execute("INSERT INTO future_contracts VALUES('MES','FUT:MES:123')")
+                db.executemany("INSERT INTO gap_tick_jobs VALUES(?,?,?,?)",[
+                    ("FUT:MES:123","2026-12-04","TRADES",1),("FUT:MES:123","2026-12-04","TRADES",0),
+                    ("FUT:MES:999","2026-12-04","TRADES",0)])
+            out=r.mes_job_progress(p)
+            self.assertEqual(out["days"]["2026-12-04"]["TRADES"],dict(scheduled_windows=2,completed_windows=1,pending_windows=1))
