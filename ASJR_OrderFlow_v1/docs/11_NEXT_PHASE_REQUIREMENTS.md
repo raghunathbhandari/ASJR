@@ -107,3 +107,5 @@ These are not blockers to collecting further requirements; do not assume approva
 - 6 Dec 14:17 UK: Institutional V1 Dark/Light analytical theme approved; default Dark, per-browser persistence, same execution logic, no change to data calculations or broker API. See [Nepali reading and paper trading guide](12_INSTITUTIONAL_V1_GUIDE_NP.md). Static asset versions incremented; browser verification pending. No runtime restart needed.
 
 - 6 Dec 14:34 UK: Institutional V1 top-right selected candle readout: OHLC, UK timestamp, signed open-to-close percentage; latest available bar by default, crosshair selection on actual candle, revert on pointer leave, refresh updates values, both themes. Read-only frontend, no trading logic/API changes; browser validation pending.
+
+- 6 Dec 14:38 UK: Move Institutional theme selector from top toolbar into left ASJR menu immediately below Settings; keep saved preference and chart logic unchanged. Static UI only, no restart; browser verification pending.

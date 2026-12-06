@@ -4,7 +4,7 @@
 
 ## 1. UI र Theme
 - Default workspace: Charting & Trading (Visual Full); ASJR Menu बाट Institutional V1 खोल्नुहोस्।
-- Institutional V1 को शीर्ष toolbar मा Theme: Dark / Light छ। सुरुमा Dark हुन्छ। रोजेको theme browser localStorage मा सुरक्षित हुन्छ। यसले chart, footprint, profile, delta strip, context, DOM र tape को रङ परिवर्तन गर्छ। Trading controls र backend उस्तै रहन्छन्।
+- Institutional V1 को बायाँ ASJR Menu → Settings को तल Theme: Dark / Light छ। सुरुमा Dark हुन्छ। रोजेको theme browser localStorage मा सुरक्षित हुन्छ। यसले chart, footprint, profile, delta strip, context, DOM र tape को रङ परिवर्तन गर्छ। Trading controls र backend उस्तै रहन्छन्।
 
 ## 2. प्रत्येक भागको अर्थ
 | भाग | अर्थ र प्रयोग |
