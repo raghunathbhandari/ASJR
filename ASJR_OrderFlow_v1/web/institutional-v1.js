@@ -25,6 +25,36 @@ function setTheme(value){
  if(chart){chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});if(latest)paint(latest);else draw();}
 }
 el("instTheme").addEventListener("change",()=>setTheme(el("instTheme").value));
+// Candle appearance is independent of aggressor/delta and market-level colours.
+// Each pair is bullish (close >= open), then bearish (close < open).
+const CANDLE_SCHEMES={
+ "green-red":null, // Original theme-aware green/red.
+ "white-blue":["#f2f4f5","#4289e8"],
+ "purple-green":["#a97be9","#38b978"],
+ "grey-white":["#8a969f","#f2f4f5"],
+ "monk":["#db4b51","#e8c64d"],
+ "teal-red":["#26a69a","#ef5350"],
+ "orange-blue":["#f39b38","#4389db"]
+};
+const CANDLE_KEY="asjr.institutional.candleColors";
+let candleScheme="green-red";
+try{const v=localStorage.getItem(CANDLE_KEY);if(Object.hasOwn(CANDLE_SCHEMES,v))candleScheme=v;}catch(e){}
+el("instCandleColors").value=candleScheme;
+el("instCandleColors").addEventListener("change",()=>{
+ const v=el("instCandleColors").value;
+ if(!Object.hasOwn(CANDLE_SCHEMES,v))return;
+ candleScheme=v;
+ try{localStorage.setItem(CANDLE_KEY,v);}catch(e){}
+ draw();
+});
+function candleColors(up){
+ const pair=CANDLE_SCHEMES[candleScheme];
+ const fill=pair?pair[up?0:1]:(up?palette.up:palette.down);
+ // White and gold remain visible on a light chart with a contrasting wick/outline.
+ const outline=theme==="light"&&fill==="#f2f4f5"?"#59666f":
+               theme==="light"&&fill==="#e8c64d"?"#94721b":fill;
+ return {fill,outline};
+}
 const signed=n=>(n>0?"+":"")+fmt(n);
 const px=()=>latest?.volume_unit==="contracts"?.25:.01;
 function fullLevelStyle(k){
@@ -114,9 +144,11 @@ function draw(){
   const x=chart.timeScale().timeToCoordinate(b.time);if(x==null||x<0||x>edge)continue;
   const yo=series.priceToCoordinate(b.open),yc=series.priceToCoordinate(b.close),yh=series.priceToCoordinate(b.high),yl=series.priceToCoordinate(b.low);
   if([yo,yc,yh,yl].some(v=>v==null||!Number.isFinite(v)))continue;
-  const color=b.close>=b.open?palette.up:palette.down;
-  ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
-  ctx.fillStyle=color;ctx.fillRect(x-2,Math.min(yo,yc),4,Math.max(1,Math.abs(yo-yc)));
+  const {fill,outline}=candleColors(b.close>=b.open);
+  ctx.strokeStyle=outline;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
+  const bodyY=Math.min(yo,yc),bodyH=Math.max(1,Math.abs(yo-yc));
+  ctx.fillStyle=fill;ctx.fillRect(x-2,bodyY,4,bodyH);
+  if(outline!==fill){ctx.strokeStyle=outline;ctx.strokeRect(x-2,bodyY,4,bodyH);}
   const rows=groupRows(b.footprint,step,base),peak=rows.reduce((m,r)=>Math.max(m,r.volume),0),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
   if(half>=64&&x-half>=0&&x+half<=edge){
    for(const r of rows){
