@@ -20,6 +20,8 @@ Make our own ASJR OrderFlow platform reliable for manual IBKR MES futures and sp
 | R07 | Historical backtesting/replay and paper testing before live trading. Review execution latency, slippage and all safety/recovery scenarios. Begin live only after operator approval and margin/permission verification, using planned minimum capital and one MES contract. | Agreed |
 | R08 | Collect all phase requirements in this document. Do not start phase implementation or deploy until operator explicitly confirms the complete requirements. | Agreed; current gate |
 
+| R09 | Prioritize MES historical recovery first: obtain maximum available OHLCV and both TRADES/BID_ASK tick streams for the two displayed completed CME sessions, validate reference levels and report per-session coverage before Monday trading. Do not let COHR/MNQ failures starve MES. | Agreed; immediate operational priority / next-phase scheduler improvement |
+
 ## 3. Order management and safeguards
 
 Proposed implementation/acceptance details supporting R02–R04 (review with operator before coding):
@@ -71,6 +73,16 @@ These are not blockers to collecting further requirements; do not assume approva
 - Final live routing/account identifiers, broader stock universe, and emergency protection/flatten policy.
 - Whether strategy checks should remain human confirmations or become software entry guards (no automatic execution approved).
 
-## 8. Change log
+## 8. MES historical recovery priority (R09)
+
+- Immediate target: Sunday 6 Dec, prepare MES for Monday 7 Dec 2026. Keep MES enabled; if temporarily disabling COHR/MNQ via Manage Tickers, explicitly recognize that this pauses their data collection/recovery, not broker orders or positions. Do not interfere with order reconciliation or existing protection. No restart or deployment is required merely to change data-collection selection.
+- Verify exact active CME contract/expiry and both previous displayed CME sessions (expected Dec 3 and 4 before Sunday reopening; verify using broker calendar). Recover official OHLCV first, then historical trades and quotes within IBKR pacing limits; continue resumably without overwriting live captures. Confirm previous-day high/low, available session/overnight levels, VP/POC/VAH/VAL and inferred delta with matching session and coverage. New session levels remain provisional until relevant data arrives.
+- The current FUTFILL sessions=2 event indicates retrieved schedule/session metadata, not completed OHLCV or tick coverage. Use per-day coverage counters, actual completed-window events and fixed/pending reference status. Do not claim full data or accurate tick-derived profile if any required coverage is missing.
+- Next phase: MES-first scheduling with bounded retries, progressive backoff and classification of transient/permanent failures; make sanitized IBKR error code/description and per-instrument progress visible. Keep fair scheduling after MES readiness so other symbols can recover; never fabricate or silently mark missing data complete. Retain IBKR pacing and existing safety guards.
+- Observed Sunday logs: COHR OVERNIGHT BID_ASK and TRADES windows on Dec 4 at 08:35/08:40/08:45 GMT repeatedly fail with RequestError; actual broker reason remains unknown. MES and MNQ FUTFILL events do not establish completion. No VPS changes or download completion verified by this documentation update.
+
+## 9. Change log
 
 - 2026-12-06: Initial consolidated draft, R01–R08, reviewed source baseline, paper telemetry requirement and approval gates. Awaiting further operator requirements and final confirmation. Documentation only.
+
+- 2026-12-06 09:41 UK: R09 added; MES data recovery first and historical error/retry/coverage improvements. Documentation only.
