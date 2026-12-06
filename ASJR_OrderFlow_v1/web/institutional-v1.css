@@ -30,3 +30,52 @@
 .institutional-workspace #fullMenu nav a[data-workspace-link]::before{background:#84a8c8;border-radius:2px;width:5px;height:5px;flex:0 0 5px}
 @media(max-width:1050px){.institutional-workspace .full-main{grid-template-columns:216px minmax(0,1fr) 146px}}
 @media(max-width:760px){.institutional-workspace .full-main,.institutional-workspace .full-main.pane-hidden{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.institutional-workspace .full-chart-pane{order:0;height:66dvh;min-height:400px}.institutional-workspace .full-trade-pane{order:1}.inst-dom{order:2;max-height:420px}.inst-tape .inst-table-scroll{max-height:210px}}
+
+/* Persistent Institutional analytical theme; shared execution controls remain unchanged. */
+.inst-theme-control{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
+.inst-theme-control select{padding:5px 6px;font-size:12px}
+.institutional-workspace[data-inst-theme=dark] .full-chart-pane,
+.institutional-workspace[data-inst-theme=dark] .full-label-extension{background:#111315;color:#c8d0d7}
+.institutional-workspace[data-inst-theme=dark] .metrics div{background:#1b2024;color:#a9b4bd}
+.institutional-workspace[data-inst-theme=dark] .metrics strong{color:#e2e8ed}
+.institutional-workspace[data-inst-theme=dark] .legend{background:#1b2024;color:#adb8bf}
+.institutional-workspace[data-inst-theme=dark] .inst-context,
+.institutional-workspace[data-inst-theme=dark] .inst-tape,
+.institutional-workspace[data-inst-theme=dark] .inst-dom{background:#171b1e;color:#c8d0d7;border-color:#343b42}
+.institutional-workspace[data-inst-theme=dark] .inst-heading,
+.institutional-workspace[data-inst-theme=dark] .inst-tape th,
+.institutional-workspace[data-inst-theme=dark] .inst-dom th{background:#232a2f;color:#d1dae0;border-color:#343b42}
+.institutional-workspace[data-inst-theme=dark] .inst-heading span,
+.institutional-workspace[data-inst-theme=dark] #instVwap,
+.institutional-workspace[data-inst-theme=dark] .inst-depth-note,
+.institutional-workspace[data-inst-theme=dark] .inst-dom small,
+.institutional-workspace[data-inst-theme=dark] .inst-tape small{color:#aeb9c0}
+.institutional-workspace[data-inst-theme=dark] .inst-tape td,
+.institutional-workspace[data-inst-theme=dark] .inst-dom td{border-color:#30383e}
+.institutional-workspace[data-inst-theme=dark] .inst-tape tr.buy{background:#203a2d;color:#95e0ae}
+.institutional-workspace[data-inst-theme=dark] .inst-tape tr.sell{background:#38252c;color:#f0a0aa}
+.institutional-workspace[data-inst-theme=dark] .inst-tape tr.unknown{color:#a3abb1}
+.institutional-workspace[data-inst-theme=dark] .inst-dom td:nth-child(2){background:#252c31;color:#dce5eb}
+.institutional-workspace[data-inst-theme=dark] .inst-dom tr.mark td:nth-child(2){background:#52462b;color:#ffdf8c}
+.institutional-workspace[data-inst-theme=dark] #empty{color:#d1b879}
+.institutional-workspace[data-inst-theme=light] .full-chart-pane{background:#fff;color:#252d32}
+.institutional-workspace[data-inst-theme=light] .metrics div{background:#eff2f3;color:#4c5962}
+.institutional-workspace[data-inst-theme=light] .metrics strong{color:#17232b}
+.institutional-workspace[data-inst-theme=light] .legend{background:#eef1f2;color:#4b535a}
+.institutional-workspace[data-inst-theme=light] .inst-context,
+.institutional-workspace[data-inst-theme=light] .inst-tape,
+.institutional-workspace[data-inst-theme=light] .inst-dom{background:#f8faf9;color:#253037;border-color:#bbc3c7}
+.institutional-workspace[data-inst-theme=light] .inst-heading,
+.institutional-workspace[data-inst-theme=light] .inst-tape th,
+.institutional-workspace[data-inst-theme=light] .inst-dom th{background:#e1e7e9;color:#42515b;border-color:#c4ccd1}
+.institutional-workspace[data-inst-theme=light] .inst-heading span,
+.institutional-workspace[data-inst-theme=light] #instVwap,
+.institutional-workspace[data-inst-theme=light] .inst-depth-note,
+.institutional-workspace[data-inst-theme=light] .inst-dom small,
+.institutional-workspace[data-inst-theme=light] .inst-tape small{color:#53616a}
+.institutional-workspace[data-inst-theme=light] .inst-tape td,
+.institutional-workspace[data-inst-theme=light] .inst-dom td{border-color:#dce2e5}
+.institutional-workspace[data-inst-theme=light] .inst-tape tr.buy{background:#dcece5;color:#135536}
+.institutional-workspace[data-inst-theme=light] .inst-tape tr.sell{background:#f5e3e4;color:#8b2530}
+.institutional-workspace[data-inst-theme=light] .inst-dom td:nth-child(2){background:#e6eaec;color:#19242a}
+.institutional-workspace[data-inst-theme=light] .inst-dom tr.mark td:nth-child(2){background:#f1dfac;color:#19242a}
