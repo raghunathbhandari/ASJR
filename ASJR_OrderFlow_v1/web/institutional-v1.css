@@ -111,3 +111,9 @@
 .institutional-workspace .visual-direction .sell[aria-pressed=true]{background:var(--inst-trade-sell-bg);color:var(--asjr-trade-negative);border-color:var(--asjr-trade-negative);outline:none}
 .institutional-workspace #fullRisk{color:var(--asjr-trade-negative)}
 .institutional-workspace #fullReward{color:var(--asjr-trade-positive)}
+
+/* Chart type lives in the toolbar, before Charts; selection is not a trade action. */
+.inst-chart-type{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap}
+.inst-chart-type[hidden]{display:none!important}
+.inst-chart-type select{max-width:185px;min-width:150px;padding:6px;font-size:11px}
+.inst-chart-type input{width:64px;padding:6px;font-size:11px}

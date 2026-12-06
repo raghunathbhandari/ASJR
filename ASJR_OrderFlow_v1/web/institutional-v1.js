@@ -2,6 +2,44 @@
 const el=id=>document.getElementById(id);
 let chart,series,fullVolume,overlay=el("overlay"),latest=null,lastKey="",lastHistoryCount=0,lines=[],referenceLabels=[],busy=false,chosen=ASJRView.initialSymbol,generation=0;
 const fullChart=document.body.classList.contains("full-workspace");
+const MODE_KEY="asjr.institutional.chartType";
+let chartMode="footprint",displayBars=[],displayIndex=new Map(),renkoBrick=2;
+try{const v=localStorage.getItem(MODE_KEY);if(ASJRChartModes.modes.includes(v))chartMode=v;}catch(e){}
+el("instChartType").value=chartMode;
+function currentBrick(s){
+ const tick=s?.volume_unit==="contracts"?.25:.01;
+ const key="asjr.institutional.brick."+(s?.symbol||chosen||"MES");
+ let n=ASJRChartModes.defaultBrick(s?.symbol||chosen||"MES");
+ try{const v=localStorage.getItem(key);if(v!==null&&Number(v)>=tick&&Number(v)<=10000)n=Number(v);}catch(e){}
+ return ASJRChartModes.brickTicks(n,tick)*tick;
+}
+function updateChartControls(s){
+ const tick=s?.volume_unit==="contracts"?.25:.01;
+ renkoBrick=currentBrick(s);
+ el("instBrickControl").hidden=chartMode!=="renko";
+ const input=el("instBrick");
+ input.step=String(tick);input.min=String(tick);
+ if(document.activeElement!==input)input.value=String(renkoBrick);
+ el("fit").textContent=chartMode==="footprint"?"Recent footprint":chartMode==="renko"?"Recent bricks":"Recent chart";
+}
+function changeChartMode(value){
+ if(!ASJRChartModes.modes.includes(value))return;
+ chartMode=value;lastKey="";candleHoverTime=null;
+ try{localStorage.setItem(MODE_KEY,value);}catch(e){}
+ updateChartControls(latest);
+ if(chart)chart.timeScale().applyOptions({barSpacing:value==="footprint"?146:value==="balloon"?64:18});
+ if(latest)paint(latest);else draw();
+}
+el("instChartType").addEventListener("change",()=>changeChartMode(el("instChartType").value));
+el("instBrick").addEventListener("change",()=>{
+ const tick=latest?.volume_unit==="contracts"?.25:.01;
+ const n=Number(el("instBrick").value);
+ if(!Number.isFinite(n)||n<tick||n>10000){el("instBrick").value=String(renkoBrick);return;}
+ renkoBrick=ASJRChartModes.brickTicks(n,tick)*tick;
+ try{localStorage.setItem("asjr.institutional.brick."+(latest?.symbol||chosen||"MES"),String(renkoBrick));}catch(e){}
+ lastKey="";el("instBrick").value=String(renkoBrick);
+ if(latest)paint(latest);
+});
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=n=>n==null?"—":Number(n).toFixed(2);
 const uk=t=>t?new Date(t*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";
@@ -111,19 +149,20 @@ function fullLevelStyle(k){
  return {color:palette.rth,lineWidth:1,lineStyle:2};
 }
 function fitView(){
- const n=latest?.bars?.length||0;if(!n)return;
+ const n=displayBars.length;if(!n)return;
  const w=el("chartbox").clientWidth-chart.priceScale("right").width();
- const count=Math.max(2,Math.min(7,Math.floor((w-100)/150)));
+ const spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18;
+ const count=Math.max(2,Math.min(chartMode==="footprint"?7:120,Math.floor((w-100)/spacing)));
  chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-count-0.5),to:n-1+1.4});
 }
 let candleHoverTime=null;
 let candleIndex=new Map();
 function candleReadout(){
- const bars=latest?.bars||[];
+ const bars=displayBars;
  const hovered=candleHoverTime===null?null:candleIndex.get(candleHoverTime);
  const b=hovered||bars.at(-1);
  const label=el("instCandleTime"),change=el("instChg");
- label.textContent=(hovered?"Selected":"Latest")+" · "+(b?uk(b.time):"—");
+ label.textContent=(hovered?"Selected":"Latest")+(chartMode==="renko"?" brick":"")+" · "+(b?uk(b.sourceTime??b.time):"—");
  for(const [id,key] of [["instO","open"],["instH","high"],["instL","low"],["instC","close"]]){
   el(id).textContent=Number.isFinite(b?.[key])?money(b[key]):"—";
  }
@@ -136,14 +175,20 @@ function boot(){
  const L=window.LightweightCharts;
  chart=L.createChart(el("chart"),{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text,attributionLogo:true},
  grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:.18}},
- timeScale:{timeVisible:true,secondsVisible:false,barSpacing:146,borderColor:palette.border,tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
- series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false});
+ timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:chartMode==="balloon"?64:18,borderColor:palette.border,tickMarkFormatter:(t,type)=>{
+  if(typeof t!=="number")return null;
+  if(chartMode==="renko"){const source=displayIndex.get(t)?.sourceTime;return source?ukClock(source):"";}
+  return type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t);
+ }},localization:{timeFormatter:t=>typeof t==="number"?(chartMode==="renko"?(displayIndex.has(t)?uk(displayIndex.get(t).sourceTime):"Brick") :uk(t)):String(t)}});
+ series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false,
+ autoscaleInfoProvider:original=>{const info=original(),mark=latest?.bars?.at(-1)?.close;if(chartMode!=="renko"||!info?.priceRange||!Number.isFinite(mark))return info;return {...info,priceRange:{minValue:Math.min(info.priceRange.minValue,mark),maxValue:Math.max(info.priceRange.maxValue,mark)}};}
+ });
  chart.subscribeCrosshairMove(param=>{
   candleHoverTime=typeof param.time==="number"&&param.point&&candleIndex.has(param.time)?param.time:null;
   candleReadout();
  });
  el("chartbox").addEventListener("pointerleave",()=>{candleHoverTime=null;candleReadout();});
- el("fit").textContent="Recent footprint";el("fit").onclick=fitView;
+ updateChartControls(latest);el("fit").onclick=fitView;
  setInterval(draw,150);
 }
 function groupRows(rows,step,base,profile=false){
@@ -162,10 +207,10 @@ function draw(){
  const box=el("chartbox"),w=box.clientWidth,h=box.clientHeight,dpr=window.devicePixelRatio||1;
  if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);}
  const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
- const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=bottom-28;
+ const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=chartMode==="renko"?bottom:bottom-28;
  if(right<60||floor<40)return;
- const bars=latest.bars||[],mark=bars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round(px()*100);
- if(!Number.isFinite(mark)||base<=0)return;
+ const bars=displayBars,mark=bars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round(px()*100);
+ if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){el("instRowInfo").textContent="Renko · "+money(renkoBrick)+" points · no completed bricks";el("instModeLegend").textContent="Completed source closes only";el("instDeltaLegend").textContent="No per-brick delta";}return;}
  const y0=series.priceToCoordinate(mark),y1=series.priceToCoordinate(mark+base/100);
  const pix=y0==null||y1==null?0:Math.abs(y1-y0);
  if(!pix)return;
@@ -174,7 +219,9 @@ function draw(){
  const lane=Math.min(126,Math.max(50,right*.18)),edge=right-lane-5;
  const spacing=chart.timeScale().options().barSpacing;
  const half=Math.min(73,Math.max(0,spacing/2-2));
- el("instRowInfo").textContent="Sell | OHLC | Buy | Δ · row $"+(step/100).toFixed(2)+(group>1?" (grouped)":"")+" · inferred";
+ el("instRowInfo").textContent=chartMode==="footprint"?"Sell | OHLC | Buy | Δ · row $"+(step/100).toFixed(2)+(group>1?" (grouped)":"")+" · inferred":chartMode==="renko"?"Renko · "+money(renkoBrick)+" points · completed "+el("tf").value+"m closes":chartMode==="balloon"?"Balloon · captured large trades":chartMode==="line"?"Line · real bar closes":"Normal · real OHLC candles";
+ el("instModeLegend").textContent=chartMode==="footprint"?"Grey dot = unknown side · outline = bar POC":chartMode==="renko"?"Synthetic bricks · 2-brick reversal · real market levels":chartMode==="balloon"?"Circle size = trade size · colour = inferred side":"Gold dot = restored historical OHLC";
+ el("instDeltaLegend").textContent=chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  const profiles=groupRows(latest.profile,step,base,true);
  const maxV=profiles.reduce((m,r)=>Math.max(m,r.volume),1);
@@ -186,17 +233,29 @@ function draw(){
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
  const short=n=>Math.abs(n)>=10000?(n/1000).toFixed(1)+"k":fmt(n);
  ctx.save();ctx.beginPath();ctx.rect(0,0,edge,floor);ctx.clip();
+ if(chartMode==="line"){
+  ctx.strokeStyle=palette.close;ctx.lineWidth=1.6;ctx.beginPath();let connected=false;
+  for(const b of bars){
+   const x=chart.timeScale().timeToCoordinate(b.time),y=series.priceToCoordinate(b.close);
+   if(x==null||y==null||!Number.isFinite(x)||!Number.isFinite(y)){connected=false;continue;}
+   if(connected)ctx.lineTo(x,y);else ctx.moveTo(x,y);connected=true;
+  }
+  ctx.stroke();
+ }
  for(const b of bars){
   const x=chart.timeScale().timeToCoordinate(b.time);if(x==null||x<0||x>edge)continue;
   const yo=series.priceToCoordinate(b.open),yc=series.priceToCoordinate(b.close),yh=series.priceToCoordinate(b.high),yl=series.priceToCoordinate(b.low);
   if([yo,yc,yh,yl].some(v=>v==null||!Number.isFinite(v)))continue;
   const {fill,outline}=candleColors(b.close>=b.open);
-  ctx.strokeStyle=outline;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();
-  const bodyY=Math.min(yo,yc),bodyH=Math.max(1,Math.abs(yo-yc));
-  ctx.fillStyle=fill;ctx.fillRect(x-2,bodyY,4,bodyH);
-  if(outline!==fill){ctx.strokeStyle=outline;ctx.strokeRect(x-2,bodyY,4,bodyH);}
-  const rows=groupRows(b.footprint,step,base),peak=rows.reduce((m,r)=>Math.max(m,r.volume),0),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
-  if(half>=64&&x-half>=0&&x+half<=edge){
+  if(chartMode!=="line"){
+   if(chartMode!=="renko"){ctx.strokeStyle=outline;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();}
+   const bodyY=Math.min(yo,yc),bodyH=Math.max(1,Math.abs(yo-yc));
+   const bodyW=chartMode==="footprint"?4:chartMode==="balloon"?Math.max(3,Math.min(9,spacing*.18)):Math.max(1,Math.min(34,spacing*.78));
+   ctx.fillStyle=fill;ctx.fillRect(x-bodyW/2,bodyY,bodyW,bodyH);
+   if(outline!==fill){ctx.strokeStyle=outline;ctx.strokeRect(x-bodyW/2,bodyY,bodyW,bodyH);}
+  }
+  if(chartMode==="footprint"&&half>=64&&x-half>=0&&x+half<=edge){
+   const rows=groupRows(b.footprint,step,base),peak=rows.reduce((m,r)=>Math.max(m,r.volume),0),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
    for(const r of rows){
     const y=series.priceToCoordinate(r.price);if(y==null||y<rowH/2||y>floor-rowH/2)continue;
     const left=x-half+2,sellX=x-5,buyX=x+5,deltaX=x+half-25,barX=x+half-43;
@@ -212,8 +271,30 @@ function draw(){
   }
   if(b.source==="historical"||b.source==="mixed"){ctx.fillStyle=palette.historic;ctx.beginPath();ctx.arc(x,yh-5,2,0,Math.PI*2);ctx.fill();}
  }
+ if(chartMode==="balloon"){
+  const tf=Number(el("tf").value)*60,candidates=[];
+  for(const b of latest.bubbles||[]){
+   const x=chart.timeScale().timeToCoordinate(Math.floor(b.time/tf)*tf),y=series.priceToCoordinate(b.price),size=Number(b.size);
+   if(x==null||y==null||!Number.isFinite(size)||size<=0||x<0||x>edge||y<0||y>floor)continue;
+   candidates.push({...b,x,y,size});
+  }
+  const maxSize=candidates.reduce((m,b)=>Math.max(m,b.size),1),placed=[];
+  for(const b of candidates.sort((a,b)=>b.size-a.size).slice(0,250)){
+   const radius=Math.min(18,Math.max(3,Math.min(spacing*.30,18)*Math.sqrt(b.size/maxSize)));
+   if(b.x-radius<0||b.x+radius>edge||b.y-radius<0||b.y+radius>floor||placed.some(p=>Math.hypot(p.x-b.x,p.y-b.y)<p.radius+radius+2))continue;
+   placed.push({...b,radius});
+  }
+  for(const b of placed.reverse()){
+   const c=b.side==="buy"?palette.posBar:b.side==="sell"?palette.negBar:palette.unknown;
+   ctx.beginPath();ctx.arc(b.x,b.y,b.radius,0,2*Math.PI);
+   ctx.fillStyle=c;ctx.globalAlpha=.35;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke();
+   if(b.radius>=8){ctx.font="10px system-ui";ctx.textAlign="center";ctx.fillStyle=palette.text;ctx.fillText(short(b.size),b.x,b.y,b.radius*2-2);}
+  }
+  el("bubblecount").textContent="Visible "+placed.length+" / "+candidates.length+" captured large trades";
+ }
  ctx.restore();
- // Bar delta strip shares exactly the candle time coordinates. No missing data fabricated.
+ // Real time-bar delta only. Renko does not allocate inferred volume to synthetic bricks.
+ if(chartMode!=="renko"){
  ctx.fillStyle=palette.strip;ctx.fillRect(0,floor,right,bottom-floor);
  for(const b of bars){const x=chart.timeScale().timeToCoordinate(b.time);if(x==null||x<0||x>edge)continue;
   const has=(b.footprint||[]).length>0;
@@ -222,8 +303,9 @@ function draw(){
   ctx.fillStyle=d==null?palette.missing:d>=0?palette.stripPos:palette.stripNeg;ctx.fillRect(x-a,floor+2,2*a-2,22);
   if(a>13){ctx.textAlign="center";ctx.fillStyle=d==null?palette.missingText:d>=0?palette.stripPosText:palette.stripNegText;ctx.fillText(d==null?"—":signed(d),x,floor+13,2*a-5);}
  }
+ }
  ctx.restore();
- if(half<64)el("instRowInfo").textContent+=" · zoom in for numbers";
+ if(chartMode==="footprint"&&half<64)el("instRowInfo").textContent+=" · zoom in for numbers";
  const labelCanvas=el("fullLabelCanvas"),scroll=el("chartScroll");
  if(labelCanvas&&scroll&&scroll.scrollLeft>0){
   const lw=labelCanvas.clientWidth,lh=labelCanvas.clientHeight;
@@ -279,7 +361,9 @@ async function tape(){
 function paint(s){
  s.chart_tf=el("tf").value;
  if(latest&&(latest.symbol!==s.symbol||latest.chart_tf!==s.chart_tf))candleHoverTime=null;
- latest=s;candleIndex=new Map((s.bars||[]).map(b=>[b.time,b]));
+ latest=s;updateChartControls(s);
+ displayBars=chartMode==="renko"?ASJRChartModes.renko(s.bars,Number(s.chart_tf)*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):s.bars||[];
+ displayIndex=new Map(displayBars.map(b=>[b.time,b]));candleIndex=displayIndex;
  if(!candleIndex.has(candleHoverTime))candleHoverTime=null;
  candleReadout();
  const sel=el("ticker"),before=sel.value;
@@ -303,15 +387,15 @@ function paint(s){
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
  if(!chart)return;
- el("empty").style.display=b?"none":"block";el("empty").textContent=s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
- const key=s.symbol+"/"+el("tf").value;
+ el("empty").style.display=displayBars.length?"none":"block";el("empty").textContent=chartMode==="renko"?"No completed Renko bricks at this size":s.demo?"Waiting for demo trades…":"Waiting for captured IBKR trades…";
+ const key=s.symbol+"/"+el("tf").value+"/"+chartMode+(chartMode==="renko"?"/"+renkoBrick:"");
  series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?0.25:0.01}});
- series.setData(s.bars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
+ series.setData(displayBars.map(({time,open,high,low,close})=>({time,open,high,low,close})));
  
  const historyCount=s.reference_chart_bars||0;
- if(s.bars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
+ if(displayBars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
   if(fullChart||historyCount){fitView();lastKey=key;}
-  else{if(key!==lastKey&&s.bars.length){const n=s.bars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}}
+  else{if(key!==lastKey&&displayBars.length){const n=displayBars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}}
  }
  lastHistoryCount=historyCount;
  lines.forEach(l=>series.removePriceLine(l));lines=[];referenceLabels=[];

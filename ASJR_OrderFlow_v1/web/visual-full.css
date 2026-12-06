@@ -103,7 +103,6 @@
 .full-menu-heading{display:flex;align-items:center;gap:9px;padding:8px 9px 14px;margin-bottom:7px;border-bottom:1px solid #34393d;color:#e1e5e9}
 .full-menu-heading svg{width:19px;height:19px;flex:none}.full-workspace .full-menu-heading strong{font-size:15px;font-weight:650;color:inherit}
 .full-workspace .full-menu nav button,.full-workspace .full-menu nav a{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:9px 10px;border:0;border-radius:6px;background:transparent;box-shadow:none;text-decoration:none;color:#d8dde2;font-size:14px;font-weight:500;line-height:1.35;text-align:left;cursor:pointer;white-space:normal}
-.full-workspace .full-menu nav #addTicker{background:#293c52;color:#e4edf6}
 .full-workspace .full-menu nav button:hover,.full-workspace .full-menu nav a:hover{background:#293c52;color:#f0f4f7}
 .full-workspace .full-menu nav button:focus-visible,.full-workspace .full-menu nav a:focus-visible{outline:2px solid #8eb9f1;outline-offset:-2px}
 .full-workspace .full-menu nav button:disabled{opacity:.45;cursor:not-allowed}
