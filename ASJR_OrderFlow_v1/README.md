@@ -1,8 +1,8 @@
 # ASJR OrderFlow v1 — MONK
 
-Private, read-only US stock and CME micro-futures order-flow research dashboard. Live IBKR trades and BidAsk ticks, historical recovery, candle/price footprints, actual-print bubbles, volume and delta profiles, and anchored reference levels. No order submission or automatic trade signals.
+Private US stock and CME micro-futures order-flow research dashboard with separate manual PAPER execution pilot. Live IBKR trades and BidAsk ticks, historical recovery, candle/price footprints, actual-print bubbles, volume and delta profiles, and anchored reference levels. No LIVE execution or automatic strategy orders.
 
-**Current baseline:** 2026-12-04 UK evening, code commit `3d6bd32e`. COHR and MESZ6 observed receiving live data in operator screenshots. MNQ supported by code but not live verified. Paper Gateway is the data connection, not proof of entitlement or complete exchange coverage.
+**Current baseline:** 2026-12-06 20:43 UK, code commit `4db4d825`. Independent paid data username shared with existing paper login; operator confirmed historical tick access with primary Mobile connected and existing MES backfill progressing without restart. Live-session coexistence and complete history remain to verify. See [current AI session handoff](docs/08_AI_SESSION_HANDOFF.md).
 
 ## Documentation
 - [01 Architecture](docs/01_ARCHITECTURE.md)
@@ -45,3 +45,6 @@ Mobile: Tailscale Serve private HTTPS may proxy to live loopback 8765. Configure
 
 ## Visual Trading V1 (separate paper pilot)
 [Specification and acceptance checklist](docs/10_VISUAL_TRADING_V1.md). Existing charts remain read-only; separate Charts menu link /static/visual-v1.html enables manual MES paper requests via dedicated client 185. No live execution. Requires paper Gateway API write permission and acceptance testing.
+
+## Start a new AI session
+Read [08_AI_SESSION_HANDOFF.md](docs/08_AI_SESSION_HANDOFF.md) latest checkpoint first, then [05_VPS_BOT.md](docs/05_VPS_BOT.md), [02_DATA.md](docs/02_DATA.md), [06_TEST_PLAN.md](docs/06_TEST_PLAN.md), and [11_NEXT_PHASE_REQUIREMENTS.md](docs/11_NEXT_PHASE_REQUIREMENTS.md). Inspect current main before editing. Every SSH block must establish the exact absolute working directory. Preserve paper-only execution and unresolved-request safeguards; no restart for docs-only changes.

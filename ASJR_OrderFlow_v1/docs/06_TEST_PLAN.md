@@ -59,3 +59,14 @@ Per order leg and completed round trip: expected vs actual fill, request and fir
 - Verify five picker options, correct icon/name/checkmark, keyboard and touch operation, persisted choice, neutral Manage Tickers. Verify Green/Purple and MONK directional semantics across linked displays; candle direction may differ from delta.
 - Compare actual OHLC/Line with source bars, Balloon with captured trades, Footprint with source quantities/unknown/POC/delta. Renko tick-rounded size, two-box reversal, completed closes only, actual source-time mapping, empty state and no fabricated per-brick delta. Verify actual market price and order overlays/dragging across modes and no additional IBKR imports on switching.
 - Dec 6 local MES BUY LIMIT draft quantity 1, TP/SL drag and OK validation passed. Submission correctly blocked by unresolved prior MES/unscoped request; no broker order sent. Fresh broker reconciliation necessary before further submission tests. Not evidence of broker acknowledgement, fill, latency or slippage. No test order without operator approval. Mandatory one-contract backend enforcement and audit still pending.
+
+## Dec 6 — Controlled primary-Mobile coexistence acceptance
+| Test | Observed outcome |
+|---|---|
+| Old entitlement, mobile logged out | COHR TRADES 100, BID_ASK 112; API handshake passed |
+| Old entitlement, primary Mobile logged in | API connected; COHR TRADES 10187 explicit different-IP failure; BID_ASK not reported |
+| New secondary entitlement shared to existing paper login, primary Mobile logged in | COHR TRADES 100, BID_ASK 112; no restart |
+| Existing worker | 25 successful MES historical BID_ASK pages, advancing cursor, 349–493 ms per supplied response, ~25s pacing |
+| Latest health | Zero FAIL; closed-hours live stream checks SKIP; API/backfill/paper PASS |
+
+Operator-provided historical evidence, not independent AI execution. Pass for tested historical access, not live market, full coverage or order submission. Next actual CME open: verify fresh Last/BidAsk while primary Mobile logged in, active/desired symbols, session rollover, parallel history, actual missing data recovery and deduplication, CPU/RAM/disk, no competing codes. Existing unresolved journal remains blocked. No restart just to test. Future conflict regression: 10187 + different-IP text must classify as competing access rather than generic permission; 162 without that text may be other causes; 10197 handling and explicit recovery evidence, no false recovery from handshake alone. Dedicated mechanism not implemented.

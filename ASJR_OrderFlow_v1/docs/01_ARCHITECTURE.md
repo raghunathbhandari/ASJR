@@ -14,3 +14,6 @@ IB Gateway paper API (loopback 4002) → collector.py (read-only 182) → privat
 
 ## Boundaries
 Git holds code, docs and seed CSV only. No real tick data, account IDs, credentials or raw logs in Git. Raw local disk retention pending. No public API, orders, strategies or auto execution.
+
+## Dec 6 — Data ownership and independent jobs (current)
+Primary live user uses IBKR Mobile/Web; secondary live user owns paid L1 entitlements, shared to existing paper Gateway username via Client Portal. Paper login and port 4002 unchanged. Operator confirmed historical access while primary Mobile connected after migration. Collector 182 and serial asynchronous history worker 184 remain independent jobs within the same BOT process/event loop; execution 185 is manual paper only. New session live capture need not wait for prior-session history; existing deduplication/live precedence, maintenance/resource guards and pacing apply. Dedicated session-conflict status and coordinated recovery remain proposed. This supersedes earlier chart-only/no-order descriptions; no live execution.
