@@ -1,0 +1,32 @@
+/* Institutional workspace: existing order controls, light analytical surfaces. */
+.institutional-workspace .full-main{grid-template-columns:250px minmax(0,1fr) 184px;height:calc(100dvh - 50px);min-height:760px;gap:5px}
+.institutional-workspace .full-main.pane-hidden{grid-template-columns:minmax(0,1fr) 184px}
+.institutional-workspace .full-chart-pane{background:#fff;color:#252d32;border-radius:3px}
+.institutional-workspace .full-chart-pane .metrics{gap:3px;padding:5px}
+.institutional-workspace .metrics div{background:#eff2f3;color:#4c5962;padding:5px;font-size:10px}
+.institutional-workspace .metrics strong{color:#17232b;font-size:14px;font-variant-numeric:tabular-nums}
+.institutional-workspace .full-label-extension{background:#fff}
+.institutional-workspace .legend{color:#4b535a;background:#eef1f2;font-size:10px;padding:6px;gap:4px}
+.institutional-workspace .full-trade-pane{padding:6px;gap:6px}
+.inst-context,.inst-tape,.inst-dom{background:#f8faf9;color:#253037;border:1px solid #bbc3c7;border-radius:3px;min-width:0}
+.inst-heading{display:flex;justify-content:space-between;align-items:center;gap:4px;padding:7px 6px;background:#e6ebed;font-size:11px;border-bottom:1px solid #c4ccd1}
+.inst-heading span{font-size:9px;text-align:right;color:#53616a}
+#instContext{width:100%;height:120px;display:block}
+#instVwap,.inst-depth-note{font-size:10px;margin:5px 7px;color:#4b5962}
+.inst-tape{display:flex;flex-direction:column;min-height:144px;flex:1}
+.inst-dom{display:flex;flex-direction:column;overflow:hidden}
+.inst-table-scroll{overflow:auto;min-height:0;flex:1}
+.inst-tape table,.inst-dom table{width:100%;border-collapse:collapse;font:11px ui-monospace,Consolas,monospace;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.inst-tape th,.inst-dom th{position:sticky;top:0;background:#e1e7e9;color:#42515b;z-index:1}
+.inst-tape td,.inst-tape th,.inst-dom td,.inst-dom th{padding:3px 4px;border-bottom:1px solid #dce2e5}
+.inst-tape tr.buy{background:#dcece5;color:#135536}.inst-tape tr.sell{background:#f5e3e4;color:#8b2530}
+.inst-tape tr.unknown{color:#67747c}
+.inst-dom td:nth-child(2){background:#e6eaec;color:#19242a}
+.inst-dom td.bid-live{background:#254e87;color:white}.inst-dom td.ask-live{background:#a7323b;color:white}
+.inst-dom tr.mark td:nth-child(2){background:#f1dfac;font-weight:bold}
+.inst-dom small,.inst-tape small{font-size:9px;color:#53616a;padding:5px}
+.inst-dom .inst-depth-note{line-height:1.4}
+.institutional-workspace #empty{color:#6f7275}
+.institutional-workspace #fullMenu nav a[data-workspace-link]::before{background:#84a8c8;border-radius:2px;width:5px;height:5px;flex:0 0 5px}
+@media(max-width:1050px){.institutional-workspace .full-main{grid-template-columns:216px minmax(0,1fr) 146px}}
+@media(max-width:760px){.institutional-workspace .full-main,.institutional-workspace .full-main.pane-hidden{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.institutional-workspace .full-chart-pane{order:0;height:66dvh;min-height:400px}.institutional-workspace .full-trade-pane{order:1}.inst-dom{order:2;max-height:420px}.inst-tape .inst-table-scroll{max-height:210px}}

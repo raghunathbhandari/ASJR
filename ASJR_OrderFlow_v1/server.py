@@ -7,7 +7,9 @@ import os
 import re
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
+from institutional_data import captured_tape
+from urllib.parse import urlencode
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
@@ -97,8 +99,19 @@ def make_app(watchlist, runtime, demo):
     app.mount("/static",StaticFiles(directory=ROOT/"web"),name="static")
 
     @app.get("/")
-    async def home():
-        return FileResponse(ROOT/"web"/"index.html",headers={"Cache-Control":"no-store"})
+    async def home(request:Request):
+        # Explicit old view query retains legacy charts; normal landing is Visual Full.
+        if request.query_params.get("view"):
+            return FileResponse(ROOT/"web"/"index.html",headers={"Cache-Control":"no-store"})
+        params={k:request.query_params[k] for k in ("symbol","tf") if k in request.query_params}
+        return RedirectResponse("/static/visual-full.html"+("?"+urlencode(params) if params else ""),status_code=307,headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/institutional/tape")
+    async def institutional_tape(request:Request,symbol:str="MES"):
+        try:
+            return captured_tape(request.app.state.collector,symbol)
+        except ValueError as exc:
+            raise HTTPException(400,str(exc))
 
     @app.get("/api/state")
     async def state(request:Request,symbol:str="",minutes:int=5):
