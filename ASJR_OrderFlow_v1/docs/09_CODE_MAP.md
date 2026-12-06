@@ -40,3 +40,18 @@ Inspect exact current source, keep stock paths unchanged where possible, add tar
 
 ## Dec 5 — Standard chart UI
 web/chart-view.js: shared URL state, full document navigation after confirmed POST select, watermark; loaded before live renderers. Watchlist add/type update also reloads.
+
+## Dec 6 — Current additions and superseding API notes
+| Source | Responsibility |
+|---|---|
+| web/institutional-v1.html / .js / .css | Institutional workspace, theme/palette, icon chart picker, footprint, captured context/tape/L1 |
+| web/chart-modes.js | Pure close-based Renko, mode list, tick-rounded brick size |
+| web/visual-v1.js | Shared paper orders, draft, reconciliation display and chart handles |
+| web/visual-full.js / .css | Full workspace and menus |
+| visual_trading.py | Paper execution and positive-evidence reconciliation |
+| diagnostics.py / recovery.py | Health Check and Resolve & Recheck |
+| maintenance.py / resource_guard.py | Scheduled pause and resource throttling |
+| watchdog.py / watchdog.sh | Independent timer, guarded startup and configured notifications |
+| incident_report.py | Local status and optional private-only publishing |
+
+State API also accepts 60/240 minutes. Current server includes private paper execution GET /api/visual/state, GET/POST /api/visual/settings, POST /api/visual/order; diagnostics/recovery and GET /api/institutional/tape. Earlier 'No order API' applies to older chart-only baseline. Paper and same-origin constraints remain.
