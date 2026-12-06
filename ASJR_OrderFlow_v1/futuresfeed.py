@@ -106,11 +106,13 @@ class FuturesFill:
         kind,a,lo,hi=job
         attempt_key=(key,"rth",a) if kind=="rth" else (key,"schedule" if kind=="schedule" else a)
         self.attempt[attempt_key]=time.monotonic()
+        started=time.monotonic()
+        LOG.info("FUTFILL | %s | %s request",key,kind)
         if kind=="schedule":
             schedule=await asyncio.wait_for(ib.reqHistoricalScheduleAsync(contract,10,useRTH=False),25)
             found=ranges(schedule,int(time.time()))
             if found:self.schedules[key]=(time.monotonic(),found)
-            LOG.info("FUTFILL | %s | sessions=%d",key,len(found))
+            LOG.info("FUTFILL | %s | sessions=%d elapsed_ms=%d",key,len(found),int((time.monotonic()-started)*1000))
             return
         bars=await ib.reqHistoricalDataAsync(contract,endDateTime=datetime.fromtimestamp(hi,timezone.utc),
             durationStr="1 D" if hi-lo>3600 else "3600 S",barSizeSetting="1 min",whatToShow="TRADES",
@@ -128,7 +130,7 @@ class FuturesFill:
                 if kind!="rth":
                     self.db.execute("INSERT OR REPLACE INTO future_windows VALUES(?,?,?)",(key,a,min(hi,max(r[1] for r in rows)+60)))
             self.cache.pop(key,None)
-        LOG.info("FUTFILL | %s | candles=%d",key,len(rows))
+        LOG.info("FUTFILL | %s | candles=%d received=%d elapsed_ms=%d",key,len(rows),len(bars),int((time.monotonic()-started)*1000))
     def history(self,key):
         if key not in self.cache:
             rows=list(self.db.execute("SELECT ts,open,high,low,close,volume FROM future_bars WHERE storage_key=? ORDER BY ts DESC LIMIT 4000",(key,)))

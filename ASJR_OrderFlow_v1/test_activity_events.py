@@ -36,3 +36,15 @@ class ActivityEventTest(unittest.TestCase):
         self.assertEqual(h.read("application")["events"][0]["event"],"READY")
         self.assertEqual(h.read("health")["events"][0]["event"],"CONNECTION")
         self.assertEqual(len(h.read("application")["events"]),1)
+
+    def test_history_diagnostics_allowlist(self):
+        h=ActivityEvents()
+        self.emit(h,"orderflow","TICKFILL | OVERNIGHT:COHR | BID_ASK request failed: code=162 reason=permission elapsed_ms=15 retry_s=1800")
+        self.emit(h,"orderflow","TICKFILL | FUT:MES:123 | TRADES response ticks=1000 elapsed_ms=125")
+        self.emit(h,"orderflow","FUTFILL | FUT:MES:123 | candles=390 received=400 elapsed_ms=250")
+        self.emit(h,"orderflow.history.private","TICKFILL | COHR | secret DU1234")
+        self.emit(h,"orderflow","TICKFILL | COHR | TRADES request failed: code=162 reason=DU1234 elapsed_ms=1 retry_s=300")
+        rows=h.read("backfill")["events"]
+        self.assertEqual(len(rows),3)
+        self.assertIn("code=162",rows[0]["detail"])
+        self.assertNotIn("DU1234",str(rows))

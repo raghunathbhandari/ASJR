@@ -13,6 +13,38 @@ PAGE=1000
 WINDOW=300
 PACE=25
 
+def history_error(exc):
+    """Fixed safe dashboard reason; raw broker detail stays in private VPS logs."""
+    code=getattr(exc,"code",getattr(exc,"errorCode",0))
+    code=code if type(code) is int and 0<code<=999999 else 0
+    msg=str(getattr(exc,"message",str(exc))).lower()
+    if code in (354,10089,10186,10187) or any(s in msg for s in ("no market data permission","not subscribed","requires subscription")):
+        reason="permission"
+    elif "pacing" in msg:
+        reason="pacing"
+    elif "different ip" in msg:
+        reason="different_ip"
+    elif "not supported" in msg or "unsupported" in msg or "not available for" in msg:
+        reason="unsupported"
+    elif "no data" in msg or "no historical data" in msg:
+        reason="no_data"
+    elif isinstance(exc,TimeoutError):
+        reason="timeout"
+    elif isinstance(exc,ConnectionError):
+        reason="connection"
+    else:
+        reason="broker_error" if code else "local_error"
+    return code,reason
+
+def log_history_error(event,symbol,operation,exc,elapsed_ms,retry_s):
+    code,reason=history_error(exc)
+    LOG.warning("%s | %s | %s request failed: code=%d reason=%s elapsed_ms=%d retry_s=%d",
+                event,symbol,operation,code,reason,elapsed_ms,retry_s)
+    logging.getLogger("orderflow.history.private").warning(
+        "%s %s %s broker error: %r",event,symbol,operation,exc)
+    return reason
+
+
 class TickBackfill:
     def __init__(self,db):
         self.db=db
@@ -34,6 +66,8 @@ class TickBackfill:
         """)
         self.cache={}
         self.retry={}
+        self.failures={}
+        self.route_retry={}
         self.next_request=0.
 
     def candidates(self,flow,recovered,now=None, futures=False,historical=False):
@@ -59,6 +93,7 @@ class TickBackfill:
     def next_job(self,symbol,flow,recovered,futures=False,newest_first=False,historical=False):
         starts=set(self.schedule(symbol,flow,recovered,futures=futures,historical=historical))
         now=time.monotonic()
+        if now<self.route_retry.get(symbol,0):return None
         direction="DESC" if newest_first else "ASC"
         for start,kind,cursor in self.db.execute("""SELECT start,kind,cursor
              FROM gap_tick_jobs WHERE symbol=? AND day=? AND done=0
@@ -153,10 +188,27 @@ class TickBackfill:
                     del self.cache[old]
         return self.cache[key]
 
+    def defer(self,job,reason):
+        key=job[:4]
+        n=min(7,self.failures.get(key,0)+1)
+        self.failures[key]=n
+        delay=min(3600,300*2**(n-1))
+        now=time.monotonic()
+        if reason in ("permission","unsupported"):
+            delay=max(delay,1800)
+            self.route_retry[job[0]]=now+delay
+        elif reason=="pacing":
+            delay=max(delay,600)
+            self.next_request=max(self.next_request,now+delay)
+        self.retry[key]=now+delay
+        return delay
+
     async def one_page(self,ib,contract,job,futures=False,historical=False):
         # Global pacing across all symbols; BID_ASK is counted twice by IBKR.
         delay=self.next_request-time.monotonic()
         if delay>0:
+            # During a long pacing cooldown return to the scheduler, not a long sleep.
+            if delay>PACE:return
             await asyncio.sleep(delay)
         from resource_guard import GUARD
         if maintenance_active() or GUARD.sample():return
@@ -164,18 +216,24 @@ class TickBackfill:
         symbol,day,start,kind,cursor=job
         if not (futures or historical) and day!=day_et(time.time()):
             return
+        started=time.monotonic()
+        LOG.info("TICKFILL | %s | %s request day=%s start=%d cursor=%d",symbol,kind,day,start,cursor)
         try:
-            if cursor==start:LOG.info("TICKFILL | %s | %s window start day=%s start=%d",symbol,kind,day,start)
             page=await asyncio.wait_for(ib.reqHistoricalTicksAsync(
                 contract,datetime.fromtimestamp(cursor,timezone.utc),"",PAGE,kind,False,False),45)
+            elapsed=int((time.monotonic()-started)*1000)
             if not self.save_page(job,page):
-                self.retry[job[:4]]=time.monotonic()+300
-                LOG.info("TICKFILL | %s | %s empty/unverified; retry",symbol,kind)
+                delay=self.defer(job,"empty")
+                LOG.info("TICKFILL | %s | %s empty/unverified; retry_s=%d elapsed_ms=%d",symbol,kind,delay,elapsed)
+            else:
+                self.failures.pop(job[:4],None)
+                self.retry.pop(job[:4],None)
+                LOG.info("TICKFILL | %s | %s response ticks=%d elapsed_ms=%d",symbol,kind,len(page),elapsed)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            self.retry[job[:4]]=time.monotonic()+300
-            LOG.warning("TICKFILL | %s | %s request failed: %s",symbol,kind,type(exc).__name__)
+            delay=self.defer(job,history_error(exc)[1])
+            log_history_error("TICKFILL",symbol,kind,exc,int((time.monotonic()-started)*1000),delay)
 
 def merge_tick_data(s,flow,recovered,ready,minutes,futures=False,historical=False):
     # Only use historical ticks for minutes missing from the live tick flow.

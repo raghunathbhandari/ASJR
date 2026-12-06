@@ -8,7 +8,7 @@ from datetime import datetime, timezone,timedelta
 from copy import copy
 from zoneinfo import ZoneInfo
 from engine import Flow,day_et, session_start
-from tickbackfill import TickBackfill, merge_tick_data
+from tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from referencefill import ReferenceFill, merge_chart_history
 
 LOG = logging.getLogger("orderflow")
@@ -58,6 +58,9 @@ def merge_snapshot(flow, recovered, minutes, now=None, full=False):
         missing_minutes=len(missing_minutes(flow,recovered,now)),
         backfill_volume=sum(b["volume"] for b in recovered.values()))
     return s
+
+def history_priority(active):
+    return sorted(active.items(),key=lambda item: 0 if item[0]=="MES" else 1)
 
 class GapFill:
     def __init__(self, db):
@@ -141,7 +144,7 @@ class GapFill:
             if maintenance_active() or GUARD.sample():
                 await asyncio.sleep(15)
                 continue
-            for symbol,(contract,kinds) in list(collector.active.items()):
+            for symbol,(contract,kinds) in history_priority(collector.active):
                 if maintenance_active() or GUARD.sample():break
                 if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
                         or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
@@ -169,6 +172,8 @@ class GapFill:
                         self.tickfill.build(storage,base,starts)
                         if not candle_due and refjob is None and job is None:
                             job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True)
+                if job is not None and self.tickfill.next_request-time.monotonic()>25:
+                    job=None  # global tick pacing cooldown; other eligible OHLCV work can continue
                 if not candle_due and refjob is None and job is None and future_job is None:
                     continue
                 if candle_due:
@@ -177,6 +182,8 @@ class GapFill:
                     if maintenance_active() or GUARD.sample():return
                     historical=IB()
                     historical.RaiseRequestErrors=True
+                    started=time.monotonic()
+                    operation="connect"
                     try:
                         await historical.connectAsync(
                             os.getenv("OF_IB_HOST","127.0.0.1"),
@@ -185,6 +192,7 @@ class GapFill:
                             timeout=10,readonly=True)
                         if maintenance_active() or not collector.enabled.get(symbol,False):
                             return
+                        operation="schedule" if future_job and future_job[0]=="schedule" else "history"
                         if is_future:
                             if future_job is not None:
                                 await collector.future_fill.recover(historical,contract,future_key,future_job)
@@ -212,7 +220,7 @@ class GapFill:
                     except asyncio.CancelledError:
                         raise
                     except Exception as exc:
-                        LOG.warning("GAPFILL | %s | request failed: %s",symbol,type(exc).__name__)
+                        log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),0)
                     finally:
                         historical.disconnect()
                 self.running_symbol=symbol
@@ -224,6 +232,9 @@ class GapFill:
                     self.running_symbol=None
                     self.running_task=None
                 await asyncio.sleep(15)
+                # MES gets the next eligible job first; other instruments proceed
+                # when MES has no runnable work (including per-job cooldowns).
+                if symbol=="MES":break
             await asyncio.sleep(5)
 
     def snapshot(self,symbol,flow,minutes,now=None):

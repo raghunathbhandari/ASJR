@@ -107,3 +107,10 @@ class HigherTimeframeTest(unittest.TestCase):
             self.assertEqual(out["bars"][0]["open"],100)
             self.assertEqual(out["bars"][-1]["close"],103)
             self.assertEqual(sum(r["volume"] for r in out["profile"]),35)
+
+class HistoryPriorityTest(unittest.TestCase):
+    def test_mes_first_without_dropping_others(self):
+        from gapfill import history_priority
+        self.assertEqual([s for s,_ in history_priority({"COHR":1,"MNQ":2,"MES":3})],
+                         ["MES","COHR","MNQ"])
+        self.assertEqual(history_priority({"MNQ":2}),[("MNQ",2)])

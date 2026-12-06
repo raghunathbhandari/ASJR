@@ -86,3 +86,5 @@ These are not blockers to collecting further requirements; do not assume approva
 - 2026-12-06: Initial consolidated draft, R01–R08, reviewed source baseline, paper telemetry requirement and approval gates. Awaiting further operator requirements and final confirmation. Documentation only.
 
 - 2026-12-06 09:41 UK: R09 added; MES data recovery first and historical error/retry/coverage improvements. Documentation only.
+
+- 2026-12-06 09:43 UK: Operator explicitly approved a limited MES history/logging improvement ahead of the broader phase. Code changes: MES-first eligible historical work, per-window progressive retry and route-level permission/unsupported cooldown, pacing cooldown, safe broker error code/category plus private diagnostic detail, page counts and elapsed request time, futures schedule/bar response counts. Existing chart coverage remains the readiness measure. No execution code or live routing changes. Broader phase remains awaiting approval. Regression tests added; VPS execution and deployment not verified.

@@ -38,3 +38,20 @@ class TickRecoveryTest(unittest.TestCase):
         self.assertEqual(s["volumes"]["buy"],30)
         self.assertFalse(w.candidates(f,recovered,t+86400))
         db.close()
+
+class HistoryDiagnosticsTest(unittest.TestCase):
+    def test_error_categories_and_backoff(self):
+        from tickbackfill import history_error
+        class Error(Exception):
+            code=162
+        self.assertEqual(history_error(Error("Historical data request pacing violation")),(162,"pacing"))
+        self.assertEqual(history_error(Error("No market data permissions")),(162,"permission"))
+        self.assertEqual(history_error(Error("Other reason")),(162,"broker_error"))
+        db=sqlite3.connect(":memory:");self.addCleanup(db.close)
+        w=TickBackfill(db)
+        job=("OVERNIGHT:COHR","2026-12-04",100,"TRADES",100)
+        self.assertEqual(w.defer(job,"empty"),300)
+        self.assertEqual(w.defer(job,"empty"),600)
+        self.assertGreaterEqual(w.defer(job,"permission"),1800)
+        self.assertIn("OVERNIGHT:COHR",w.route_retry)
+        self.assertNotIn("FUT:MES:1",w.route_retry)

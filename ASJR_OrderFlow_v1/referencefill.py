@@ -175,6 +175,7 @@ class ReferenceFill:
         target,(seg,day,lo,hi)=job
         key=(symbol,seg,day)
         self.retry[key]=time.monotonic()+300
+        started=time.monotonic()
         try:
             if seg=="schedule":
                 schedule=await asyncio.wait_for(ib.reqHistoricalScheduleAsync(
@@ -202,7 +203,8 @@ class ReferenceFill:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            LOG.warning("REFFILL | %s | %s failed: %s",symbol,seg,type(exc).__name__)
+            from tickbackfill import log_history_error
+            log_history_error("REFFILL",symbol,seg,exc,int((time.monotonic()-started)*1000),300)
 
     def store(self,symbol,day,seg,lo,hi,bars):
         rows=[]

@@ -16,6 +16,12 @@ DETAILS={
     "FUTURES":r"contract=[A-Z0-9.]{1,20} expiry=\d{6,8}",
 }
 
+HISTORY_ERROR=r"(?:(?:BID_ASK|TRADES|connect|history|schedule|rth|post|pre|overnight) request failed: code=\d{1,6} reason=(?:permission|pacing|different_ip|unsupported|no_data|timeout|connection|broker_error|local_error) elapsed_ms=\d+ retry_s=\d+)"
+HISTORY_EXTRA={
+    "TICKFILL":r"(?:BID_ASK|TRADES) (?:request day=\d{4}-\d{2}-\d{2} start=\d+ cursor=\d+|response ticks=\d+ elapsed_ms=\d+|empty/unverified; retry_s=\d+ elapsed_ms=\d+)",
+    "FUTFILL":r"(?:(?:schedule|bars|rth) request|sessions=\d+ elapsed_ms=\d+|candles=\d+ received=\d+ elapsed_ms=\d+)",
+}
+
 class ActivityEvents(logging.Handler):
     def __init__(self):
         super().__init__(logging.INFO)
@@ -59,7 +65,9 @@ class ActivityEvents(logging.Handler):
         if msg.startswith("RESOURCE | "):
             self.add("health","SYSTEM","RESOURCE",msg.split(" | ",1)[1],ts);return
         m=re.fullmatch(r"([A-Z]+) \| ("+SYMBOL+r") \| (.{1,200})",msg)
-        if m and m[1] in DETAILS and re.fullmatch(DETAILS[m[1]],m[3]):
+        if m and m[1] in DETAILS and (re.fullmatch(DETAILS[m[1]],m[3])
+                or (m[1] in HISTORY_EXTRA and re.fullmatch(HISTORY_EXTRA[m[1]],m[3]))
+                or (m[1] in ("TICKFILL","GAPFILL","REFFILL") and re.fullmatch(HISTORY_ERROR,m[3]))):
             raw=m[2]
             symbol=raw.split(":")[1] if ":" in raw else raw
             detail=("OVERNIGHT · " if raw.startswith("OVERNIGHT:") else "")+m[3]
