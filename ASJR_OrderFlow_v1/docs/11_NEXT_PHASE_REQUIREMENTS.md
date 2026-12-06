@@ -1,0 +1,76 @@
+# ASJR OrderFlow V1.2 — Next-phase development requirements
+
+**Status: DRAFT — collecting requirements; awaiting Raghu's explicit phase approval.**
+**Opened:** 6 December 2026 (UK). This is the single working requirements register for the next development phase. Keep adding new requirements here before starting implementation. Existing technical documents remain supporting references. A documented requirement is not a deployed feature.
+
+## 1. Objective and scope
+
+Make our own ASJR OrderFlow platform reliable for manual IBKR MES futures and spot US stock trading, with mobile access, reliable order reconciliation, measurable execution performance and a paper-only validation gate. Preserve the approved Full Chart MONK interface and existing volume profile, delta and five-step ASJR VP/OrderFlow research workflow. Do not introduce automatic strategy execution in this phase.
+
+## 2. Confirmed operator requirements
+
+| ID | Requirement | Status |
+| --- | --- | --- |
+| R01 | Total planned capital USD 10,000: 25% (USD 2,500) in IBKR margin account for MES; 75% (USD 7,500) in IBKR cash account for spot stock buy/sell. Not yet confirmed funded. | Agreed; funding later |
+| R02 | Manual MES BUY/SELL (long/short) and manual CLOSE. Stock BUY/SELL/CLOSE for long-only cash-account trading; selling must not unintentionally short. | Agreed; verify |
+| R03 | Futures opening quantity hard-coded to exactly 1 contract, not editable. Enforce at backend submission and aggregate working/open exposure, including rapid/repeated clicks and overlapping requests. Protective and closing orders must reduce exposure, not open a reverse position. Do not restrict a necessary safe exit of an anomalous larger position; block new entries and require reconciliation. Stocks retain configurable quantity. MES is the initial live futures instrument; no expansion to other futures without approval. | Agreed; implement |
+| R04 | Initial MES stop-loss 10 points (USD 50 gross planned risk); profit target 10–15 points (USD 50–75 gross). MES tick 0.25 points, USD 1.25/tick. Protective SL/TP on correct side for long and short. Risk can exceed planned amount due to gaps/slippage. | Agreed; verify/implement |
+| R05 | No increase above one MES contract until at least 100 winning trades and positive aggregate net P&L after fees; scaling requires separate operator approval, never automatic. | Agreed |
+| R06 | Log each IBKR request and correlated response with exact send and receive timestamps, elapsed latency, action, status and IDs; persist across restart. Capture execution and slippage for paper trades. UK time display, millisecond resolution or better. | Agreed; implement |
+| R07 | Historical backtesting/replay and paper testing before live trading. Review execution latency, slippage and all safety/recovery scenarios. Begin live only after operator approval and margin/permission verification, using planned minimum capital and one MES contract. | Agreed |
+| R08 | Collect all phase requirements in this document. Do not start phase implementation or deploy until operator explicitly confirms the complete requirements. | Agreed; current gate |
+
+## 3. Order management and safeguards
+
+Proposed implementation/acceptance details supporting R02–R04 (review with operator before coding):
+- Maintain manual limit and market orders, bracket entry/SL/TP, modification, cancellation and close controls. Use broker-side protective stop and verify actual broker state for each bracket leg. Never assume local placeOrder return is a broker acknowledgement.
+- Preserve existing idempotent request IDs, serialized submission, contract/expiry checks, ownership checks, maintenance guards and positive-evidence reconciliation. Prevent repeated submissions and accidental reversal.
+- Reconcile positions, open/completed orders and execution evidence on startup/reconnect, including orders entered outside ASJR. Block new orders when state is uncertain; do not retry ambiguous order submissions blindly. Verify cancel/fill race and emergency flatten behaviour without losing protection or over-closing.
+- Preserve existing approved chart labels and manual interaction: BUY/SELL entry label with quantity, price and running P&L; SL/TP prices and estimated monetary P&L; individual cancellation/close controls with safe role-specific behavior. Do not remove the protective stop from an open position without an approved safe policy. UI and server must agree on broker-confirmed state.
+- Explicit PAPER/LIVE mode and account identity/route validation. Current pilot connects to a single DU paper account through port 4002; no live route now. Future cash/margin account selection and separate risk checks must be validated before live approval. Futures must have sufficient current margin; cash stock orders must respect settled funds/T+1.
+- Track gross and net realized P&L, running unrealized P&L, fees, trade count, winning trade count, drawdown and account risk. No assumed live prices or broker fees. Avoid using hypothetical account balances as real broker equity.
+
+## 4. IBKR request/response and slippage audit
+
+Full technical acceptance detail is already recorded in [06_TEST_PLAN.md](06_TEST_PLAN.md#dec-6--mandatory-ibkr-latency-and-slippage-acceptance-gate-paper-only). R06 is the governing requirement here.
+
+Record each outbound API request and correlated response/completion/error/timeout. Include connection, historical and contract requests, subscriptions/cancellations, positions, open/completed orders, order submit/modify/cancel/close; for streams capture first response, lifecycle and counts and preserve incoming message timestamps in bounded/rotated telemetry. Distinguish unsolicited events and locally generated order states.
+
+For every trade, record server request receipt, preflight time, each broker send (entry/SL/TP), first genuine broker response, working/ack status, fill receipt and broker execution time where provided, commission, final outcome and UI response. Use UTC timestamps plus Europe/London display with offset and monotonic elapsed time within a process. Never subtract unsynchronized clocks. Correlate request/order/permId/orderRef/contract IDs, including restarts and late callbacks. Keep private durable audit records, bounded/rotated and exportable; sanitized summaries in UI/Discord. Detect missing telemetry and logging failures.
+
+Slippage: save decision/send-time bid, ask, last, quote timestamp/age, order type/side, submitted price and actual fill; for marketable orders compare to executable ask for buy/bid for sell; for limit orders separate resting time from latency; for stops compare trigger and execution. Adverse slippage = fill - reference for BUY, reference - fill for SELL; report points, ticks and USD. Fees separate; missing/stale references explicitly flagged. Paper fills/slippage are simulated and cannot guarantee live results.
+
+Report per trade/leg: timestamps, ack and fill latency, expected vs actual fill, slippage, fees/net P&L, outcome. Aggregate average, median, p95/p99/max, rejects/timeouts, missing/uncertain events and slippage distribution; compare opening volatility and quiet sessions.
+
+## 5. Testing and deployment gates
+
+- G0 — Requirements approval: operator reviews this document and approves the phase scope. No phase coding/deployment before approval.
+- G1 — Implementation/regression: unit and integration tests for fixed futures quantity, cash stock quantity, long/short bracket levels, ownership, account route, duplicate requests, modify/cancel/close, order/fill correlation, latency calculation, slippage arithmetic, persistence, redaction, reconnect and restart. No live routing.
+- G2 — Historical replay/backtest: evaluate the existing five-step setup and 10-point SL/10–15-point targets on available MES data; document coverage, feed assumptions, fill model, fees and ambiguous intrabar ordering; avoid lookahead. Backtest results separate from actual paper results.
+- G3 — Paper deployment and execution tests: deploy only after operator approval and regressions; existing DU account, simulate/track USD 2,500 MES risk budget. Test BUY, SHORT, TP, SL, CLOSE, modify/cancel, repeat clicks, rejection, late/duplicate callbacks, disconnect/reconnect, restart, and opening volatility. Verify phone interface, logs, broker positions/orders, margin preview and telemetry. Paper results are not live execution guarantees.
+- G4 — Review measured evidence: reconciliation, safety, logging completeness, actual paper fill latency/slippage, net performance, failure recovery and VPS overhead. Obtain explicit operator acceptance. No arbitrary latency targets assumed.
+- G5 — Live readiness (separate approval): verify IBKR permissions, account configuration, live market data, current margin and available funds, safe routing, stops and emergency process. Planned one MES contract; no scale-up until R05. Do not activate live merely because paper tests passed.
+
+## 6. Existing code baseline (reviewed 6 Dec, main)
+
+- [visual_trading.py](../visual_trading.py): manual paper-only client, single DU account, supported MES/MNQ/COHR, current generic quantity validator 1–100 and caller-provided quantity in brackets. One-contract futures requirement is not currently enforced by this validator. Current journal records request start epoch/latest state; acknowledgement loop polls at 100 ms with an 8 s timeout. Not exact callback latency.
+- [server.py](../server.py): existing chart API latency measures application processing, not IBKR execution latency.
+- [activity_events.py](../activity_events.py): limited sanitized paper lifecycle log, not complete persistent broker audit.
+- [10_VISUAL_TRADING_V1.md](10_VISUAL_TRADING_V1.md): approved chart and trading baseline; actual paper and browser acceptance still pending.
+- [06_TEST_PLAN.md](06_TEST_PLAN.md): existing regression plan and detailed timing/slippage acceptance requirements.
+
+No new phase code or deployment performed by creating this document.
+
+## 7. Open decisions for phase review
+
+These are not blockers to collecting further requirements; do not assume approval:
+- Whether 10–15 point TP is a default/range or fixed selectable preset; treatment of SL/TP distance from actual market fill versus requested entry and whether later manual changes are restricted.
+- Paper sample size and minimum acceptable metrics before live, separate from 100 winning trades scaling milestone; definition/counting of eligible winning trades (paper vs live, net after costs).
+- Daily loss limit, consecutive loss limits, session cut-off/overnight restrictions, and any additional margin buffer.
+- Market data/latency log retention and reporting/export format; acceptable latency/slippage thresholds after paper baseline.
+- Final live routing/account identifiers, broader stock universe, and emergency protection/flatten policy.
+- Whether strategy checks should remain human confirmations or become software entry guards (no automatic execution approved).
+
+## 8. Change log
+
+- 2026-12-06: Initial consolidated draft, R01–R08, reviewed source baseline, paper telemetry requirement and approval gates. Awaiting further operator requirements and final confirmation. Documentation only.
