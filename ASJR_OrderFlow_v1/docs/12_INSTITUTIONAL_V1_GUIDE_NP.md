@@ -56,3 +56,6 @@
 
 ## 7. परीक्षण
 Theme Dark/Light बदल्दा chart palette र labels पढ्न मिल्ने, DOM/Tape र VWAP स्पष्ट, refresh पछि preference retained, ticker/timeframe switch मा theme retained, र draft/order controls अपरिवर्तित भएको जाँच गर्नुहोस्। यो front-end update हो; Gateway/BOT restart आवश्यक छैन। Browser acceptance testing pending.
+
+## 8. Candle OHLC / Change %
+Chart माथिको दायाँ भागमा O (Open), H (High), L (Low), C (Close) र Chg % देखिन्छ। Default मा पछिल्लो उपलब्ध candle देखिन्छ। Crosshair अर्को candle मा लैजाँदा त्यस candle को समय र विवरण देखिन्छ; mouse हटाउँदा फेरि पछिल्लो candle देखिन्छ। Chg % = (Close − Open) / Open × 100; अघिल्लो candle वा session close सँगको परिवर्तन होइन। हरियो सकारात्मक, रातो नकारात्मक; उपलब्ध नभए —। बजार बन्द हुँदा पछिल्लो captured candle देखिन्छ, live होइन।

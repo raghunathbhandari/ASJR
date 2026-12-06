@@ -40,6 +40,21 @@ function fitView(){
  const count=Math.max(2,Math.min(7,Math.floor((w-100)/150)));
  chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-count-0.5),to:n-1+1.4});
 }
+let candleHoverTime=null;
+let candleIndex=new Map();
+function candleReadout(){
+ const bars=latest?.bars||[];
+ const hovered=candleHoverTime===null?null:candleIndex.get(candleHoverTime);
+ const b=hovered||bars.at(-1);
+ const label=el("instCandleTime"),change=el("instChg");
+ label.textContent=(hovered?"Selected":"Latest")+" · "+(b?uk(b.time):"—");
+ for(const [id,key] of [["instO","open"],["instH","high"],["instL","low"],["instC","close"]]){
+  el(id).textContent=Number.isFinite(b?.[key])?money(b[key]):"—";
+ }
+ const pct=Number.isFinite(b?.open)&&b.open>0&&Number.isFinite(b?.close)?(b.close-b.open)/b.open*100:null;
+ change.textContent=pct===null?"—":(pct>0?"+":"")+pct.toFixed(2)+"%";
+ change.dataset.direction=pct===null||pct===0?"flat":pct>0?"up":"down";
+}
 function boot(){
  if(!window.LightweightCharts){el("empty").textContent="Chart library not installed";return;}
  const L=window.LightweightCharts;
@@ -47,6 +62,11 @@ function boot(){
  grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:.18}},
  timeScale:{timeVisible:true,secondsVisible:false,barSpacing:146,borderColor:palette.border,tickMarkFormatter:(t,type)=>typeof t==="number"?(type<=2?new Date(t*1000).toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):ukClock(t)):null},localization:{timeFormatter:t=>typeof t==="number"?uk(t):String(t)}});
  series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false});
+ chart.subscribeCrosshairMove(param=>{
+  candleHoverTime=typeof param.time==="number"&&param.point&&candleIndex.has(param.time)?param.time:null;
+  candleReadout();
+ });
+ el("chartbox").addEventListener("pointerleave",()=>{candleHoverTime=null;candleReadout();});
  el("fit").textContent="Recent footprint";el("fit").onclick=fitView;
  setInterval(draw,150);
 }
@@ -179,7 +199,11 @@ async function tape(){
  finally{tapeBusy=false;}
 }
 function paint(s){
- s.chart_tf=el("tf").value;latest=s;
+ s.chart_tf=el("tf").value;
+ if(latest&&(latest.symbol!==s.symbol||latest.chart_tf!==s.chart_tf))candleHoverTime=null;
+ latest=s;candleIndex=new Map((s.bars||[]).map(b=>[b.time,b]));
+ if(!candleIndex.has(candleHoverTime))candleHoverTime=null;
+ candleReadout();
  const sel=el("ticker"),before=sel.value;
  if([...sel.options].map(o=>o.value).join(",")!==s.watchlist.join(",")){
   sel.replaceChildren(...s.watchlist.map(v=>new Option(v,v)));
@@ -247,7 +271,7 @@ async function refresh(){
  finally{busy=false;}
 }
 el("ticker").onchange=()=>ASJRView.select(el("ticker").value,chosen,()=>{generation++;});
-el("tf").onchange=()=>{if(ASJRView.switching)return;generation++;ASJRView.remember(chosen);refresh();};
+el("tf").onchange=()=>{if(ASJRView.switching)return;candleHoverTime=null;candleReadout();generation++;ASJRView.remember(chosen);refresh();};
 boot();
 async function startView(){
  if(!chosen&&document.body.dataset.market==="futures"){

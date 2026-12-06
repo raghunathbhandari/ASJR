@@ -79,3 +79,13 @@
 .institutional-workspace[data-inst-theme=light] .inst-tape tr.sell{background:#f5e3e4;color:#8b2530}
 .institutional-workspace[data-inst-theme=light] .inst-dom td:nth-child(2){background:#e6eaec;color:#19242a}
 .institutional-workspace[data-inst-theme=light] .inst-dom tr.mark td:nth-child(2){background:#f1dfac;color:#19242a}
+
+/* Selected candle data in the existing top-right metrics area. */
+.institutional-workspace .inst-candle-readout{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;gap:9px;flex-wrap:wrap;padding:3px 5px;min-width:0;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;color:inherit}
+.inst-candle-readout span{display:inline-flex;gap:4px;align-items:baseline}
+.inst-candle-readout b{font-size:12px;font-weight:650}
+.inst-candle-time{font-size:10px;opacity:.8}
+.inst-candle-readout [data-direction=up]{color:#168447}.inst-candle-readout [data-direction=down]{color:#b32c40}
+.institutional-workspace[data-inst-theme=dark] .inst-candle-readout [data-direction=up]{color:#62d994}
+.institutional-workspace[data-inst-theme=dark] .inst-candle-readout [data-direction=down]{color:#ff8495}
+@media(max-width:760px){.institutional-workspace .inst-candle-readout{margin-left:0;justify-content:flex-start;flex-basis:100%;gap:5px;font-size:10px}.inst-candle-readout b{font-size:11px}}
