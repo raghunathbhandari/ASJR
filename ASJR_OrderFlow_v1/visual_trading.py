@@ -202,6 +202,7 @@ class VisualTrading:
             self.db.execute("CREATE TABLE IF NOT EXISTS request_scopes(id TEXT PRIMARY KEY, symbol TEXT NOT NULL)")
             self.db.execute("CREATE TABLE IF NOT EXISTS visual_settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             self.db.execute("INSERT OR IGNORE INTO visual_settings VALUES('multiple_trades',1)")
+            self.db.execute("INSERT OR IGNORE INTO visual_settings VALUES('multiple_pending_orders',1)")
             self.db.commit()
 
     def close(self):
@@ -300,18 +301,22 @@ class VisualTrading:
                 and t.orderStatus.status in WORKING and order_price(t.order)==price)
 
     def settings(self):
-        if self.db is None:return {"multiple_trades":False}
-        row=self.db.execute("SELECT value FROM visual_settings WHERE key='multiple_trades'").fetchone()
-        return {"multiple_trades":bool(row and row[0]==1)}
+        if self.db is None:return {"multiple_trades":False,"multiple_pending_orders":False}
+        values=dict(self.db.execute("SELECT key,value FROM visual_settings WHERE key IN ('multiple_trades','multiple_pending_orders')"))
+        # Existing databases retain the previous cross-ticker behavior.
+        return {"multiple_trades":values.get("multiple_trades",0)==1,
+                "multiple_pending_orders":values.get("multiple_pending_orders",1)==1}
 
     async def set_settings(self,d):
         if not self.enabled or self.db is None:raise ValueError("Paper execution disabled")
-        if not isinstance(d,dict) or set(d)!={"multiple_trades"} or type(d["multiple_trades"]) is not bool:
-            raise ValueError("multiple_trades must be true or false")
+        allowed={"multiple_trades","multiple_pending_orders"}
+        if not isinstance(d,dict) or not d or not set(d)<=allowed or any(type(x) is not bool for x in d.values()):
+            raise ValueError("Paper settings must be true or false")
         async with self.lock:
             with self.db:
-                self.db.execute("UPDATE visual_settings SET value=? WHERE key='multiple_trades'",(int(d["multiple_trades"]),))
-            LOG.info("Paper multiple_trades=%s",d["multiple_trades"])
+                for k,value in d.items():
+                    self.db.execute("INSERT INTO visual_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(k,int(value)))
+            LOG.info("Paper settings updated: %s",self.settings())
             return self.settings()
 
     def infer_legacy_scopes(self,trades):
@@ -415,8 +420,22 @@ class VisualTrading:
         position=position_info(p) if p else None
         same=all(x.contract.conId==cid for x in sp+st)
         external=any(not owned(t) for t in st)
-        multiple=self.settings()["multiple_trades"]
+        settings=self.settings()
+        multiple=settings["multiple_trades"]
+        multiple_pending=settings["multiple_pending_orders"]
         unresolved=self.unresolved(symbol if multiple else None)
+        # A pending entry or an orphan bracket on another ticker reserves the
+        # single-pending slot. Protective exits on a confirmed position do not.
+        # If another request is unresolved, do not assume its pending slot is free.
+        other_pending=False
+        if not multiple_pending:
+            for t in ts:
+                if t.contract.symbol==symbol or t.orderStatus.status in TERMINAL:continue
+                tp=next((x for x in ps if x.contract.conId==t.contract.conId),None)
+                if tp is None or role(t,tp)=="ENTRY" or not owned(t):
+                    other_pending=True
+                    break
+            if self.unresolved():other_pending=True
         uncertain=any(r[0] in ("sending","uncertain") for r in unresolved)
         pending=any(r[0]=="pending" for r in unresolved) or any(t.orderStatus.status in PENDING|{"PendingCancel"} for t in st)
         message=""
@@ -428,12 +447,13 @@ class VisualTrading:
         elif not c:message="Enable "+symbol+" and wait for contract resolution"
         elif sp or st:message=symbol+" already has a position or working order"
         elif not multiple and (ps or ts):message="Single-trade mode: another pilot order/position exists"
+        elif other_pending:message="Multiple pending orders OFF: another entry or unresolved request exists"
         def info(t):
             tp=next((x for x in ps if x.contract.conId==t.contract.conId),None)
             return dict(order_info(t,tp),editable=can_modify(t,tp) and not self.modification_unresolved(t.contract.symbol))
         return dict(mode="PAPER",connected=True,symbol=symbol,tick=step,multiplier=multiplier,contract=name,conId=cid,position=position,
-                    multiple_trades=multiple,positions=[position_info(x) for x in ps],orders=[info(t) for t in ts],message=message,
-                    can_open=bool(c and not sp and not st and not unresolved and (multiple or not (ps or ts))),
+                    multiple_trades=multiple,multiple_pending_orders=multiple_pending,positions=[position_info(x) for x in ps],orders=[info(t) for t in ts],message=message,
+                    can_open=bool(c and not sp and not st and not unresolved and not other_pending and (multiple or not (ps or ts))),
                     can_manage=bool(same and len(sp)<=1 and not external),
                     can_clear=bool(not ps and not any(not owned(t) for t in ts) and (self.unresolved() or any(owned(t) for t in ts))),
                     clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),

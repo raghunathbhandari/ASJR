@@ -253,6 +253,20 @@ class VisualTest(unittest.TestCase):
         self.assertTrue(v.state([pos],[entry],"MNQ")["can_manage"])
         asyncio.run(v.set_settings({"multiple_trades":True}))
         self.assertTrue(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertTrue(v.settings()["multiple_pending_orders"])
+        asyncio.run(v.set_settings({"multiple_pending_orders":False}))
+        self.assertFalse(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertIn("Multiple pending orders OFF",v.state([pos],[entry],"COHR")["message"])
+        # With neither pending orders nor unresolved journal entries, an
+        # existing position elsewhere is permitted by multiple_trades.
+        v.db.execute("UPDATE requests SET state='acknowledged'")
+        entry.orderStatus.status="Submitted"
+        self.assertFalse(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertTrue(v.state([pos],[],"COHR")["can_open"])
+        asyncio.run(v.set_settings({"multiple_trades":True,"multiple_pending_orders":True}))
+        self.assertTrue(v.state([pos],[entry],"COHR")["can_open"])
+        self.assertFalse(v.state([], [entry],"MES")["can_open"])
+        with self.assertRaises(ValueError):asyncio.run(v.set_settings({"multiple_pending_orders":1}))
         v.record("22222222-2222-2222-2222-222222222222","open","COHR")
         self.assertFalse(v.state([],[],"COHR")["can_open"])
         self.assertTrue(v.state([],[],"MNQ")["can_open"])

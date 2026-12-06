@@ -186,20 +186,26 @@ const ASJRTradeAmounts=(()=>{
  }
  const settingsDialog=by("settingsDialog");
  let settingsBusy=false;
+ const settingsKeys={multipleTrades:"multiple_trades",multiplePendingOrders:"multiple_pending_orders"};
+ function lockSettings(locked){by("saveSettings").disabled=locked;for(const id of Object.keys(settingsKeys))by(id).disabled=locked;}
  by("tradeSettings").onclick=async()=>{
   log("CLICK","Settings");if(settingsBusy)return;
-  settingsBusy=true;by("saveSettings").disabled=true;by("multipleTrades").disabled=true;by("settingsMessage").textContent="Loading…";settingsDialog.showModal();
-  try{const r=await fetch("/api/visual/settings",{cache:"no-store"});if(!r.ok)throw Error("Settings unavailable");const d=await r.json();if(typeof d.multiple_trades!=="boolean")throw Error("Settings unavailable");by("multipleTrades").checked=d.multiple_trades;by("multipleTrades").disabled=false;by("saveSettings").disabled=false;by("settingsMessage").textContent="Current mode: "+(d.multiple_trades?"Multiple":"Single");}catch(e){by("settingsMessage").textContent=String(e);log("ERROR",e);}finally{settingsBusy=false;}
+  settingsBusy=true;lockSettings(true);by("settingsMessage").textContent="Loading…";settingsDialog.showModal();
+  try{
+   const r=await fetch("/api/visual/settings",{cache:"no-store"});if(!r.ok)throw Error("Settings unavailable");
+   const d=await r.json();for(const [id,key] of Object.entries(settingsKeys)){if(typeof d[key]!=="boolean")throw Error("Settings backend update required");by(id).checked=d[key];}
+   lockSettings(false);by("settingsMessage").textContent="Changes take effect on Save; existing orders are unchanged.";
+  }catch(e){by("settingsMessage").textContent=String(e);log("ERROR",e);}finally{settingsBusy=false;}
  };
  by("closeSettings").onclick=by("cancelSettings").onclick=()=>{if(!settingsBusy)settingsDialog.close();};
  by("saveSettings").onclick=async()=>{
   if(settingsBusy)return;
-  settingsBusy=true;by("saveSettings").disabled=true;by("multipleTrades").disabled=true;
-  const enabled=by("multipleTrades").checked;
-  log("CLICK","Save Settings · multiple trades "+enabled);
-  try{const d=await post("/api/visual/settings",{multiple_trades:enabled});if(d.multiple_trades!==enabled)throw Error("Settings response not confirmed");log("SETTINGS","Multiple paper trades "+(enabled?"ON":"OFF"));state=null;version++;control();settingsDialog.close();poll();}
+  settingsBusy=true;lockSettings(true);
+  const payload=Object.fromEntries(Object.entries(settingsKeys).map(([id,key])=>[key,by(id).checked]));
+  log("CLICK","Save Settings");
+  try{const d=await post("/api/visual/settings",payload);if(Object.keys(payload).some(k=>d[k]!==payload[k]))throw Error("Settings response not confirmed");log("SETTINGS","Multiple trades "+(payload.multiple_trades?"ON":"OFF")+" | Multiple pending orders "+(payload.multiple_pending_orders?"ON":"OFF"));state=null;version++;control();settingsDialog.close();poll();}
   catch(e){by("settingsMessage").textContent=String(e);log("ERROR",e);}
-  finally{settingsBusy=false;by("saveSettings").disabled=false;by("multipleTrades").disabled=false;}
+  finally{settingsBusy=false;lockSettings(false);}
  };
  const ordersDialog=by("ordersDialog");
  by("openOrders").onclick=()=>{log("CLICK","Open Orders");list();if(!ordersDialog.open)ordersDialog.showModal();};
