@@ -99,3 +99,15 @@
 .institutional-workspace .full-menu nav .inst-candle-control::before{mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Cpath d='M7 2v5m0 10v5M17 2v8m0 8v4'/%3E%3Crect x='4' y='7' width='6' height='10'/%3E%3Crect x='14' y='10' width='6' height='8'/%3E%3C/svg%3E") center/contain no-repeat}
 .institutional-workspace .full-menu nav .inst-candle-control{gap:6px;font-size:12px}
 .institutional-workspace .full-menu nav .inst-candle-control select{flex:1;min-width:0;max-width:130px;font-size:11px}
+
+/* Unified directional scheme overrides both analytical background themes. */
+.institutional-workspace[data-inst-theme] .inst-tape tr.buy{background:var(--inst-buy-cell);color:var(--inst-buy-text)}
+.institutional-workspace[data-inst-theme] .inst-tape tr.sell{background:var(--inst-sell-cell);color:var(--inst-sell-text)}
+.institutional-workspace[data-inst-theme] .inst-dom td.bid-live{background:var(--inst-pos-bar);color:var(--inst-pos-bar-text)}
+.institutional-workspace[data-inst-theme] .inst-dom td.ask-live{background:var(--inst-neg-bar);color:var(--inst-neg-bar-text)}
+.institutional-workspace[data-inst-theme] .inst-candle-readout [data-direction=up],.institutional-workspace[data-inst-theme] .metrics #delta[data-direction=up]{color:var(--inst-pos)}
+.institutional-workspace[data-inst-theme] .inst-candle-readout [data-direction=down],.institutional-workspace[data-inst-theme] .metrics #delta[data-direction=down]{color:var(--inst-neg)}
+.institutional-workspace .visual-direction .buy[aria-pressed=true]{background:var(--inst-trade-buy-bg);color:var(--asjr-trade-positive);border-color:var(--asjr-trade-positive);outline:none}
+.institutional-workspace .visual-direction .sell[aria-pressed=true]{background:var(--inst-trade-sell-bg);color:var(--asjr-trade-negative);border-color:var(--asjr-trade-negative);outline:none}
+.institutional-workspace #fullRisk{color:var(--asjr-trade-negative)}
+.institutional-workspace #fullReward{color:var(--asjr-trade-positive)}

@@ -14,18 +14,18 @@ const PALETTES={
 const THEME_KEY="asjr.institutional.theme";
 let theme="dark";
 try{if(localStorage.getItem(THEME_KEY)==="light")theme="light";}catch(e){}
-let palette=PALETTES[theme];
+let palette={...PALETTES[theme]};
 document.body.dataset.instTheme=theme;
 el("instTheme").value=theme;
 function setTheme(value){
  if(!Object.hasOwn(PALETTES,value))return;
- theme=value;palette=PALETTES[theme];document.body.dataset.instTheme=theme;
+ theme=value;applyDirectionalPalette();document.body.dataset.instTheme=theme;
  el("instTheme").value=theme;
  try{localStorage.setItem(THEME_KEY,theme);}catch(e){}
  if(chart){chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});if(latest)paint(latest);else draw();}
 }
 el("instTheme").addEventListener("change",()=>setTheme(el("instTheme").value));
-// Candle appearance is independent of aggressor/delta and market-level colours.
+// All directional appearance shares a palette; quantities and order logic are unchanged.
 // Each pair is bullish (close >= open), then bearish (close < open).
 const CANDLE_SCHEMES={
  "green-red":null, // Original theme-aware green/red.
@@ -40,12 +40,58 @@ const CANDLE_KEY="asjr.institutional.candleColors";
 let candleScheme="green-red";
 try{const v=localStorage.getItem(CANDLE_KEY);if(Object.hasOwn(CANDLE_SCHEMES,v))candleScheme=v;}catch(e){}
 el("instCandleColors").value=candleScheme;
+function mixColor(a,b,t){
+ const ch=(s,i)=>parseInt(s.slice(i,i+2),16);
+ const hex=n=>Math.round(n).toString(16).padStart(2,"0");
+ return "#"+[1,3,5].map(i=>hex(ch(a,i)*(1-t)+ch(b,i)*t)).join("");
+}
+function luminance(hex){
+ const channels=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ return .2126*channels[0]+.7152*channels[1]+.0722*channels[2];
+}
+function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+function readable(color,bg,min=4.5){
+ const target=luminance(bg)>.35?"#000000":"#ffffff";
+ let result=color;
+ for(let i=1;i<=20&&contrast(result,bg)<min;i++)result=mixColor(color,target,i/20);
+ return result;
+}
+function directionalColors(mode){
+ const p={...PALETTES[mode]},pair=CANDLE_SCHEMES[candleScheme];
+ if(pair){
+  const [up,down]=pair;
+  const cell=base=>mixColor(p.bg,base,mode==="dark"?.20:.16);
+  const buyCell=cell(up),sellCell=cell(down);
+  const buy=readable(up,buyCell),sell=readable(down,sellCell);
+  const bar=base=>readable(base,p.bg,2.5);
+  Object.assign(p,{up,down,buyCell,sellCell,buyText:buy,sellText:sell,
+   pos:readable(up,p.bg),neg:readable(down,p.bg),posBar:bar(up),negBar:bar(down),
+   profileBuy:bar(up),profileSell:bar(down),pdh:bar(down),rth:bar(up)});
+ }
+ // Signed labels must be legible on solid delta bars (including white/yellow).
+ p.stripPos=pair?p.posBar:"#27894b";p.stripNeg=pair?p.negBar:"#a82d3d";
+ const foreground=bg=>contrast("#ffffff",bg)>=contrast("#111315",bg)?"#ffffff":"#111315";
+ p.stripPosText=foreground(p.stripPos);p.stripNegText=foreground(p.stripNeg);
+ return p;
+}
+function applyDirectionalPalette(){
+ palette=directionalColors(theme);
+ const panel=directionalColors("dark");
+ const vars={"--inst-pos":palette.pos,"--inst-neg":palette.neg,"--inst-buy-cell":palette.buyCell,"--inst-sell-cell":palette.sellCell,
+ "--inst-buy-text":palette.buyText,"--inst-sell-text":palette.sellText,"--inst-pos-bar":palette.stripPos,"--inst-neg-bar":palette.stripNeg,
+ "--inst-pos-bar-text":palette.stripPosText,"--inst-neg-bar-text":palette.stripNegText,
+ "--asjr-trade-positive":panel.pos,"--asjr-trade-negative":panel.neg,
+ "--inst-trade-buy-bg":panel.buyCell,"--inst-trade-sell-bg":panel.sellCell};
+ for(const [k,val] of Object.entries(vars))document.body.style.setProperty(k,val);
+}
+applyDirectionalPalette();
 el("instCandleColors").addEventListener("change",()=>{
  const v=el("instCandleColors").value;
  if(!Object.hasOwn(CANDLE_SCHEMES,v))return;
  candleScheme=v;
  try{localStorage.setItem(CANDLE_KEY,v);}catch(e){}
- draw();
+ applyDirectionalPalette();
+ if(latest)paint(latest);else draw();
 });
 function candleColors(up){
  const pair=CANDLE_SCHEMES[candleScheme];
@@ -173,8 +219,8 @@ function draw(){
   const has=(b.footprint||[]).length>0;
   const d=has?(b.footprint||[]).reduce((s,r)=>s+(Number(r.buy)||0)-(Number(r.sell)||0),0):null;
   const a=Math.min(half,72);
-  ctx.fillStyle=d==null?palette.missing:d>=0?"#27894b":"#a82d3d";ctx.fillRect(x-a,floor+2,2*a-2,22);
-  if(a>13){ctx.textAlign="center";ctx.fillStyle=d==null?palette.missingText:"#fff";ctx.fillText(d==null?"—":signed(d),x,floor+13,2*a-5);}
+  ctx.fillStyle=d==null?palette.missing:d>=0?palette.stripPos:palette.stripNeg;ctx.fillRect(x-a,floor+2,2*a-2,22);
+  if(a>13){ctx.textAlign="center";ctx.fillStyle=d==null?palette.missingText:d>=0?palette.stripPosText:palette.stripNegText;ctx.fillText(d==null?"—":signed(d),x,floor+13,2*a-5);}
  }
  ctx.restore();
  if(half<64)el("instRowInfo").textContent+=" · zoom in for numbers";
@@ -246,7 +292,7 @@ function paint(s){
  el("active").textContent="Streams: "+(s.active.join(", ")||"none")+" | Requested: "+s.desired.join(", ")+(s.volume_unit==="contracts"?" | "+(s.contract||s.symbol)+" · CME · Big trade ≥ "+s.big_trade_min+" contracts":"");
  el("trades").textContent=fmt(s.trades);
  const v=s.volumes,total=v.buy+v.sell+v.unknown;
- el("delta").textContent=fmt(v.buy-v.sell);
+ el("delta").textContent=fmt(v.buy-v.sell);el("delta").dataset.direction=v.buy>v.sell?"up":v.buy<v.sell?"down":"flat";
  el("unknown").textContent=total?((v.unknown/total)*100).toFixed(1)+"%":"—";
  const b=s.bars.at(-1);el("price").textContent=money(b?.close);
  const vp=s.swing_profile||s.levels;
@@ -281,7 +327,7 @@ function paint(s){
   const name=isRth?(key==="rthh"?"RTH H":"RTH L"):label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
   const style=fullChart?fullLevelStyle(key):{color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2};
   referenceLabels.push({price:p,name,...style});
-  lines.push(series.createPriceLine({price:p,...style,axisLabelVisible:fullChart,title:fullChart?"":name,...(fullChart?{axisLabelColor:style.color,axisLabelTextColor:palette.tagText}:{})}));
+  lines.push(series.createPriceLine({price:p,...style,axisLabelVisible:fullChart,title:fullChart?"":name,...(fullChart?{axisLabelColor:style.color,axisLabelTextColor:contrast(style.color,"#ffffff")>=contrast(style.color,"#111315")?"#ffffff":"#111315"}:{})}));
  }
  // Numeric tags only on native scale; descriptive labels remain in the scroll extension.
  if(fullChart&&Number.isFinite(b?.close))lines.push(series.createPriceLine({price:b.close,color:"#c4c8cc",lineWidth:1,lineStyle:1,axisLabelVisible:true,axisLabelColor:"#c4c8cc",axisLabelTextColor:"#111315",title:""}));

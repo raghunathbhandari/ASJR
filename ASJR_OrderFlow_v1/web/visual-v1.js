@@ -10,7 +10,7 @@ const ASJRTradeAmounts=(()=>{
   if(v===null||!Number.isFinite(v))return "—";
   return (v>0?"+":v<0?"−":"")+"$"+Math.abs(v).toFixed(2);
  }
- function color(v){return v>0?"#39ff88":v<0?"#ff476f":"#c4cbd1";}
+ function color(v){return v>0?"var(--asjr-trade-positive, #39ff88)":v<0?"var(--asjr-trade-negative, #ff476f)":"#c4cbd1";}
  return {amount,text,color};
 })();
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
@@ -77,7 +77,7 @@ const ASJRTradeAmounts=(()=>{
  function noteState(s){const summary=stateSummary(s);if(summary!==lastSnapshot){lastSnapshot=summary;log("BROKER STATE",summary);}}
  function reportError(msg){by("tradeError").textContent=msg;log("ERROR",msg);}
 
- const colors={TP:"#39ff88",SL:"#ff476f",ENTRY:"#38bfff",POSITION:"#38bfff",CLOSE:"#ffc857",OTHER:"#c4cbd1"};
+ const colors={TP:"var(--asjr-trade-positive, #39ff88)",SL:"var(--asjr-trade-negative, #ff476f)",ENTRY:"#38bfff",POSITION:"#38bfff",CLOSE:"#ffc857",OTHER:"#c4cbd1"};
  const symbol=ASJRView.initialSymbol,isFuture=symbol!=="COHR";
  const [step,multiplier]={MES:[0.25,5],MNQ:[0.25,2],COHR:[0.01,1]}[symbol];
  const snap=p=>Number((Math.round(p/step)*step).toFixed(2));
@@ -182,7 +182,7 @@ const ASJRTradeAmounts=(()=>{
   const points=(m-p.entry)*Math.sign(p.quantity),dollars=points*multiplier*Math.abs(p.quantity);
   const signed=(n,d=2)=>(n>=0?"+":"")+n.toFixed(d);
   out.textContent=signed(dollars)+" USD · "+signed(points)+" pt · "+signed(points/step,0)+" ticks"+(latest.age==null||latest.age>30?" (stale)":"");
-  out.style.color=dollars>=0?"#72b6a7":"#ff7584";
+  out.style.color=dollars>=0?"var(--asjr-trade-positive, #72b6a7)":"var(--asjr-trade-negative, #ff7584)";
  }
  const settingsDialog=by("settingsDialog");
  let settingsBusy=false;
