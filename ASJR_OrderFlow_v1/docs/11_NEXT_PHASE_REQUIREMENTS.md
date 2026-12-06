@@ -111,3 +111,5 @@ These are not blockers to collecting further requirements; do not assume approva
 - 6 Dec 14:38 UK: Move Institutional theme selector from top toolbar into left ASJR menu immediately below Settings; keep saved preference and chart logic unchanged. Static UI only, no restart; browser verification pending.
 
 - 6 Dec 14:44 UK: Institutional V1 candle palette selector below Theme in left menu, independent saved browser preference. Seven bullish/bearish presets including original green/red and Monk red/yellow. White/gold candles get contrast outlines on light theme. Only candle bodies/wicks change; analytical colours, order controls, data and backend unchanged. Browser acceptance testing pending; no restart needed.
+
+- 6 Dec 14:51 UK: Correct MONK candle preset to bullish yellow (#e8c64d), bearish red (#db4b51). Menu label follows bullish/bearish order; saved preset key unchanged. Static renderer only; no restart needed. Browser verification pending.

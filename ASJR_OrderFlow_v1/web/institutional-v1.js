@@ -32,7 +32,7 @@ const CANDLE_SCHEMES={
  "white-blue":["#f2f4f5","#4289e8"],
  "purple-green":["#a97be9","#38b978"],
  "grey-white":["#8a969f","#f2f4f5"],
- "monk":["#db4b51","#e8c64d"],
+ "monk":["#e8c64d","#db4b51"],
  "teal-red":["#26a69a","#ef5350"],
  "orange-blue":["#f39b38","#4389db"]
 };
