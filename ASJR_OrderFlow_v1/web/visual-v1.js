@@ -10,8 +10,16 @@ const ASJRTradeAmounts=(()=>{
   if(v===null||!Number.isFinite(v))return "—";
   return (v>0?"+":v<0?"−":"")+"$"+Math.abs(v).toFixed(2);
  }
+ function points(side,entry,target){
+  if(!["BUY","SELL"].includes(side)||![entry,target].every(Number.isFinite)||entry<=0||target<=0)return null;
+  return Math.round((target-entry)*(side==="BUY"?1:-1)*100)/100;
+ }
+ function riskText(v,p){
+  if(v===null||p===null||!Number.isFinite(v)||!Number.isFinite(p))return "—";
+  return text(v)+" ("+(p>0?"+":p<0?"−":"")+Math.abs(p).toFixed(2)+" pts)";
+ }
  function color(v){return v>0?"var(--asjr-trade-positive, #39ff88)":v<0?"var(--asjr-trade-negative, #ff476f)":"#c4cbd1";}
- return {amount,text,color};
+ return {amount,text,color,points,riskText};
 })();
 // Separate manual execution UI; reuses the exact existing V1.2 chart renderer.
 (()=>{
@@ -291,8 +299,10 @@ const ASJRTradeAmounts=(()=>{
   }
   const risk=ASJRTradeAmounts.amount(values.side,values.entry,values.sl,values.quantity,multiplier);
   const reward=ASJRTradeAmounts.amount(values.side,values.entry,values.tp,values.quantity,multiplier);
-  by("fullRisk").textContent=ASJRTradeAmounts.text(risk);by("fullRisk").style.color=ASJRTradeAmounts.color(risk);
-  by("fullReward").textContent=ASJRTradeAmounts.text(reward);by("fullReward").style.color=ASJRTradeAmounts.color(reward);
+  const riskPoints=ASJRTradeAmounts.points(values.side,values.entry,values.sl);
+  const rewardPoints=ASJRTradeAmounts.points(values.side,values.entry,values.tp);
+  by("fullRisk").textContent=ASJRTradeAmounts.riskText(risk,riskPoints);by("fullRisk").style.color=ASJRTradeAmounts.color(risk);
+  by("fullReward").textContent=ASJRTradeAmounts.riskText(reward,rewardPoints);by("fullReward").style.color=ASJRTradeAmounts.color(reward);
   by("fullRR").textContent=risk<0&&reward>0?"1 : "+(reward/-risk).toFixed(2):"—";
   by("fullDraftNote").textContent=d?(d.kind==="MARKET"?"Market entry is a reference only. ":"")+"Draft only · edit or drag; OK submits.":p||e?"Broker values · use chart handles to amend working orders.":"Select direction and order type.";
  }
