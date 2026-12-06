@@ -81,6 +81,14 @@ These are not blockers to collecting further requirements; do not assume approva
 - Next phase: MES-first scheduling with bounded retries, progressive backoff and classification of transient/permanent failures; make sanitized IBKR error code/description and per-instrument progress visible. Keep fair scheduling after MES readiness so other symbols can recover; never fabricate or silently mark missing data complete. Retain IBKR pacing and existing safety guards.
 - Observed Sunday logs: COHR OVERNIGHT BID_ASK and TRADES windows on Dec 4 at 08:35/08:40/08:45 GMT repeatedly fail with RequestError; actual broker reason remains unknown. MES and MNQ FUTFILL events do not establish completion. No VPS changes or download completion verified by this documentation update.
 
+
+## Periodic health summary and error alerts (R10)
+
+- Operator clarified 6 Dec: Discord is already used for error/action-required notifications. Retain existing watchdog fault/recovery notifications; do not send routine five-minute health messages to Discord.
+- Publish a compact sanitized health summary of each activity every five minutes, including UK timestamp, overall/check status, Gateway/IBKR API, BOT/collector, Web API, database, resource usage, live streams, historical recovery by instrument (MES first: successful requests, received ticks/bars, response latency, pending coverage, error codes/retry), and paper connection/unresolved request count. Later include aggregated execution latency/slippage when implemented; no sensitive account/order details, prices, raw logs or secrets. Explicitly mark stale/unavailable data and distinguish idle/closed market from failure. Keep bounded summary history or use Git history; no raw tick data.
+- Current implementation: watchdog timer checks approximately every 30 seconds; separate publisher timer checks approximately every 60 seconds, but incident_report.publish suppresses unchanged reports within the same hour. It only writes to a separately configured and verified private repository, not public ASJR. Five-minute routine checkpoints and detailed historical activity metrics are not yet implemented. Actual VPS timer and private destination configuration remain unverified.
+- Preserve private-only publication and bounded retry/no interference with live trading; do not enable public repository publishing. This is a documented requirement awaiting implementation approval, not a deployed change.
+
 ## 9. Change log
 
 - 2026-12-06: Initial consolidated draft, R01–R08, reviewed source baseline, paper telemetry requirement and approval gates. Awaiting further operator requirements and final confirmation. Documentation only.
@@ -88,3 +96,5 @@ These are not blockers to collecting further requirements; do not assume approva
 - 2026-12-06 09:41 UK: R09 added; MES data recovery first and historical error/retry/coverage improvements. Documentation only.
 
 - 2026-12-06 09:43 UK: Operator explicitly approved a limited MES history/logging improvement ahead of the broader phase. Code changes: MES-first eligible historical work, per-window progressive retry and route-level permission/unsupported cooldown, pacing cooldown, safe broker error code/category plus private diagnostic detail, page counts and elapsed request time, futures schedule/bar response counts. Existing chart coverage remains the readiness measure. No execution code or live routing changes. Broader phase remains awaiting approval. Regression tests added; VPS execution and deployment not verified.
+
+- 2026-12-06 10:13 UK: R10 recorded: five-minute private Git health summaries; Discord remains for errors/action-required and recovery. No runtime changes.
