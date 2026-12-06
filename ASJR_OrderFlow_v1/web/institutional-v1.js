@@ -187,6 +187,13 @@ function fitView(){
 }
 let candleHoverTime=null;
 let candleIndex=new Map();
+function candleChange(b){
+ const valid=Number.isFinite(b?.open)&&b.open>0&&Number.isFinite(b?.close);
+ const points=valid?b.close-b.open:null;
+ const percent=valid?points/b.open*100:null;
+ const fmt=(v,suffix)=>v===null?"—":(v>0?"+":v<0?"−":"")+Math.abs(v).toFixed(2)+suffix;
+ return {points:fmt(points," pts"),percent:fmt(percent,"%"),direction:points===null||points===0?"flat":points>0?"up":"down"};
+}
 function candleReadout(){
  const bars=displayBars;
  const hovered=candleHoverTime===null?null:candleIndex.get(candleHoverTime);
@@ -196,9 +203,9 @@ function candleReadout(){
  for(const [id,key] of [["instO","open"],["instH","high"],["instL","low"],["instC","close"]]){
   el(id).textContent=Number.isFinite(b?.[key])?money(b[key]):"—";
  }
- const pct=Number.isFinite(b?.open)&&b.open>0&&Number.isFinite(b?.close)?(b.close-b.open)/b.open*100:null;
- change.textContent=pct===null?"—":(pct>0?"+":"")+pct.toFixed(2)+"%";
- change.dataset.direction=pct===null||pct===0?"flat":pct>0?"up":"down";
+ const delta=candleChange(b),points=el("instChgPts");
+ change.textContent=delta.percent;points.textContent=delta.points;
+ change.dataset.direction=points.dataset.direction=delta.direction;
 }
 function boot(){
  if(!window.LightweightCharts){el("empty").textContent="Chart library not installed";return;}

@@ -65,3 +65,6 @@ ASJR Menu → Theme को तल Colour scheme बाट रोज्नुह�
 
 ## 10. Chart type र Delta divergence
 Toolbar मा Charts भन्दा अगाडि icon सहित Normal, Footprint, Balloon, Line र Renko रोज्न सकिन्छ। Footprint default हो। Balloon ले captured ठूला trades देखाउँछ। Renko पूरा भएको source candle close बाट बनाइएको synthetic chart हो; brick size बदल्न सकिन्छ। प्रति-brick Delta अनुमान गरेर देखाइँदैन। Bullish candle मा negative Delta पनि हुन सक्छ, किनभने candle direction र aggressive buy/sell volume अलग हुन्। Absorption हुन सक्ने सम्भावना मात्र हो; location र price reaction जाँच्नुहोस्। Local draft valid भए पनि पुरानो unresolved request भए नयाँ order रोक्न सक्छ; IBKR बाट पुष्टि नगरी पुनः order नपठाउनुहोस्।
+
+## 11. OHLC Points
+OHLC क्षेत्रमा Pts = Close − Open र Chg % = (Close − Open) / Open × 100 देखिन्छ। दुवै selected/latest candle अनुसार बदलिन्छन्। Risk/Reward क्षेत्रमा पनि USD सँग signed price points देखिन्छ।
