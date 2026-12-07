@@ -157,3 +157,5 @@
 
 /* Legacy pilot orders trigger retained for internal compatibility; not a second menu. */
 .visual-v1 #openOrders[hidden]{display:none!important}
+
+.visual-tools a.asjr-page-link{display:inline-flex;align-items:center;padding:7px;color:#ddd;text-decoration:none;background:#202428;border:1px solid #3b4148;border-radius:5px}

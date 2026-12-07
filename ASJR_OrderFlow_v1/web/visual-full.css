@@ -185,3 +185,10 @@
 .full-workspace .asjr-grouped-menu .asjr-submenu-toggle::after{content:"";margin-left:auto;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);flex:none}
 .full-workspace .asjr-grouped-menu .asjr-submenu-toggle[aria-expanded=true]::after{transform:rotate(45deg)}
 @media(max-width:650px){#fullMenuToggle{width:28px;height:28px}}
+
+/* Main menu has a real hit-testable box, not a zero-size pointer-events-none portal. */
+#fullMenu.asjr-menu-portal{position:fixed;inset:auto;top:46px;left:8px;width:min(310px,calc(100vw - 16px));height:auto;z-index:10000;pointer-events:auto}
+.full-workspace #fullMenu.asjr-menu-portal nav.asjr-grouped-menu{position:relative;inset:auto;width:100%;min-width:0;pointer-events:auto}
+.full-workspace #fullMenu.asjr-menu-portal nav :is(button,a,summary,select){pointer-events:auto;touch-action:manipulation}
+.full-workspace #fullMenu .asjr-submenu:not([open])>.asjr-submenu-items{display:none!important}
+.full-workspace #fullMenu .asjr-submenu[open]>.asjr-submenu-items{display:grid}

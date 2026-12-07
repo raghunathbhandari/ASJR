@@ -1,12 +1,18 @@
 "use strict";
 (()=>{
- const trigger=document.getElementById("paperAccount");
- if(!trigger)return;
- const d=document.createElement("dialog");
- d.id="paperAccountDialog";
+ const trigger=document.getElementById("paperAccount"),pageRoot=document.getElementById("paperAccountPage");
+ if(!trigger&&!pageRoot)return;
+ const d=pageRoot||document.createElement("dialog");
+ if(!pageRoot)d.id="paperAccountDialog";
  d.setAttribute("aria-labelledby","paTitle");
  d.innerHTML='<header class="pa-header"><div><small>ASJR ORDERFLOW / ACCOUNT</small><h2 id="paTitle">Paper Order Management</h2><p>IBKR · All instruments</p></div><div class="pa-head-right"><span class="pa-paper">PAPER</span><button type="button" data-close aria-label="Close">×</button></div></header><div class="pa-summary"><div><small>Pending orders</small><strong data-count="orders">—</strong></div><div><small>Filled orders</small><strong data-count="filled">—</strong></div><div><small>Open positions</small><strong data-count="positions">—</strong></div><div><small>Unresolved requests</small><strong data-count="unresolved">—</strong></div></div><nav class="pa-tabs" data-tabs><button data-tab="orders">Pending / Open</button><button data-tab="filled">Filled Orders</button><button data-tab="positions">Positions</button></nav><section class="pa-content"><div class="pa-toolbar"><div><strong data-title>Pending / Open</strong><p data-status role="status"></p></div><input type="search" data-filter placeholder="Filter symbol or status" aria-label="Filter orders"></div><div class="pa-table-wrap"><table><thead data-head></thead><tbody data-list></tbody></table></div><div class="pa-pages"><small data-page-info></small><button data-prev>Previous</button><button data-next>Next</button></div><small data-note></small></section><footer class="pa-footer"><p data-result role="status"></p><div class="pa-actions"><button data-refresh>Refresh</button><button data-pilot title="Selected chart's pilot orders and detailed controls">Chart Orders</button><button data-reset>Reset Stale Requests</button><span class="pa-spacer"></span><button class="pa-danger" data-cancel>Cancel All Orders</button><button class="pa-danger" data-flatten>Close All Positions</button></div><small>Paper account only. Close acts on the current position. Cancel All includes protective orders.</small></footer>';
- document.body.append(d);
+ if(!pageRoot)document.body.append(d);
+ else{
+  d.querySelector("[data-close]").hidden=true;
+  d.querySelector("[data-pilot]").hidden=true;
+  const path=new URLSearchParams(location.search).get("return");
+  if(path)try{const u=new URL(path,location.origin);if(u.origin===location.origin&&["/static/visual-full.html","/static/visual-v1.html","/static/institutional-v1.html"].includes(u.pathname)){for(const a of document.querySelectorAll("[data-return]"))a.href=u.pathname+u.search;}}catch{}
+ }
  const q=s=>d.querySelector(s);
  let state=null,tab="orders",busy=false,page=0,sortKey="contract",dir=1;
  const size=10,labels={orders:"Pending / Open",filled:"Filled Orders",positions:"Positions"};
@@ -50,7 +56,7 @@
  async function refresh(){
   if(busy)return;busy=true;state=null;render();q("[data-status]").textContent="Loading fresh broker snapshot…";
   try{const r=await fetch("/api/paper-account",{cache:"no-store"});const x=await r.json();if(!r.ok)throw Error(x.detail||"HTTP "+r.status);if(!["orders","positions","filled","unresolved"].every(k=>Array.isArray(x[k])))throw Error("Unexpected account response; check deployed backend");state=x;}
-  catch(e){q("[data-status]").textContent=String(e);}
+  catch(e){q("[data-status]").textContent=String(e);q("[data-result]").textContent="Account data unavailable: "+String(e);}
   finally{busy=false;render();}
  }
  async function send(action,extra,question){
@@ -62,11 +68,11 @@
   catch(e){message=String(e)+" — inspect IBKR before retrying.";}
   finally{busy=false;await refresh();q("[data-result]").textContent=message;}
  }
- trigger.addEventListener("click",()=>{if(d.open)return;page=0;tab="orders";q("[data-result]").textContent="";d.showModal();refresh();});
- q("[data-close]").onclick=()=>{if(!busy)d.close();};
+ if(trigger)trigger.addEventListener("click",()=>{if(d.open)return;page=0;tab="orders";q("[data-result]").textContent="";d.showModal();refresh();});
+ q("[data-close]").onclick=()=>{if(!busy&&!pageRoot)d.close();};
  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  q("[data-refresh]").onclick=refresh;
- q("[data-pilot]").onclick=()=>{if(!busy){d.close();document.getElementById("openOrders")?.click();}};
+ q("[data-pilot]").onclick=()=>{if(!busy&&!pageRoot){d.close();document.getElementById("openOrders")?.click();}};
  q("[data-tabs]").onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;page=0;sortKey="contract";dir=1;render();}};
  q("[data-filter]").oninput=()=>{page=0;render();};
  q("[data-prev]").onclick=()=>{page=Math.max(0,page-1);render();};
@@ -74,4 +80,5 @@
  q("[data-cancel]").onclick=()=>send("cancel_all",{},"Cancel every open paper order across the account, including protective stops and targets? Existing positions will remain open.");
  q("[data-reset]").onclick=()=>send("reset_stale",{},"Reset stale local requests after reconnect and broker flat check? Original journal history retained. This is operator review, not broker acknowledgement.");
  q("[data-flatten]").onclick=()=>send("flatten",{},"Cancel ALL paper orders, including protection, then market-close ALL current paper positions?");
+ if(pageRoot)refresh();
 })();

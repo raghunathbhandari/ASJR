@@ -15,23 +15,18 @@
  function positionMain(){
   if(mainMenu.hidden)return;
   const r=mainTrigger.getBoundingClientRect();
-  nav.style.top=(r.bottom+6)+"px";
+  mainMenu.style.top=(r.bottom+6)+"px";
+  mainMenu.style.left=Math.max(4,Math.min(r.left,window.innerWidth-mainMenu.offsetWidth-4))+"px";
   nav.style.maxHeight=Math.max(100,window.innerHeight-r.bottom-14)+"px";
-  nav.style.left=Math.max(4,Math.min(r.left,window.innerWidth-nav.offsetWidth-4))+"px";
  }
  function setMain(open){
   mainMenu.hidden=!open;mainMenu.toggleAttribute("open",open);mainTrigger.setAttribute("aria-expanded",String(open));
   if(open){chartMenu.open=false;positionMain();}
  }
  mainTrigger.addEventListener("click",()=>setMain(mainMenu.hidden));
- const groups=[...mainMenu.querySelectorAll(".asjr-submenu-toggle")];
- for(const b of groups)b.addEventListener("click",()=>{
-  const open=b.getAttribute("aria-expanded")!=="true";
-  for(const other of groups){
-   const selected=other===b&&open;
-   other.setAttribute("aria-expanded",String(selected));
-   by(other.getAttribute("aria-controls")).hidden=!selected;
-  }
+ const groups=[...mainMenu.querySelectorAll("details.asjr-submenu")];
+ for(const group of groups)group.addEventListener("toggle",()=>{
+  if(group.open)for(const other of groups)if(other!==group)other.open=false;
   positionMain();
  });
  const menus=[chartMenu];
@@ -48,7 +43,7 @@
  }
  nav.addEventListener("click",e=>{
   const item=e.target.closest("button:not(:disabled),a");
-  if(item&&!item.classList.contains("asjr-submenu-toggle"))setMain(false);
+  if(item){if(item.matches("a.asjr-page-link")){const url=new URL(item.href,location.origin);url.searchParams.set("return",location.pathname+location.search);item.href=url.href;}requestAnimationFrame(()=>setMain(false));}
  });
  chartMenu.addEventListener("toggle",()=>{if(chartMenu.open)setMain(false);});
  document.addEventListener("pointerdown",e=>{if(!mainMenu.hidden&&!mainMenu.contains(e.target)&&!mainTrigger.contains(e.target))setMain(false);for(const menu of menus)if(menu.open&&!menu.contains(e.target))menu.open=false;});
