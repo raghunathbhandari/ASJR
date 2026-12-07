@@ -222,6 +222,8 @@ class VisualTrading:
             self.db.execute("INSERT OR IGNORE INTO visual_settings VALUES('multiple_trades',1)")
             self.db.execute("INSERT OR IGNORE INTO visual_settings VALUES('multiple_pending_orders',1)")
             self.db.commit()
+            from transaction_report import schema
+            schema(self.db)
 
     def close(self):
         if self.ib:self.ib.disconnect()
@@ -261,6 +263,10 @@ class VisualTrading:
             self.account=accounts[0]
             self.ib.orderStatusEvent += audit_status
             self.ib.execDetailsEvent += audit_fill
+            from transaction_report import capture,capture_cached
+            self.ib.execDetailsEvent += lambda trade,fill:capture(self,fill)
+            self.ib.commissionReportEvent += lambda trade,fill,report:capture(self,fill)
+            capture_cached(self)
             self.ib.errorEvent += audit_error
             self.connection_issue=""
             LOG.info("Visual paper client connected | clientId=%s",CLIENT)

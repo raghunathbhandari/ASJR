@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
 from visual_trading import VisualTrading
 import paper_account
+import transaction_report
 from activity_events import ActivityEvents,TABS
 from diagnostics import runtime_checks,report as diagnostic_report
 from maintenance import schedule as maintenance_schedule
@@ -244,6 +245,14 @@ def make_app(watchlist, runtime, demo):
             result["application"]=dict(api="RESPONDING",database=database,
                 uptime_seconds=int(time.monotonic()-events.started),chart=dict(chart_health))
         return result
+
+    @app.get("/api/transaction-report")
+    async def transaction_report_state(request:Request,start:str=None,end:str=None):
+        try:return await transaction_report.query(request.app.state.visual,start,end)
+        except ValueError as exc:raise HTTPException(400,str(exc))
+        except Exception:
+            logging.getLogger("orderflow.paper.audit").exception("PAPER REPORT | query failed")
+            raise HTTPException(503,"Transaction report unavailable; inspect private log")
 
     @app.get("/api/paper-account")
     async def paper_account_state(request:Request):
