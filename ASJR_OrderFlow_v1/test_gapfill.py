@@ -114,3 +114,50 @@ class HistoryPriorityTest(unittest.TestCase):
         self.assertEqual([s for s,_ in history_priority({"COHR":1,"MNQ":2,"MES":3})],
                          ["MES","COHR","MNQ"])
         self.assertEqual(history_priority({"MNQ":2}),[("MNQ",2)])
+
+class GlobalCandlePriorityTest(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        self.db=sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.g=GapFill(self.db)
+        self.g.tickfill=Mock(next_request=0)
+        self.now=int(datetime(2026,12,7,16,tzinfo=timezone.utc).timestamp())
+        self.flows={"MES":Flow(day="2026-12-07"),"COHR":Flow(day="2026-12-07")}
+        self.future=Mock()
+        self.future.next_job.return_value=None
+        self.future.tick_inputs_all.return_value=[(self.flows["MES"],{})]
+        self.g.tickfill.next_job.return_value=("FUT:MES:1","2026-12-07",0,"TRADES",0)
+        self.c=SimpleNamespace(active={"MES":("mes",{"Last"}),"COHR":("cohr",{"Last"})},
+            state="CONNECTED",errors={},enabled={"MES":True,"COHR":True},
+            desired=lambda:{"MES","COHR"},flow=self.flows.__getitem__,
+            futures={"MES":True,"COHR":False},storage_key=lambda s:s,
+            future_fill=self.future)
+        self.g.reference.next_job=Mock(return_value=("2026-12-07",("rth","2026-12-04",1,2)))
+
+    def test_stock_previous_candles_before_mes_ticks(self):
+        work=self.g.next_work(self.c,self.now,100)
+        self.assertEqual((work[0],work[5]),("COHR","reference"))
+        self.g.tickfill.next_job.assert_not_called()
+
+    def test_previous_candles_before_current_futures_candles(self):
+        self.future.next_job.return_value=("bars",self.now-3600,self.now-3600,self.now)
+        self.assertEqual(self.g.next_work(self.c,self.now,100)[0],"COHR")
+
+    def test_mes_first_within_previous_candle_stage(self):
+        self.future.next_job.return_value=("bars",self.now-3*86400,self.now-3*86400,self.now-2*86400)
+        self.assertEqual(self.g.next_work(self.c,self.now,100)[0],"MES")
+
+    def test_ticks_resume_when_no_ready_candles(self):
+        self.g.reference.next_job.return_value=None
+        self.assertEqual(self.g.next_work(self.c,self.now,100)[5],"tick")
+        self.g.tickfill.next_request=110
+        self.assertIsNone(self.g.next_work(self.c,self.now,100))
+
+    def test_disabled_or_connection_cooldown_skips_stock(self):
+        self.c.enabled["COHR"]=False
+        self.assertEqual(self.g.next_work(self.c,self.now,100)[5],"tick")
+        self.c.enabled["COHR"]=True
+        self.g.connection_retry["COHR"]=160
+        self.assertEqual(self.g.next_work(self.c,self.now,100)[5],"tick")
+        self.assertEqual(self.g.next_work(self.c,self.now,161)[0],"COHR")

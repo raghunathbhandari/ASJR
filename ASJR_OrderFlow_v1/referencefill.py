@@ -166,6 +166,8 @@ class ReferenceFill:
             if time.monotonic()>=self.retry.get((symbol,"schedule",calendar_day),0):
                 return calendar_day,("schedule",calendar_day,0,0)
         day,jobs=self.plan(symbol,now)
+        # Prior-session OHLCV (RTH first) precedes today's missing segments.
+        jobs=sorted(jobs,key=lambda j:0 if j[0]=="schedule" else 1 if j[1]<day and j[0]=="rth" else 2 if j[1]<day else 3)
         for job in jobs:
             if time.monotonic()>=self.retry.get((symbol,job[0],job[1]),0):
                 return day,job

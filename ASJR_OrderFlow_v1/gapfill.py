@@ -73,6 +73,7 @@ class GapFill:
         self.db.commit()
         self.cache={}
         self.last_attempt={}
+        self.connection_retry={}
         self.running_symbol=None
         self.running_task=None
         self.reference=ReferenceFill(db)
@@ -134,9 +135,64 @@ class GapFill:
         if self.running_symbol==symbol and self.running_task and not self.running_task.done():
             self.running_task.cancel()
 
+    def next_work(self,collector,now=None,monotonic=None):
+        """Globally prioritize eligible candles; MES wins ties within a stage."""
+        now=int(time.time()) if now is None else int(now)
+        mono=time.monotonic() if monotonic is None else monotonic
+        active=[]
+        candles=[]
+        for symbol,(contract,kinds) in history_priority(collector.active):
+            if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
+                    or not collector.enabled.get(symbol,False) or symbol not in collector.desired()
+                    or mono<self.connection_retry.get(symbol,0)):
+                continue
+            flow=collector.flow(symbol)
+            is_future=collector.futures.get(symbol,False)
+            key=collector.storage_key(symbol)
+            item=(symbol,contract,flow,is_future,key)
+            active.append(item)
+            if is_future:
+                job=collector.future_fill.next_job(key,now)
+                if job is not None:
+                    rank=0 if job[0]=="schedule" else 1 if overnight_day(job[1])<overnight_day(now) else 3
+                    candles.append((rank,item+("future",job)))
+            else:
+                refjob=self.reference.next_job(symbol,now)
+                if refjob is not None:
+                    anchor,(segment,day,lo,hi)=refjob
+                    rank=0 if segment=="schedule" else (1 if segment=="rth" else 2) if day<anchor else 3
+                    candles.append((rank,item+("reference",refjob)))
+                wanted=missing_minutes(flow,self.rows(symbol,flow.day),now)
+                if wanted and mono-self.last_attempt.get(symbol,-1e9)>=300:
+                    candles.append((3,item+("gap",wanted)))
+        # Stable min preserves MES-first order only for equivalent ready work.
+        if candles:
+            return min(candles,key=lambda entry:entry[0])[1]
+        if not self.tickfill:
+            return None
+        selected=None
+        tick_due=self.tickfill.next_request<=mono
+        for item in active:
+            symbol,contract,flow,is_future,key=item
+            if is_future:
+                for base,rows in collector.future_fill.tick_inputs_all(key,flow):
+                    starts=self.tickfill.schedule(key,base,rows,futures=True)
+                    self.tickfill.build(key,base,starts)
+                    if selected is None and tick_due:
+                        job=self.tickfill.next_job(key,base,rows,futures=True,newest_first=True)
+                        if job is not None:selected=item+("tick",job)
+            else:
+                for storage,base,rows in self.stock_tick_inputs(symbol,flow,now):
+                    positive={ts:b for ts,b in rows.items() if b["volume"]>0}
+                    starts=self.tickfill.schedule(storage,base,positive,historical=True)
+                    self.tickfill.build(storage,base,starts)
+                    if selected is None and tick_due:
+                        job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True)
+                        if job is not None:selected=item+("tick",job)
+        return selected
+
     async def run(self,collector):
-        # A separate async task and on-demand API client isolate historical
-        # errors from the live subscription. No additional broker login.
+        # Independent live collector; only one read-only historical API request.
         from ib_insync import IB
         from maintenance import active as maintenance_active
         from resource_guard import GUARD
@@ -144,98 +200,73 @@ class GapFill:
             if maintenance_active() or GUARD.sample():
                 await asyncio.sleep(15)
                 continue
-            for symbol,(contract,kinds) in history_priority(collector.active):
-                if maintenance_active() or GUARD.sample():break
-                if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
-                        or not collector.enabled.get(symbol,False) or symbol not in collector.desired()):
-                    continue
-                flow=collector.flow(symbol)
-                is_future=collector.futures.get(symbol,False)
-                future_key=collector.storage_key(symbol)
-                future_job=collector.future_fill.next_job(future_key) if is_future else None
-                recovered={} if is_future else self.rows(symbol,flow.day)
-                wanted=set() if is_future else missing_minutes(flow,recovered)
-                now=time.monotonic()
-                candle_due=bool(wanted) and now-self.last_attempt.get(symbol,-1e9)>=300
-                refjob=None if is_future else self.reference.next_job(symbol)
-                job=None
-                if self.tickfill and is_future:
-                    for tickflow,tickrows in collector.future_fill.tick_inputs_all(future_key,flow):
-                        starts=self.tickfill.schedule(future_key,tickflow,tickrows,futures=True)
-                        self.tickfill.build(future_key,tickflow,starts)
-                        if future_job is None and job is None:
-                            job=self.tickfill.next_job(future_key,tickflow,tickrows,futures=True,newest_first=True)
-                elif self.tickfill:
-                    for storage,base,rows in self.stock_tick_inputs(symbol,flow):
-                        positive={ts:b for ts,b in rows.items() if b["volume"]>0}
-                        starts=self.tickfill.schedule(storage,base,positive,historical=True)
-                        self.tickfill.build(storage,base,starts)
-                        if not candle_due and refjob is None and job is None:
-                            job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True)
-                if job is not None and self.tickfill.next_request-time.monotonic()>25:
-                    job=None  # global tick pacing cooldown; other eligible OHLCV work can continue
-                if not candle_due and refjob is None and job is None and future_job is None:
-                    continue
-                if candle_due:
-                    self.last_attempt[symbol]=now
-                async def recover_one():
-                    if maintenance_active() or GUARD.sample():return
-                    historical=IB()
-                    historical.RaiseRequestErrors=True
-                    started=time.monotonic()
-                    operation="connect"
-                    try:
-                        await historical.connectAsync(
-                            os.getenv("OF_IB_HOST","127.0.0.1"),
-                            int(os.getenv("OF_IB_PORT","4002")),
-                            clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
-                            timeout=10,readonly=True)
-                        if maintenance_active() or not collector.enabled.get(symbol,False):
-                            return
-                        operation="schedule" if future_job and future_job[0]=="schedule" else "history"
-                        if is_future:
-                            if future_job is not None:
-                                await collector.future_fill.recover(historical,contract,future_key,future_job)
-                            elif job is not None:
-                                await self.tickfill.one_page(historical,contract,job,futures=True)
-                        elif candle_due:
-                            # OHLCV has priority; no concurrent history requests.
-                            end=max(wanted)+60
-                            span=end-min(wanted)
-                            duration="1 D" if span>3600 else "3600 S"
-                            bars=await historical.reqHistoricalDataAsync(
-                                contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
-                                durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
-                                useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
-                            if collector.enabled.get(symbol,False) and collector.flows.get(symbol) is flow:
-                                n=self.store(symbol,flow,bars)
-                                LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
-                        elif refjob is not None:
-                            await self.reference.recover(historical,contract,symbol,refjob)
-                        elif job is not None:
-                            target=contract
-                            if job[0].startswith("OVERNIGHT:"):
-                                target=copy(contract);target.exchange="OVERNIGHT"
-                            await self.tickfill.one_page(historical,target,job,historical=True)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),0)
-                    finally:
-                        historical.disconnect()
-                self.running_symbol=symbol
-                self.running_task=asyncio.create_task(recover_one())
+            work=self.next_work(collector)
+            if work is None:
+                await asyncio.sleep(5)
+                continue
+            symbol,contract,flow,is_future,future_key,kind,payload=work
+            if kind=="gap":
+                self.last_attempt[symbol]=time.monotonic()
+            async def recover_one():
+                if maintenance_active() or GUARD.sample():return
+                historical=IB()
+                historical.RaiseRequestErrors=True
+                started=time.monotonic()
+                operation="connect"
                 try:
-                    # Cancelling a disabled ticker must not stop the parent worker.
-                    await asyncio.gather(self.running_task,return_exceptions=True)
+                    await historical.connectAsync(
+                        os.getenv("OF_IB_HOST","127.0.0.1"),
+                        int(os.getenv("OF_IB_PORT","4002")),
+                        clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
+                        timeout=10,readonly=True)
+                    if (maintenance_active() or GUARD.sample()
+                            or not collector.enabled.get(symbol,False)
+                            or symbol not in collector.desired()
+                            or symbol not in collector.active):
+                        return
+                    self.connection_retry.pop(symbol,None)
+                    operation=kind
+                    if kind=="future":
+                        operation="schedule" if payload[0]=="schedule" else "history"
+                        await collector.future_fill.recover(historical,contract,future_key,payload)
+                    elif kind=="reference":
+                        await self.reference.recover(historical,contract,symbol,payload)
+                    elif kind=="gap":
+                        end=max(payload)+60
+                        span=end-min(payload)
+                        duration="1 D" if span>3600 else "3600 S"
+                        bars=await historical.reqHistoricalDataAsync(
+                            contract,endDateTime=datetime.fromtimestamp(end,timezone.utc),
+                            durationStr=duration,barSizeSetting="1 min",whatToShow="TRADES",
+                            useRTH=False,formatDate=2,keepUpToDate=False,timeout=25)
+                        if collector.enabled.get(symbol,False) and collector.flows.get(symbol) is flow:
+                            n=self.store(symbol,flow,bars)
+                            LOG.info("GAPFILL | %s | recovered_minutes=%d",symbol,n)
+                    elif kind=="tick":
+                        target=contract
+                        if not is_future and payload[0].startswith("OVERNIGHT:"):
+                            target=copy(contract);target.exchange="OVERNIGHT"
+                        await self.tickfill.one_page(historical,target,payload,
+                                                     futures=is_future,historical=not is_future)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    delay=0
+                    if operation=="connect":
+                        delay=60
+                        self.connection_retry[symbol]=time.monotonic()+delay
+                    log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),delay)
                 finally:
-                    self.running_symbol=None
-                    self.running_task=None
-                await asyncio.sleep(15)
-                # MES gets the next eligible job first; other instruments proceed
-                # when MES has no runnable work (including per-job cooldowns).
-                if symbol=="MES":break
-            await asyncio.sleep(5)
+                    historical.disconnect()
+            self.running_symbol=symbol
+            self.running_task=asyncio.create_task(recover_one())
+            try:
+                await asyncio.gather(self.running_task,return_exceptions=True)
+            finally:
+                self.running_symbol=None
+                self.running_task=None
+            # Preserve original minimum MES cycle spacing; replan globally.
+            await asyncio.sleep(20)
 
     def snapshot(self,symbol,flow,minutes,now=None):
         recovered=self.rows(symbol,flow.day)
