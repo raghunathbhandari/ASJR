@@ -74,7 +74,7 @@ const ASJRSessionProfiles=(()=>{
  function profiles(ctx,series,s,right,floor,colors={}){
   if(right<100||floor<40)return;
   const width=lane(right),previous=s.previous_session_profile,current=s.current_session_profile;
-  const neutral=colors.profile||"#84949a",text=colors.text||"#b7c0c5",bg=colors.bg||"#111315";
+  const neutral=colors.profile||"#84949a";
   ctx.save();ctx.beginPath();ctx.rect(0,0,right,floor);ctx.clip();
   if(previous?.rows?.length&&previous.step>0){
    const max=previous.rows.reduce((a,v)=>Math.max(a,v),1);
@@ -102,10 +102,7 @@ const ASJRSessionProfiles=(()=>{
    ctx.globalAlpha=.82;ctx.fillStyle=neutral;ctx.fillRect(right-2-w,k*5,w,4.5);
    if(r.delta){ctx.globalAlpha=1;ctx.fillStyle=r.delta>0?(colors.profileBuy||"#52b88c"):(colors.profileSell||"#d16a7a");ctx.fillRect(right-3,k*5,2,4.5);}
   }
-  ctx.globalAlpha=1;ctx.font="600 10px system-ui";ctx.textBaseline="top";
-  const label=(x,align,title,sub)=>{ctx.textAlign=align;ctx.fillStyle=bg;ctx.globalAlpha=.88;const w=Math.max(ctx.measureText(title).width,ctx.measureText(sub).width)+8;ctx.fillRect(align==="left"?x-3:x-w+3,3,w,28);ctx.globalAlpha=1;ctx.fillStyle=text;ctx.fillText(title,x,5);ctx.font="9px system-ui";ctx.fillText(sub,x,17);ctx.font="600 10px system-ui";};
-  label(5,"left","D-1 VP · EST",previous?.day||"Unavailable");
-  label(right-5,"right","D0 VP · TICKS",current?.day||"Unavailable");
+  // Bars only: session dates and provenance belong in coverage, not the plot.
   ctx.restore();
  }
  function delta(ctx,chart,bars,right,bottom,colors={}){
