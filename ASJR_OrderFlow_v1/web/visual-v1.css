@@ -69,3 +69,50 @@
 .activity-tabs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0 4px}.activity-tabs button{font-size:11px;padding:6px 10px;color:#a4abb2}.activity-tabs button[aria-selected=true]{border-color:#d1b879;color:#e8d6a8;background:#292820}#activityStatus{font-size:11px;color:#9ba2aa;margin:6px 0;overflow-wrap:anywhere}.activity-tabs button:focus-visible{outline:2px solid #d1b879}
 
 #diagnosticDialog{width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;background:#181b1e;color:#dce1e5;border:1px solid #41474d;border-radius:10px;padding:16px}#diagnosticDialog::backdrop{background:#0009}#diagnosticStatus{color:#d1b879;font-size:12px}#diagnosticResult{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60dvh;overflow:auto;background:#111315;color:#c4c8cc;padding:12px;font:12px/1.55 monospace;user-select:text}
+
+/* Lift the selected badge above neighbouring order badges; actual price lines never move. */
+#tradeLayer .trade-line:focus-within .trade-handle,#tradeLayer .trade-line:hover .trade-handle,#tradeLayer .trade-line:focus-within .trade-remove,#tradeLayer .trade-line:hover .trade-remove{box-shadow:0 0 10px var(--line);outline:1px solid var(--line)}
+#paperAccountDialog{box-sizing:border-box;width:min(1120px,96vw);max-width:96vw;max-height:92dvh;overflow:auto;padding:0;border:1px solid #444c53;border-radius:12px;background:#15191d;color:#e8edf0;box-shadow:0 20px 70px #0008;font:13px system-ui,sans-serif}
+#paperAccountDialog::backdrop{background:#0009}
+#paperAccountDialog *{box-sizing:border-box}
+#paperAccountDialog button{font:inherit;color:inherit;background:#222930;border:1px solid #46505a;border-radius:5px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+#paperAccountDialog button:disabled{opacity:.38;cursor:default}
+#paperAccountDialog button:not(:disabled):hover{border-color:#d2b46b}
+#paperAccountDialog .pa-header{display:flex;justify-content:space-between;align-items:flex-start;padding:22px 24px 12px;gap:12px}
+#paperAccountDialog h2{font-size:23px;margin:5px 0;font-weight:650}
+#paperAccountDialog small,#paperAccountDialog .pa-header p,#paperAccountDialog .pa-toolbar p{color:#a1aab3;font-size:11px;line-height:1.5;margin:4px 0}
+#paperAccountDialog .pa-head-right{display:flex;align-items:center;gap:12px}
+#paperAccountDialog .pa-paper{font-size:10px;letter-spacing:1px;color:#e0c27b;border:1px solid #796843;padding:5px 9px;border-radius:4px}
+#paperAccountDialog .pa-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:0 24px 18px}
+#paperAccountDialog .pa-summary>div{padding:12px 14px;background:#1d2329;border:1px solid #343e47;border-radius:7px;display:grid;gap:4px}
+#paperAccountDialog .pa-summary strong{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}
+#paperAccountDialog .pa-tabs{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid #3a444d;overflow:auto}
+#paperAccountDialog .pa-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#aab3ba}
+#paperAccountDialog .pa-tabs button[aria-pressed=true]{color:#e4c783;border-bottom-color:#e4c783;font-weight:650}
+#paperAccountDialog .pa-content{padding:16px 24px 12px}
+#paperAccountDialog .pa-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+#paperAccountDialog input{min-width:0;max-width:45%;width:200px;padding:8px 10px;border:1px solid #45515b;background:#111518;color:inherit;border-radius:5px}
+#paperAccountDialog .pa-table-wrap{overflow:auto;max-height:43dvh;border:1px solid #38424b;border-radius:6px}
+#paperAccountDialog table{border-collapse:collapse;width:100%;min-width:650px;font-variant-numeric:tabular-nums;text-align:left}
+#paperAccountDialog thead{position:sticky;top:0;z-index:1;background:#252d35}
+#paperAccountDialog th,#paperAccountDialog td{padding:10px 11px;white-space:nowrap;border-bottom:1px solid #343d46}
+#paperAccountDialog th{text-align:left;color:#b4bec7;font-size:11px}
+#paperAccountDialog th button{border:0;background:transparent;color:inherit;font-size:inherit;padding:0}
+#paperAccountDialog tbody tr:nth-child(even){background:#1b2127}
+#paperAccountDialog tbody tr:hover{background:#29323b}
+#paperAccountDialog .pa-symbol{font-weight:700}
+#paperAccountDialog .pa-number{text-align:right}
+#paperAccountDialog .pa-buy{color:#6bd5a2}
+#paperAccountDialog .pa-sell,#paperAccountDialog .pa-danger{color:#f3959e}
+#paperAccountDialog .pa-warn{color:#e4c783}
+#paperAccountDialog .pa-danger{border-color:#80515a}
+#paperAccountDialog .pa-empty{text-align:center;padding:40px 12px;color:#a1aab3}
+#paperAccountDialog .pa-pages{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:12px 0 8px}
+#paperAccountDialog .pa-pages small{margin-right:auto}
+#paperAccountDialog .pa-pages button{padding:5px 10px}
+#paperAccountDialog .pa-footer{padding:12px 24px 18px;border-top:1px solid #38424b;background:#1a2026}
+#paperAccountDialog .pa-footer p{margin:0 0 8px;color:#e4c783;overflow-wrap:anywhere}
+#paperAccountDialog .pa-footer p:empty{display:none}
+#paperAccountDialog .pa-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+#paperAccountDialog .pa-spacer{flex:1}
+@media(max-width:650px){#paperAccountDialog .pa-summary{grid-template-columns:repeat(2,minmax(0,1fr));padding:0 12px 12px}#paperAccountDialog .pa-header,#paperAccountDialog .pa-content,#paperAccountDialog .pa-footer{padding:12px}#paperAccountDialog .pa-tabs{padding:0 12px}#paperAccountDialog h2{font-size:18px}#paperAccountDialog .pa-spacer{display:none}#paperAccountDialog .pa-actions button{flex:1 1 40%;white-space:normal}}

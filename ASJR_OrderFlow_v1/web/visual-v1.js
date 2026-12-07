@@ -25,7 +25,7 @@ const ASJRTradeAmounts=(()=>{
 (()=>{
  const by=id=>document.getElementById(id),layer=by("tradeLayer");
  let state=null,draft=null,kind=null,busy=false,polling=false,drag=null,version=0,preview=false;
- const nodes=new Map();
+ const nodes=new Map();let activeOrderLabel=null;
  let side=null,lastSnapshot="",lastPollError="",activity=[];
  const logTabs=["trade","backfill","ibkr","server","health","application"];
  const serverLogs=Object.fromEntries(logTabs.slice(1).map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null,application:null}]));
@@ -433,18 +433,23 @@ const ASJRTradeAmounts=(()=>{
     line.className="trade-line";handle.className="trade-handle";remove.className="trade-remove";remove.textContent="×";
     const label=document.createElement("span"),amount=document.createElement("span");amount.className="trade-amount";
     handle.append(label,amount);line.append(handle,remove);layer.append(line);n={line,handle,label,amount,remove,row};nodes.set(row.key,n);
+    const raise=()=>{activeOrderLabel=n.row.key;for(const [k,v] of nodes)v.line.style.zIndex=k===activeOrderLabel?"100":"1";};
+    line.addEventListener("pointerenter",raise);
+    line.addEventListener("focusin",raise);
     handle.onpointerdown=e=>{
+     raise();
      if(busy||selecting||!n.row.editable||drag)return;
      e.preventDefault();e.stopPropagation();
      log("DRAG START",n.row.role+" "+n.row.price+(n.row.draft?" · local only":""));drag={row:{...n.row},price:n.row.price,pointerId:e.pointerId};handle.setPointerCapture(e.pointerId);
     };
     handle.onpointermove=move;handle.onpointerup=e=>end(e,true);handle.onpointercancel=e=>end(e,false);
+    remove.onpointerdown=raise;
     remove.onclick=()=>confirmAction(n.row);
    }
    n.row=row;
    const value=drag?.row.key===row.key?drag.price:row.price,y=series.priceToCoordinate(value);
    n.line.style.display=y==null||y<5||y>bottom-5?"none":"flex";
-   n.line.style.top=y+"px";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#ffc857":colors[row.role]||colors.OTHER);
+   n.line.style.top=y+"px";n.line.style.zIndex=(drag?.row.key||activeOrderLabel)===row.key?"100":"1";n.line.style.width=right+"px";n.line.style.setProperty("--line",row.pending?"#ffc857":colors[row.role]||colors.OTHER);
    n.line.className="trade-line"+(row.draft?" draft"+(row.preview?" preview":""):row.close?" position":"");
    n.handle.className="trade-handle"+(row.editable?"":" fixed");
    n.label.textContent=(row.preview?"TEST · ":"")+row.title+": "+(["ENTRY","POSITION"].includes(row.role)?row.quantity+" - ":"")+number(value);
