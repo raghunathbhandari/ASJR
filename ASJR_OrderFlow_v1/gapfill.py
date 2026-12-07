@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from engine import Flow,day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from referencefill import ReferenceFill, merge_chart_history
+from chartarchive import ChartArchive, START as ARCHIVE_START
 from december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS, HISTORY_LOCK
 
 LOG = logging.getLogger("orderflow")
@@ -82,6 +83,7 @@ class GapFill:
         self.running_symbol=None
         self.running_task=None
         self.reference=ReferenceFill(db)
+        self.archive=ChartArchive(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
 
     def refresh_external(self,collector=None):
@@ -90,7 +92,10 @@ class GapFill:
             self.db_version=version
             self.cache.clear()
             self.reference.cache.clear();self.reference.chart_cache.clear();self.reference.swing_cache.clear()
-            if collector is not None:collector.future_fill.cache.clear()
+            self.archive.cache.clear()
+            if collector is not None:
+                collector.future_fill.cache.clear()
+                collector.future_fill.archive.cache.clear()
 
     def rows(self,symbol,day):
         key=(symbol,day)
@@ -363,4 +368,6 @@ class GapFill:
             s["reference_status"]+=" | Before "+floor+": candle history only; "+str(candle_only)+" positive-volume minutes outside tick recovery"
         s["reference_status"]+=" | D/D-1 tick recovery: "+", ".join(
             f"{v['day']} {v['route']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']}" for v in coverage)
+        if floor:
+            self.archive.add(s,symbol,minutes,ARCHIVE_START,upper=now,stock=True)
         return s

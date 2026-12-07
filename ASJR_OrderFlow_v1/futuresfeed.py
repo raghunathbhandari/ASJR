@@ -6,6 +6,7 @@ import logging
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from swingprofile import full_swing_profile
+from chartarchive import ChartArchive, START as ARCHIVE_START
 from engine import Flow
 from tickbackfill import merge_tick_data
 ROOTS={"MES","MNQ"}
@@ -72,6 +73,7 @@ class FuturesFill:
             PRIMARY KEY(storage_key,kind,day));
         """)
         self.schedules={};self.attempt={};self.cache={}
+        self.archive=ChartArchive(db)
     def register(self,root,contract):
         key=f"FUT:{root}:{contract.conId}"
         self.db.execute("INSERT OR REPLACE INTO future_contracts VALUES(?,?,?,?)",
@@ -252,4 +254,6 @@ class FuturesFill:
                 for v in coverage)
         else:
             s["reference_status"]+=" | Tick recovery off"
+        if tick_start:
+            self.archive.add(s,key,minutes,bounds(ARCHIVE_START)[0],upper=now)
         return s
