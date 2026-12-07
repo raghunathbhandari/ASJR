@@ -152,6 +152,7 @@ function paint(s){
   referenceLabels.push({price:p,color,name});
   lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
  }
+ ASJRVP.update(chart,s,s.bars,chartLevels);
  draw();
 }
 async function refresh(){

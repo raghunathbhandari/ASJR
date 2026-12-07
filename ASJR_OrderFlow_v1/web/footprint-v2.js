@@ -144,6 +144,7 @@ function paint(s){
   referenceLabels.push({price:p,color,name});
   lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
  }
+ ASJRVP.update(chart,s,s.bars,chartLevels);
  draw();
 }
 async function refresh(){
@@ -163,5 +164,5 @@ async function refresh(){
 el("ticker").onchange=()=>ASJRView.select(el("ticker").value,chosen,()=>{generation++;});
 el("tf").onchange=()=>{if(ASJRView.switching)return;generation++;ASJRView.remember(chosen);refresh();};
 el("mode").onchange=()=>draw();
-el("focus").onclick=()=>{if(chart&&latest?.bars.length){const n=latest.bars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-6),to:n+1});}};
+el("focus").onclick=()=>{if(chart&&latest?.bars.length){const n=latest.bars.length;const plot=el("chartbox").clientWidth-chart.priceScale("right").width(),spacing=Math.max(128,chart.timeScale().options().barSpacing||128),pad=(Math.min(190,plot*.24)+spacing/2+14)/spacing;if(plot>0){chart.timeScale().applyOptions({rightOffset:pad});chart.timeScale().setVisibleLogicalRange({from:n-1+pad-Math.max(1,plot/spacing),to:n-1+pad});}}};
 boot();refresh();setInterval(refresh,1000);

@@ -31,7 +31,10 @@ function recent(){
  const plot=el("chartbox").clientWidth-chart.priceScale("right").width();
  const side=Math.min(145,plot*.22);
  const count=Math.max(1,Math.min(6,Math.floor((plot-2*side)/122)));
- chart.timeScale().setVisibleLogicalRange({from:n-count-1.5,to:n+.5});
+ const spacing=Math.max(122,chart.timeScale().options().barSpacing||128),pad=(side+spacing/2+14)/spacing;
+ if(plot<=0)return;
+ chart.timeScale().applyOptions({rightOffset:pad});
+ chart.timeScale().setVisibleLogicalRange({from:n-1+pad-Math.max(1,plot/spacing),to:n-1+pad});
 }
 function boot(){
  if(!window.LightweightCharts){el("empty").textContent="Chart library not installed. See docs/05_VPS_BOT.md.";return;}
@@ -235,6 +238,7 @@ function paint(s){
   referenceLabels.push({price:p,color,name});
   lines.push(series.createPriceLine({price:p,color,lineWidth:1,lineStyle:key==="poc"||isRth?0:key.startsWith("ov")?1:2,axisLabelVisible:false,title:name}));
  }
+ ASJRVP.update(chart,s,s.bars,chartLevels);
  draw();
 }
 async function refresh(){
