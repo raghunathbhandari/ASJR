@@ -1,0 +1,193 @@
+"""Explicit account-wide DU paper cleanup; shares the VisualTrading client and lock."""
+import asyncio
+import hashlib
+import json
+import math
+import re
+import time
+from ib_insync import Order, ExecutionFilter
+from visual_trading import CLIENT, TERMINAL
+from maintenance import active
+
+def identity(t):
+    o=t.order
+    return [int(o.clientId),int(o.orderId),int(getattr(o,"permId",0) or 0),int(t.contract.conId)]
+
+def qty(p):
+    return float(p.position)
+
+def number(v):
+    try:v=float(v)
+    except (TypeError,ValueError):return None
+    return v if math.isfinite(v) and abs(v)<1e100 else None
+
+def position_row(p):
+    c=p.contract
+    return dict(conId=c.conId,symbol=c.symbol,contract=c.localSymbol or c.symbol,
+                type=c.secType,currency=c.currency,quantity=qty(p),avgCost=number(p.avgCost))
+
+def order_row(t):
+    o=t.order;s=t.orderStatus;c=t.contract
+    return dict(key=identity(t),conId=c.conId,symbol=c.symbol,contract=c.localSymbol or c.symbol,
+                side=o.action,type=o.orderType,quantity=number(o.totalQuantity),status=s.status,
+                filled=number(s.filled),price=number(o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None),
+                cancellable=o.clientId==CLIENT and o.orderId>0 and s.status!="PendingCancel")
+
+def fingerprint(ps,ts):
+    data=[sorted((p.contract.conId,qty(p)) for p in ps),
+          sorted((identity(t),t.orderStatus.status,number(t.order.totalQuantity),number(t.orderStatus.filled),
+                  number(t.order.lmtPrice),number(t.order.auxPrice)) for t in ts)]
+    return hashlib.sha256(json.dumps(data,separators=(",",":")).encode()).hexdigest()
+
+def same_order(t,old,account):
+    if t.order.account!=account or t.contract.conId!=old.contract.conId:return False
+    a,b=t.order,old.order
+    if b.permId:return a.permId==b.permId
+    return (a.clientId==b.clientId and a.orderId==b.orderId and bool(b.orderRef)
+            and a.orderRef==b.orderRef)
+
+def safe_position(p):
+    n=qty(p)
+    return p.contract.conId>0 and p.contract.secType in ("STK","FUT") and math.isfinite(n) and n!=0 and (p.contract.secType!="FUT" or int(n)==n)
+
+async def broker(v):
+    await v.connect()
+    if not v.enabled or not re.fullmatch(r"DU[0-9]+",v.account or "") or v.ib.managedAccounts()!=[v.account]:
+        raise ValueError("Single DU paper account required")
+    ps=await asyncio.wait_for(v.ib.reqPositionsAsync(),8)
+    ts=await asyncio.wait_for(v.ib.reqAllOpenOrdersAsync(),8)
+    if not v.ib.isConnected():raise ValueError("Paper connection lost")
+    if any(t.order.account not in ("",v.account) for t in ts):raise ValueError("Unexpected account in broker orders")
+    return ([p for p in ps if p.account==v.account and qty(p)],
+            [t for t in ts if t.orderStatus.status not in TERMINAL])
+
+async def snapshot(v,include_fills=True):
+    ps,ts=await broker(v)
+    fills=[];fill_status="not requested"
+    if include_fills:
+        try:
+            completed=await asyncio.wait_for(v.ib.reqCompletedOrdersAsync(apiOnly=False),8)
+            for t in completed:
+                if t.order.account==v.account and t.orderStatus.status=="Filled":
+                    row=order_row(t);row["cancellable"]=False
+                    fills.append(row)
+            fill_status="Broker completed orders (available history, not lifetime)"
+        except Exception:
+            fill_status="Completed orders unavailable"
+        try:
+            executions=await asyncio.wait_for(v.ib.reqExecutionsAsync(ExecutionFilter(acctCode=v.account)),8)
+            seen={(r["key"][2],r["conId"]) for r in fills if r["key"][2]}
+            for fill in executions:
+                e,c=fill.execution,fill.contract
+                if e.acctNumber!=v.account or (e.permId,c.conId) in seen:continue
+                fills.append(dict(key=[e.clientId,e.orderId,e.permId,c.conId],conId=c.conId,symbol=c.symbol,
+                    contract=c.localSymbol or c.symbol,side=e.side,type="execution",quantity=number(e.shares),
+                    status="Execution",filled=number(e.shares),price=number(e.price),cancellable=False))
+            fill_status+="; executions shown when no completed record is available (may be partial fills)"
+        except Exception:fill_status+="; execution history unavailable"
+    unresolved=[dict(action=a,state=s,symbol=sym or "*") for a,s,sym in v.db.execute(
+        """SELECT r.action,r.state,s.symbol FROM requests r LEFT JOIN request_scopes s ON r.id=s.id
+           WHERE r.state IN ('pending','uncertain','sending') ORDER BY r.ts DESC LIMIT 100""")]
+    return dict(mode="PAPER",token=fingerprint(ps,ts),positions=[position_row(p) for p in ps],
+                orders=[order_row(t) for t in ts],filled=fills,fill_status=fill_status,unresolved=unresolved)
+
+async def wait_cancel(v,targets,timeout=30):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if not v.ib.isConnected():raise ValueError("Connection lost during cancellation")
+        ps,ts=await broker(v)
+        if not any(same_order(t,old,v.account) or identity(t)==identity(old) for t in ts for old in targets):
+            completed=await asyncio.wait_for(v.ib.reqCompletedOrdersAsync(apiOnly=False),8)
+            evidence=list(v.ib.trades())+list(completed)
+            if all(any(same_order(t,old,v.account) and t.orderStatus.status in ("Cancelled","ApiCancelled","Filled")
+                       for t in evidence) for old in targets):return ps,ts
+        await asyncio.sleep(.5)
+    raise ValueError("Cancellation not positively confirmed; inspect IBKR; no retry")
+
+async def prepare_contract(v,p):
+    import copy
+    if not safe_position(p):raise ValueError("Unsupported position; close directly in IBKR")
+    c=copy.copy(p.contract)
+    if c.secType=="STK":c.exchange="SMART"
+    elif not c.exchange:c.exchange=c.primaryExchange or "CME"
+    qualified=await asyncio.wait_for(v.ib.qualifyContractsAsync(c),10)
+    if len(qualified)!=1 or qualified[0].conId!=p.contract.conId:
+        raise ValueError("Exact closing contract could not be qualified")
+    return qualified[0]
+
+async def close_one(v,p,c,rid):
+    ps,ts=await broker(v)
+    if any(t.contract.conId==c.conId for t in ts):raise ValueError("Open orders remain for position; no exit sent")
+    found=[x for x in ps if x.contract.conId==c.conId]
+    if not found:return
+    if len(found)!=1 or qty(found[0])!=qty(p):raise ValueError("Position changed; refresh and confirm")
+    n=abs(qty(p))
+    o=Order(orderId=v.ib.client.getReqId(),account=v.account,action="SELL" if qty(p)>0 else "BUY",
+            totalQuantity=int(n) if n.is_integer() else n,orderType="MKT",tif="DAY",
+            transmit=True,outsideRth=c.secType=="FUT",orderRef="ASJRACCOUNT:"+rid+":"+str(c.conId))
+    trade=v.ib.placeOrder(c,o)
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline and v.ib.isConnected():
+        if trade.orderStatus.status=="Filled":
+            ps,ts=await broker(v)
+            if not any(x.contract.conId==c.conId for x in ps):return
+        if trade.orderStatus.status in ("Cancelled","ApiCancelled","Inactive"):
+            raise ValueError("Market close not filled; inspect IBKR")
+        await asyncio.sleep(.25)
+    raise ValueError("Market close not confirmed; inspect IBKR; do not resend")
+
+async def command(v,d):
+    if not isinstance(d,dict) or d.get("confirmed") is not True:raise ValueError("Explicit confirmation required")
+    action=d.get("action")
+    if action not in ("cancel","cancel_all","close","flatten"):raise ValueError("Unknown account action")
+    async with v.lock:
+        if active():raise ValueError("Scheduled maintenance; use IBKR directly if necessary")
+        ps,ts=await broker(v)
+        if d.get("token")!=fingerprint(ps,ts):raise ValueError("Account changed; refresh and confirm again")
+        if v.db.execute("SELECT 1 FROM requests WHERE action='account_cleanup' AND state IN ('pending','uncertain','sending')").fetchone():
+            raise ValueError("Prior account cleanup unresolved; inspect IBKR, never resend")
+        selected=[]
+        targets=[]
+        if action=="cancel":
+            targets=[t for t in ts if identity(t)==d.get("key")]
+            if len(targets)!=1 or not order_row(targets[0])["cancellable"]:raise ValueError("Order not owned by this client or cancellation already pending; use IBKR")
+            # Avoid cancelling a bracket's protection or a partially filled entry.
+            t=targets[0]
+            if any(p.contract.conId==t.contract.conId for p in ps):raise ValueError("Position exists; close via pilot controls or Close All")
+            if t.order.parentId:raise ValueError("Cancel the entry parent rather than its protective child")
+            targets += [x for x in ts if x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
+        elif action=="cancel_all":
+            if ps:raise ValueError("Positions exist; global cancel could remove protection. Use Close All or manage in IBKR")
+            targets=ts
+        elif action=="close":
+            selected=[p for p in ps if p.contract.conId==d.get("conId")]
+            if len(selected)!=1:raise ValueError("No matching current position")
+            if any(t.contract.conId==selected[0].contract.conId for t in ts):raise ValueError("Position has working orders; use pilot close or Close All")
+        else:
+            selected=ps
+            targets=ts
+        if not selected and not targets:return dict(outcome="nothing_to_do")
+        qualified=[(p,await prepare_contract(v,p)) for p in selected]
+        # Recheck after qualification; no order if positions or orders changed.
+        ps2,ts2=await broker(v)
+        if fingerprint(ps2,ts2)!=d.get("token"):raise ValueError("Account changed during preflight; refresh")
+        v.record(d.get("request_id"),"account_cleanup","*")
+        try:
+            if targets:
+                if action in ("cancel_all","flatten"):
+                    v.ib.reqGlobalCancel()
+                else:
+                    v.ib.cancelOrder(targets[0].order)
+                after,remaining=await wait_cancel(v,targets)
+                if remaining and action in ("flatten","cancel_all"):raise ValueError("Orders remain; inspect IBKR")
+                if action in ("flatten","cancel_all") and sorted((p.contract.conId,qty(p)) for p in after)!=sorted((p.contract.conId,qty(p)) for p in ps):
+                    raise ValueError("Position changed during cancellation; inspect IBKR; no market exits sent")
+            for p,c in qualified:await close_one(v,p,c,d["request_id"])
+            end_ps,end_ts=await broker(v)
+            if action=="flatten" and (end_ps or end_ts):raise ValueError("Account is not flat; inspect IBKR")
+            if action=="cancel_all" and end_ts:raise ValueError("Orders remain")
+            v.finish(d["request_id"],"acknowledged")
+            return dict(outcome="acknowledged",positions=len(end_ps),orders=len(end_ts))
+        except BaseException:
+            v.finish(d["request_id"],"uncertain")
+            raise

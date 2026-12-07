@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from collector import Collector, ROOT
 from visual_trading import VisualTrading
+import paper_account
 from activity_events import ActivityEvents,TABS
 from diagnostics import runtime_checks,report as diagnostic_report
 from maintenance import schedule as maintenance_schedule
@@ -243,6 +244,21 @@ def make_app(watchlist, runtime, demo):
             result["application"]=dict(api="RESPONDING",database=database,
                 uptime_seconds=int(time.monotonic()-events.started),chart=dict(chart_health))
         return result
+
+    @app.get("/api/paper-account")
+    async def paper_account_state(request:Request):
+        v=request.app.state.visual
+        try:
+            async with v.lock:return await paper_account.snapshot(v)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        except Exception:raise HTTPException(503,"Paper account snapshot unavailable")
+
+    @app.post("/api/paper-account/action")
+    async def paper_account_action(request:Request):
+        require_browser_json(request,https_host)
+        try:return await paper_account.command(request.app.state.visual,await request.json())
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        except Exception:raise HTTPException(503,"Account request uncertain; inspect IBKR before retrying")
 
     @app.get("/api/visual/state")
     async def visual_state(request:Request,symbol:str="MES"):
