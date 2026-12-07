@@ -64,6 +64,49 @@ async def broker(v):
     return ([p for p in ps if p.account==v.account and qty(p)],
             [t for t in ts if t.orderStatus.status not in TERMINAL])
 
+def positive(v):
+    n=number(v)
+    return n if n is not None and n>0 else None
+
+def completed_fill(t):
+    row=order_row(t)
+    o=t.order;s=t.orderStatus
+    n=positive(getattr(s,"filled",None)) or positive(getattr(o,"filledQuantity",None))
+    row.update(quantity=positive(o.totalQuantity) or n,filled=n,
+               price=positive(getattr(s,"avgFillPrice",None)),
+               time=str(getattr(getattr(t,"orderState",None),"completedTime","") or ""),
+               cancellable=False)
+    return row
+
+def merge_executions(rows,executions,account):
+    groups={}
+    for fill in executions:
+        e,c=fill.execution,fill.contract
+        if e.acctNumber!=account or not positive(e.shares):continue
+        key=(int(e.permId),int(c.conId)) if e.permId>0 else ("exec",str(e.execId))
+        group=groups.setdefault(key,dict(items={},contract=c))
+        group["items"][str(e.execId)]=e
+    for group in groups.values():
+        items=list(group["items"].values());c=group["contract"]
+        e=max(items,key=lambda x:positive(getattr(x,"cumQty",None)) or 0)
+        cumulative=positive(getattr(e,"cumQty",None))
+        n=cumulative or sum(float(x.shares) for x in items)
+        avg=positive(getattr(e,"avgPrice",None)) if cumulative else None
+        if avg is None and len(items)==1:avg=positive(e.price)
+        stamp=max(str(getattr(x,"time","") or "") for x in items)
+        row=next((r for r in rows if e.permId>0 and r["key"][2]==e.permId and r["conId"]==c.conId),None)
+        if row is None:
+            rows.append(dict(key=[e.clientId,e.orderId,e.permId,c.conId],conId=c.conId,symbol=c.symbol,
+                contract=c.localSymbol or c.symbol,side=e.side,type="Execution",quantity=None,status="Execution",
+                filled=n,price=avg,time=stamp,cancellable=False))
+        else:
+            if row["filled"] is None or n>=row["filled"]:
+                row["filled"]=n
+                if avg is not None:row["price"]=avg
+            if row["status"]=="Filled" and row["quantity"] is None:row["quantity"]=row["filled"]
+            if not row["time"]:row["time"]=stamp
+    return rows
+
 async def snapshot(v,include_fills=True):
     ps,ts=await broker(v)
     fills=[];fill_status="not requested"
@@ -72,21 +115,14 @@ async def snapshot(v,include_fills=True):
             completed=await asyncio.wait_for(v.ib.reqCompletedOrdersAsync(apiOnly=False),8)
             for t in completed:
                 if t.order.account==v.account and t.orderStatus.status=="Filled":
-                    row=order_row(t);row["cancellable"]=False
-                    fills.append(row)
+                    fills.append(completed_fill(t))
             fill_status="Broker completed orders (available history, not lifetime)"
         except Exception:
             fill_status="Completed orders unavailable"
         try:
             executions=await asyncio.wait_for(v.ib.reqExecutionsAsync(ExecutionFilter(acctCode=v.account)),8)
-            seen={(r["key"][2],r["conId"]) for r in fills if r["key"][2]}
-            for fill in executions:
-                e,c=fill.execution,fill.contract
-                if e.acctNumber!=v.account or (e.permId,c.conId) in seen:continue
-                fills.append(dict(key=[e.clientId,e.orderId,e.permId,c.conId],conId=c.conId,symbol=c.symbol,
-                    contract=c.localSymbol or c.symbol,side=e.side,type="execution",quantity=number(e.shares),
-                    status="Execution",filled=number(e.shares),price=number(e.price),cancellable=False))
-            fill_status+="; executions shown when no completed record is available (may be partial fills)"
+            merge_executions(fills,executions,v.account)
+            fill_status+="; matched execution details when available"
         except Exception:fill_status+="; execution history unavailable"
     unresolved=[dict(action=a,state=s,symbol=sym or "*") for a,s,sym in v.db.execute(
         """SELECT r.action,r.state,s.symbol FROM requests r LEFT JOIN request_scopes s ON r.id=s.id
@@ -118,7 +154,7 @@ async def prepare_contract(v,p):
         raise ValueError("Exact closing contract could not be qualified")
     return qualified[0]
 
-async def close_one(v,p,c,rid):
+async def close_one(v,p,c,rid,order_ref=None,on_submit=None):
     ps,ts=await broker(v)
     if any(t.contract.conId==c.conId for t in ts):raise ValueError("Open orders remain for position; no exit sent")
     found=[x for x in ps if x.contract.conId==c.conId]
@@ -127,8 +163,10 @@ async def close_one(v,p,c,rid):
     n=abs(qty(p))
     o=Order(orderId=v.ib.client.getReqId(),account=v.account,action="SELL" if qty(p)>0 else "BUY",
             totalQuantity=int(n) if n.is_integer() else n,orderType="MKT",tif="DAY",
-            transmit=True,outsideRth=c.secType=="FUT",orderRef="ASJRACCOUNT:"+rid+":"+str(c.conId))
+            transmit=True,outsideRth=c.secType=="FUT",orderRef=order_ref or "ASJRACCOUNT:"+rid+":"+str(c.conId))
+    AUDIT.info("PAPER TEST | close contract symbol=%s conId=%s exchange=%s localSymbol=%s",c.symbol,c.conId,c.exchange,c.localSymbol)
     trade=v.ib.placeOrder(c,o)
+    if on_submit is not None:on_submit(trade)
     deadline=time.monotonic()+30
     while time.monotonic()<deadline and v.ib.isConnected():
         if trade.orderStatus.status=="Filled":
@@ -195,7 +233,9 @@ async def command(v,d):
         elif action=="close":
             selected=[p for p in ps if p.contract.conId==d.get("conId")]
             if len(selected)!=1:raise ValueError("No matching current position")
-            if any(t.contract.conId==selected[0].contract.conId for t in ts):raise ValueError("Position has working orders; use pilot close or Close All")
+            targets=[t for t in ts if t.contract.conId==selected[0].contract.conId]
+            if any(t.order.clientId!=CLIENT or t.order.orderId<=0 for t in targets):
+                raise ValueError("External working orders exist for this position; cancel in IBKR first")
         else:
             selected=ps
             targets=ts
@@ -211,6 +251,9 @@ async def command(v,d):
             if targets:
                 if action in ("cancel_all","flatten"):
                     v.ib.reqGlobalCancel()
+                elif action=="close":
+                    for t in sorted(targets,key=lambda x:bool(x.order.parentId)):
+                        if t.orderStatus.status!="PendingCancel":v.ib.cancelOrder(t.order)
                 else:
                     v.ib.cancelOrder(targets[0].order)
                 after,remaining=await wait_cancel(v,targets)

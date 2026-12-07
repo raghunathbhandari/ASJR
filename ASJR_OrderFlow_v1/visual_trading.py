@@ -680,6 +680,9 @@ class VisualTrading:
                     self.targets(rid,group)
                     await self.cancel_wait(group)
                 elif a=="close":
+                    # Use the same contract qualification and exit routine as the verified account flatten.
+                    from paper_account import prepare_contract,close_one
+                    exit_contract=await prepare_contract(self,p)
                     # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
                     await self.cancel_wait(ts)
                     ps2,ts2=self.scope(*(await self.sync()),symbol)
@@ -690,26 +693,9 @@ class VisualTrading:
                         if p2.position*p.position<=0 or abs(p2.position)>abs(p.position):raise ValueError("Position direction or size changed; inspect IBKR")
                         n=abs(p2.position)
                         if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
-                        o=Order(orderId=self.ib.client.getReqId(),account=self.account,
-                                action="SELL" if p2.position>0 else "BUY",orderType="MKT",
-                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=False,orderRef=PREFIX+rid+":CLOSE")
-                        # Position contracts may omit exchange. Use exact qualified chart
-                        # contract, already matched to the current position by conId.
-                        AUDIT.info("PAPER TEST | close contract symbol=%s conId=%s exchange=%s localSymbol=%s",symbol,c.conId,c.exchange,c.localSymbol)
-                        closing=self.ib.placeOrder(c,o)
-                        self.targets(rid,[closing])
-                        deadline=time.monotonic()+30
-                        outcome="pending"
-                        while self.ib.isConnected() and time.monotonic()<deadline:
-                            status=closing.orderStatus.status
-                            if status in ("Cancelled","ApiCancelled","Inactive"):
-                                raise ValueError("Broker rejected or cancelled market exit; inspect IBKR")
-                            if status=="Filled":
-                                ps3,ts3=self.scope(*(await self.sync()),symbol)
-                                if not ps3:
-                                    outcome="acknowledged"
-                                    break
-                            await asyncio.sleep(.2)
+                        await close_one(self,p2,exit_contract,rid,order_ref=PREFIX+rid+":CLOSE",
+                                        on_submit=lambda t:self.targets(rid,[t]))
+                        outcome="acknowledged"
                 self.finish(rid,outcome)
                 AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s outcome=%s elapsed_ms=%d",a,symbol,rid,outcome,int((time.monotonic()-started)*1000))
                 return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()),symbol=symbol)}

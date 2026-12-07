@@ -35,3 +35,15 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(dict(db.execute("SELECT * FROM requests")),{"a":"operator_reviewed_paper","b":"operator_reviewed_paper","c":"acknowledged"})
         self.assertEqual(dict(db.execute("SELECT request_id,previous_state FROM paper_review_audit")),{"a":"pending","b":"uncertain"})
         with self.assertRaises(ValueError):dismiss_stale(db,rid)
+
+    def test_completed_fill_enriched_by_execution(self):
+        from paper_account import completed_fill,merge_executions
+        t=self.trade(status="Filled")
+        t.order.totalQuantity=0
+        row=completed_fill(t)
+        self.assertIsNone(row["quantity"])
+        self.assertIsNone(row["filled"])
+        e=N(acctNumber="DU1",shares=1,permId=10,execId="x",cumQty=1,avgPrice=7213,price=7213,
+            clientId=185,orderId=2,side="BOT",time="2026-12-07 18:00:50")
+        merge_executions([row],[N(execution=e,contract=t.contract)],"DU1")
+        self.assertEqual((row["quantity"],row["filled"],row["price"]),(1,1,7213))
