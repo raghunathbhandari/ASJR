@@ -49,7 +49,7 @@
  }
  async function refresh(){
   if(busy)return;busy=true;state=null;render();q("[data-status]").textContent="Loading fresh broker snapshot…";
-  try{const r=await fetch("/api/paper-account",{cache:"no-store"});const x=await r.json();if(!r.ok)throw Error(x.detail);state=x;}
+  try{const r=await fetch("/api/paper-account",{cache:"no-store"});const x=await r.json();if(!r.ok)throw Error(x.detail||"HTTP "+r.status);if(!["orders","positions","filled","unresolved"].every(k=>Array.isArray(x[k])))throw Error("Unexpected account response; check deployed backend");state=x;}
   catch(e){q("[data-status]").textContent=String(e);}
   finally{busy=false;render();}
  }
@@ -62,7 +62,7 @@
   catch(e){message=String(e)+" — inspect IBKR before retrying.";}
   finally{busy=false;await refresh();q("[data-result]").textContent=message;}
  }
- trigger.onclick=()=>{page=0;q("[data-result]").textContent="";d.showModal();refresh();};
+ trigger.addEventListener("click",()=>{if(d.open)return;page=0;tab="orders";q("[data-result]").textContent="";d.showModal();refresh();});
  q("[data-close]").onclick=()=>{if(!busy)d.close();};
  d.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
  q("[data-refresh]").onclick=refresh;
