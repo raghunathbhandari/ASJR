@@ -134,3 +134,8 @@
 .institutional-workspace .inst-mode-options button:hover,.institutional-workspace .inst-mode-options button[aria-pressed=true]{background:#293c52;color:#f0f4f7}
 .inst-mode-options button .inst-mode-check{visibility:hidden}
 .inst-mode-options button[aria-pressed=true] .inst-mode-check{visibility:visible;color:#dbe7f6}
+
+/* Institutional uses the same icon sizes and type as the standard workspace. */
+.institutional-workspace #fullMenu nav.asjr-grouped-menu a[data-workspace-link]::before{width:18px;height:18px;flex:0 0 18px;background:#a5b3bf;border-radius:0}
+.institutional-workspace #fullMenu nav.asjr-grouped-menu .inst-theme-control{font-size:14px;gap:10px;font-weight:500}
+.institutional-workspace #fullMenu nav.asjr-grouped-menu .inst-candle-control select{max-width:125px;font-size:12px}

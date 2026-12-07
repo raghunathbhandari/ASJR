@@ -11,7 +11,14 @@
  function clock(){const now=new Date(),out=by("fullClock");out.textContent=fmt.format(now).replace(",","");out.dateTime=now.toISOString();}
  clock();setInterval(clock,1000);
  const menus=[by("fullMenu"),by("fullChartMenu")];
- function position(menu){if(!menu.open)return;const nav=menu.querySelector("nav"),r=menu.querySelector("summary").getBoundingClientRect();nav.style.top=(r.bottom+6)+"px";nav.style.left=Math.max(4,Math.min(r.left,window.innerWidth-nav.offsetWidth-4))+"px";}
+ const mainMenu=by("fullMenu");
+ for(const sub of mainMenu.querySelectorAll(".asjr-submenu"))sub.addEventListener("toggle",()=>{if(sub.open)for(const other of mainMenu.querySelectorAll(".asjr-submenu"))if(other!==sub)other.open=false;});
+ const modes=[...mainMenu.querySelectorAll("[data-menu-mode]")];
+ const syncModes=()=>{for(const b of modes){const source=document.querySelector('[data-chart-mode="'+b.dataset.menuMode+'"]');b.setAttribute("aria-pressed",String(source?.getAttribute("aria-pressed")==="true"));}};
+ for(const b of modes)b.addEventListener("click",()=>{document.querySelector('[data-chart-mode="'+b.dataset.menuMode+'"]')?.click();syncModes();});
+ mainMenu.addEventListener("toggle",syncModes);
+ for(const source of document.querySelectorAll("[data-chart-mode]"))source.addEventListener("click",()=>queueMicrotask(syncModes));
+ function position(menu){if(!menu.open)return;const nav=menu.querySelector("nav"),r=menu.querySelector("summary").getBoundingClientRect();nav.style.top=(r.bottom+6)+"px";nav.style.maxHeight=Math.max(100,window.innerHeight-r.bottom-14)+"px";nav.style.left=Math.max(4,Math.min(r.left,window.innerWidth-nav.offsetWidth-4))+"px";}
  for(const menu of menus){
   menu.addEventListener("toggle",()=>{if(menu.open){for(const other of menus)if(other!==menu)other.open=false;position(menu);}});
   menu.querySelector("nav").addEventListener("click",e=>{if(e.target.closest("button:not(:disabled),a"))menu.open=false;});

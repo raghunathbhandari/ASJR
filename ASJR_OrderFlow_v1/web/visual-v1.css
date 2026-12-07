@@ -154,3 +154,6 @@
 #transactionReportDialog .tr-pages small{margin-right:auto}
 #transactionReportDialog footer{padding:12px 24px 16px;border-top:1px solid #38424b;background:#1a2026}
 @media(max-width:650px){#transactionReportDialog .tr-head,#transactionReportDialog .tr-filter,#transactionReportDialog .tr-pages,#transactionReportDialog footer{padding:12px}#transactionReportDialog .tr-summary{padding:0 12px}#transactionReportDialog .tr-table,#transactionReportDialog .tr-status{margin-left:12px;margin-right:12px}#transactionReportDialog .tr-symbol-filter{margin-left:0}#transactionReportDialog .tr-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#transactionReportDialog .tr-metrics strong{font-size:16px}}
+
+/* Legacy pilot orders trigger retained for internal compatibility; not a second menu. */
+.visual-v1 #openOrders[hidden]{display:none!important}

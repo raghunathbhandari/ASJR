@@ -173,7 +173,7 @@ const ASJRTradeAmounts=(()=>{
   by("confirmTrade").textContent=draft?.preview?"Test OK":"OK";
   by("testDraft").disabled=busy||selecting||!!drag;
   by("testDraft").setAttribute("aria-pressed",String(preview));
-  by("testDraft").textContent="Test: "+(preview?"ON":"OFF");
+  by("testDraft").textContent="Test Mode: "+(preview?"ON":"OFF");
   by("openOrders").textContent="Open Orders ("+(state?.connected?state.orders.length:"—")+")";
   by("discardTrade").disabled=!draft||locked;
   by("clearPending").disabled=busy||selecting||!!draft||!state?.connected||!state?.can_clear;
