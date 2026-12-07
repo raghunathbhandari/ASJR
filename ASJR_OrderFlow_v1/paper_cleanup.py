@@ -17,12 +17,16 @@ def main():
     for p in s["positions"]:print("POSITION",p["contract"],p["type"],p["quantity"])
     for o in s["orders"]:print("ORDER",o["contract"],o["side"],o["quantity"],o["status"])
     print("Unresolved ASJR requests:",len(s["unresolved"]))
-    if len(sys.argv)<2 or sys.argv[1]!="close-all":
-        print("Read-only. Run with close-all to request account-wide flatten.")
+    action={"close-all":"flatten","reset-stale":"reset_stale","cancel-all":"cancel_all"}.get(sys.argv[1] if len(sys.argv)>1 else "")
+    if not action:
+        print("Read-only. Commands: close-all | cancel-all | reset-stale")
         return
-    if input("Cancel ALL paper orders and market-close ALL positions? Type CLOSE ALL PAPER: ")!="CLOSE ALL PAPER":
-        print("No orders sent.");return
-    print(call("/api/paper-account/action",dict(action="flatten",confirmed=True,
+    question={"flatten":"Cancel ALL orders and market-close ALL positions",
+              "cancel_all":"Cancel ALL paper orders, including protective orders",
+              "reset_stale":"Review stale requests after a fresh flat-account broker check"}[action]
+    if input(question+"? Type CONFIRM PAPER: ")!="CONFIRM PAPER":
+        print("No action sent.");return
+    print(call("/api/paper-account/action",dict(action=action,confirmed=True,
           token=s["token"],request_id=str(uuid.uuid4()))))
 if __name__=="__main__":
     try:main()

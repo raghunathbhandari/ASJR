@@ -22,3 +22,16 @@ class AccountTest(unittest.TestCase):
         self.assertTrue(safe_position(N(position=2,contract=N(conId=1,secType="FUT"))))
         self.assertFalse(safe_position(N(position=1.5,contract=N(conId=1,secType="FUT"))))
         self.assertFalse(safe_position(N(position=1,contract=N(conId=1,secType="OPT"))))
+
+    def test_operator_review_keeps_original_rows(self):
+        import sqlite3
+        from paper_account import dismiss_stale
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE requests(id TEXT PRIMARY KEY, state TEXT)")
+        db.executemany("INSERT INTO requests VALUES(?,?)",[("a","pending"),("b","uncertain"),("c","acknowledged")])
+        rid="00000000-0000-0000-0000-000000000001"
+        self.assertEqual(dismiss_stale(db,rid),2)
+        self.assertEqual(dict(db.execute("SELECT * FROM requests")),{"a":"operator_reviewed_paper","b":"operator_reviewed_paper","c":"acknowledged"})
+        self.assertEqual(dict(db.execute("SELECT request_id,previous_state FROM paper_review_audit")),{"a":"pending","b":"uncertain"})
+        with self.assertRaises(ValueError):dismiss_stale(db,rid)

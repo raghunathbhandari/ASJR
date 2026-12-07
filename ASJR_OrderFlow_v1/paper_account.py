@@ -1,6 +1,7 @@
 """Explicit account-wide DU paper cleanup; shares the VisualTrading client and lock."""
 import asyncio
 import hashlib
+import logging
 import json
 import math
 import re
@@ -8,6 +9,8 @@ import time
 from ib_insync import Order, ExecutionFilter
 from visual_trading import CLIENT, TERMINAL
 from maintenance import active
+
+AUDIT=logging.getLogger('orderflow.paper.audit')
 
 def identity(t):
     o=t.order
@@ -136,15 +139,46 @@ async def close_one(v,p,c,rid):
         await asyncio.sleep(.25)
     raise ValueError("Market close not confirmed; inspect IBKR; do not resend")
 
+def dismiss_stale(db,request_id):
+    """Operator review in paper mode; preserve prior states, not broker acknowledgement."""
+    if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9-]{36}",request_id):
+        raise ValueError("Request ID required")
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS paper_review_audit(
+            review_id TEXT,request_id TEXT,previous_state TEXT,reviewed_at REAL,
+            PRIMARY KEY(review_id,request_id))""")
+        if db.execute("SELECT 1 FROM paper_review_audit WHERE review_id=?",(request_id,)).fetchone():
+            raise ValueError("Duplicate review")
+        rows=db.execute("SELECT id,state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall()
+        db.executemany("INSERT INTO paper_review_audit VALUES(?,?,?,?)",
+                       [(request_id,rid,state,time.time()) for rid,state in rows])
+        db.executemany("UPDATE requests SET state='operator_reviewed_paper' WHERE id=?",
+                       [(rid,) for rid,state in rows])
+    return len(rows)
+
 async def command(v,d):
     if not isinstance(d,dict) or d.get("confirmed") is not True:raise ValueError("Explicit confirmation required")
     action=d.get("action")
-    if action not in ("cancel","cancel_all","close","flatten"):raise ValueError("Unknown account action")
+    if action not in ("cancel","cancel_all","close","flatten","reset_stale"):raise ValueError("Unknown account action")
     async with v.lock:
         if active():raise ValueError("Scheduled maintenance; use IBKR directly if necessary")
         ps,ts=await broker(v)
         if d.get("token")!=fingerprint(ps,ts):raise ValueError("Account changed; refresh and confirm again")
-        if v.db.execute("SELECT 1 FROM requests WHERE action='account_cleanup' AND state IN ('pending','uncertain','sending')").fetchone():
+        if action=="reset_stale":
+            if ps or ts:raise ValueError("Close positions and cancel open orders before resetting stale paper requests")
+            v.ib.disconnect()
+            v.account=None
+            v.last_connect=-1e9
+            ps2,ts2=await broker(v)
+            own=await asyncio.wait_for(v.ib.reqOpenOrdersAsync(),8)
+            await asyncio.sleep(1)
+            ps3,ts3=await broker(v)
+            if ps2 or ts2 or ps3 or ts3 or any(t.orderStatus.status not in TERMINAL for t in own):
+                raise ValueError("Broker still reports positions or orders; reset refused")
+            count=dismiss_stale(v.db,d.get("request_id"))
+            AUDIT.info("PAPER TEST | operator review | requests=%d",count)
+            return dict(outcome="operator_reviewed_paper",reviewed=count,positions=0,orders=0)
+        if action in ("close","flatten") and v.db.execute("SELECT 1 FROM requests WHERE action='account_cleanup' AND state IN ('pending','uncertain','sending')").fetchone():
             raise ValueError("Prior account cleanup unresolved; inspect IBKR, never resend")
         selected=[]
         targets=[]
@@ -157,7 +191,6 @@ async def command(v,d):
             if t.order.parentId:raise ValueError("Cancel the entry parent rather than its protective child")
             targets += [x for x in ts if x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
         elif action=="cancel_all":
-            if ps:raise ValueError("Positions exist; global cancel could remove protection. Use Close All or manage in IBKR")
             targets=ts
         elif action=="close":
             selected=[p for p in ps if p.contract.conId==d.get("conId")]
@@ -172,6 +205,8 @@ async def command(v,d):
         ps2,ts2=await broker(v)
         if fingerprint(ps2,ts2)!=d.get("token"):raise ValueError("Account changed during preflight; refresh")
         v.record(d.get("request_id"),"account_cleanup","*")
+        start=time.monotonic()
+        AUDIT.info("PAPER TEST | account action=%s positions=%d orders=%d",action,len(selected),len(targets))
         try:
             if targets:
                 if action in ("cancel_all","flatten"):
@@ -187,7 +222,9 @@ async def command(v,d):
             if action=="flatten" and (end_ps or end_ts):raise ValueError("Account is not flat; inspect IBKR")
             if action=="cancel_all" and end_ts:raise ValueError("Orders remain")
             v.finish(d["request_id"],"acknowledged")
+            AUDIT.info("PAPER TEST | account action=%s confirmed elapsed_ms=%d",action,int((time.monotonic()-start)*1000))
             return dict(outcome="acknowledged",positions=len(end_ps),orders=len(end_ts))
-        except BaseException:
+        except BaseException as exc:
             v.finish(d["request_id"],"uncertain")
+            AUDIT.warning("PAPER TEST | account action=%s uncertain elapsed_ms=%d error=%s",action,int((time.monotonic()-start)*1000),type(exc).__name__)
             raise

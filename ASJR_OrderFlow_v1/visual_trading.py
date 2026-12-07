@@ -12,6 +12,21 @@ from pathlib import Path
 from ib_insync import IB, Order
 
 LOG=logging.getLogger("orderflow.visual")
+AUDIT=logging.getLogger("orderflow.paper.audit")
+
+def audit_status(t):
+    o=t.order;s=t.orderStatus
+    AUDIT.info("PAPER TEST | status symbol=%s order_id=%s ref=%s status=%s filled=%s remaining=%s",
+               t.contract.symbol,o.orderId,o.orderRef,s.status,s.filled,s.remaining)
+
+def audit_fill(t,fill):
+    e=fill.execution
+    AUDIT.info("PAPER TEST | fill symbol=%s order_id=%s ref=%s qty=%s price=%s",
+               t.contract.symbol,t.order.orderId,t.order.orderRef,e.shares,e.price)
+
+def audit_error(req,code,message,contract):
+    AUDIT.info("PAPER TEST | IBKR event request=%s code=%s",req,code)
+
 CLIENT=185
 PREFIX="ASJRVT:"
 TERMINAL={"Filled","Cancelled","ApiCancelled"}
@@ -241,6 +256,9 @@ class VisualTrading:
             if len(accounts)!=1 or not re.fullmatch(r"DU[0-9]+",accounts[0]):
                 raise ValueError("Expected a single IBKR DU paper account")
             self.account=accounts[0]
+            self.ib.orderStatusEvent += audit_status
+            self.ib.execDetailsEvent += audit_fill
+            self.ib.errorEvent += audit_error
             self.connection_issue=""
             LOG.info("Visual paper client connected | clientId=%s",CLIENT)
         except Exception as exc:
@@ -638,6 +656,8 @@ class VisualTrading:
                 LOG.warning("Paper order blocked: scheduled IBKR maintenance")
                 raise ValueError(blocked_message())
             self.record(rid,a,symbol)
+            started=time.monotonic()
+            AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s sending",a,symbol,rid)
             outcome="acknowledged"
             try:
                 if a=="open":
@@ -674,7 +694,9 @@ class VisualTrading:
                         self.targets(rid,[closing])
                         outcome=await self.ack([closing])
                 self.finish(rid,outcome)
+                AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s outcome=%s elapsed_ms=%d",a,symbol,rid,outcome,int((time.monotonic()-started)*1000))
                 return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()),symbol=symbol)}
-            except BaseException:
+            except BaseException as exc:
                 self.finish(rid,"uncertain")
+                AUDIT.warning("PAPER TEST | action=%s symbol=%s request=%s uncertain elapsed_ms=%d error=%s",a,symbol,rid,int((time.monotonic()-started)*1000),type(exc).__name__)
                 raise
