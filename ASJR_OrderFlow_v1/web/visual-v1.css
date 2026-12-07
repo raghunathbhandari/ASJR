@@ -116,3 +116,41 @@
 #paperAccountDialog .pa-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 #paperAccountDialog .pa-spacer{flex:1}
 @media(max-width:650px){#paperAccountDialog .pa-summary{grid-template-columns:repeat(2,minmax(0,1fr));padding:0 12px 12px}#paperAccountDialog .pa-header,#paperAccountDialog .pa-content,#paperAccountDialog .pa-footer{padding:12px}#paperAccountDialog .pa-tabs{padding:0 12px}#paperAccountDialog h2{font-size:18px}#paperAccountDialog .pa-spacer{display:none}#paperAccountDialog .pa-actions button{flex:1 1 40%;white-space:normal}}
+
+/* Read-only paper transaction report */
+#transactionReportDialog{box-sizing:border-box;width:min(1280px,96vw);max-width:96vw;max-height:92dvh;overflow:auto;padding:0;background:#15191d;color:#e8edf0;border:1px solid #444c53;border-radius:12px;font:13px system-ui,sans-serif;box-shadow:0 20px 70px #0008}
+#transactionReportDialog::backdrop{background:#0009}
+#transactionReportDialog *{box-sizing:border-box}
+#transactionReportDialog .tr-head{display:flex;justify-content:space-between;align-items:flex-start;padding:20px 24px 12px}
+#transactionReportDialog h2{font-size:23px;margin:4px 0}
+#transactionReportDialog h3{margin:0 0 10px;font-size:13px}
+#transactionReportDialog small,#transactionReportDialog p{font-size:11px;color:#a1aab3;line-height:1.55;margin:4px 0}
+#transactionReportDialog button,#transactionReportDialog input{background:#222930;color:inherit;border:1px solid #46505a;border-radius:5px;padding:8px 11px;font:inherit}
+#transactionReportDialog button{cursor:pointer}
+#transactionReportDialog button:disabled{opacity:.4;cursor:default}
+#transactionReportDialog input{color-scheme:dark;min-width:0}
+#transactionReportDialog .tr-filter{display:flex;align-items:end;gap:10px;padding:0 24px 14px;flex-wrap:wrap}
+#transactionReportDialog label{display:grid;gap:4px;font-size:11px;color:#a1aab3}
+#transactionReportDialog .tr-symbol-filter{margin-left:auto}
+#transactionReportDialog [data-search]{color:#e4c783;border-color:#796843;font-weight:650}
+#transactionReportDialog .tr-summary{display:grid;gap:8px;padding:0 24px}
+#transactionReportDialog .tr-currency{background:#1d2329;border:1px solid #343e47;border-radius:7px;padding:12px 14px}
+#transactionReportDialog .tr-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:6px}
+#transactionReportDialog .tr-metrics div{display:grid;gap:4px}
+#transactionReportDialog .tr-metrics strong{font-size:19px;font-variant-numeric:tabular-nums}
+#transactionReportDialog .tr-status{margin:12px 24px}
+#transactionReportDialog .tr-table{overflow:auto;max-height:44dvh;border:1px solid #38424b;border-radius:6px;margin:0 24px}
+#transactionReportDialog table{width:100%;min-width:1000px;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+#transactionReportDialog thead{position:sticky;top:0;background:#252d35;z-index:1}
+#transactionReportDialog th,#transactionReportDialog td{padding:10px 11px;white-space:nowrap;border-bottom:1px solid #343d46}
+#transactionReportDialog th{color:#b4bec7;font-size:11px}
+#transactionReportDialog tbody tr:nth-child(even){background:#1b2127}
+#transactionReportDialog .tr-symbol{font-weight:700}
+#transactionReportDialog .tr-num{text-align:right}
+#transactionReportDialog .tr-gain{color:#6bd5a2}
+#transactionReportDialog .tr-loss{color:#f3959e}
+#transactionReportDialog .tr-empty{padding:36px;text-align:center;color:#a1aab3}
+#transactionReportDialog .tr-pages{display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:12px 24px}
+#transactionReportDialog .tr-pages small{margin-right:auto}
+#transactionReportDialog footer{padding:12px 24px 16px;border-top:1px solid #38424b;background:#1a2026}
+@media(max-width:650px){#transactionReportDialog .tr-head,#transactionReportDialog .tr-filter,#transactionReportDialog .tr-pages,#transactionReportDialog footer{padding:12px}#transactionReportDialog .tr-summary{padding:0 12px}#transactionReportDialog .tr-table,#transactionReportDialog .tr-status{margin-left:12px;margin-right:12px}#transactionReportDialog .tr-symbol-filter{margin-left:0}#transactionReportDialog .tr-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#transactionReportDialog .tr-metrics strong{font-size:16px}}
