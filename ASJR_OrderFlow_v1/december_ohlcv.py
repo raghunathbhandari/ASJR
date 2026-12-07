@@ -1,5 +1,7 @@
 """Manual December 1-6 OHLCV seed through the normal serial history worker."""
 import asyncio
+import fcntl
+import os
 from contextlib import closing
 from copy import copy
 from datetime import datetime, timezone
@@ -9,7 +11,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
-from referencefill import clock, overnight_bounds, schedule_sessions
+from referencefill import clock, schedule_sessions, ReferenceFill
 from futuresfeed import ranges, resolve
 from engine import day_et
 
@@ -19,6 +21,7 @@ START="2026-12-01"
 TICK_START="2026-12-07"
 RUNTIME=Path("/root/trading/ASJR_OrderFlow_runtime/live")
 MARKER="december_ohlcv_request"
+HISTORY_LOCK="historical_import.lock"
 
 def allowed(c,s):
     return s in SYMBOLS and c.enabled.get(s,False) and bool(c.futures.get(s,False))==(s!="COHR")
@@ -31,8 +34,7 @@ def windows(symbol,sessions):
     for day,a,b in sessions:
         if not START<=day<TICK_START:continue
         if symbol=="COHR":
-            on0,on1=overnight_bounds(day)
-            segments=(("rth",a,b),("pre",clock(day,4),a),("post",b,clock(day,20)),("overnight",on0,on1))
+            segments=(("rth",a,b),("pre",clock(day,4),a),("post",b,clock(day,20)))
         else:
             segments=(("future",a,b),)
         for kind,lo,hi in segments:
@@ -137,9 +139,10 @@ class DecemberCandles:
                 self.mark(job,len(jobs),"planned")
             LOG.info("DECEMBER OHLCV | %s | planned_windows=%d",s,len(jobs))
             return
-        target=copy(c) if kind=="overnight" else c
-        if kind=="overnight":target.exchange="OVERNIGHT"
-        bars=await ib.reqHistoricalDataAsync(target,endDateTime=datetime.fromtimestamp(hi,timezone.utc),
+        if kind=="overnight":
+            with self.db:self.mark(job,0,"unavailable")
+            return
+        bars=await ib.reqHistoricalDataAsync(c,endDateTime=datetime.fromtimestamp(hi,timezone.utc),
             durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",useRTH=kind=="rth",
             formatDate=2,keepUpToDate=False,timeout=25)
         if not allowed(collector,s):return
@@ -181,13 +184,69 @@ class DecemberCandles:
         else:collector.future_fill.cache.pop(f"FUT:{s}:{c.conId}",None)
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
+async def manual_import():
+    from ib_insync import IB
+    from types import SimpleNamespace
+    from futuresfeed import FuturesFill
+    from maintenance import active
+    from resource_guard import GUARD
+    if not (RUNTIME/"ticks.sqlite").is_file():raise SystemExit("Existing runtime not found")
+    # Exclusive lease against the updated normal history worker. Live collection is independent.
+    with (RUNTIME/HISTORY_LOCK).open("a") as lease:
+        try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise SystemExit("History request currently active; rerun after it releases the lease")
+        with closing(sqlite3.connect(RUNTIME/"ticks.sqlite",timeout=10)) as db:
+            reference=ReferenceFill(db)
+            collector=SimpleNamespace(active={},enabled=dict.fromkeys(SYMBOLS,True),
+                futures={"COHR":False,"MES":True,"MNQ":True},future_fill=FuturesFill(db))
+            (RUNTIME/MARKER).touch(mode=0o600,exist_ok=True)
+            seed=DecemberCandles(db,RUNTIME)
+            seed.initialize()
+            with db:
+                db.execute("UPDATE december_ohlcv_jobs SET status='unavailable' WHERE kind='overnight' AND status IN ('pending','unverified')")
+            ib=IB()
+            ib.RaiseRequestErrors=True
+            try:
+                while True:
+                    if active() or GUARD.sample():
+                        print("Historical import paused by maintenance/resource guard",flush=True)
+                        await asyncio.sleep(30)
+                        continue
+                    job=seed.next_job(collector)
+                    if job is None:
+                        pending=db.execute("SELECT count(*) FROM december_ohlcv_jobs WHERE status='pending'").fetchone()[0]
+                        if not pending:break
+                        await asyncio.sleep(30)
+                        continue
+                    try:
+                        if not ib.isConnected():
+                            await ib.connectAsync("127.0.0.1",4002,clientId=184,readonly=True,timeout=10)
+                        print("REQUEST",*job[:5],flush=True)
+                        await seed.recover(ib,job,collector,reference)
+                        row=db.execute("SELECT status,count FROM december_ohlcv_jobs WHERE symbol=? AND kind=? AND day=? AND start=? AND stop=?",job[:5]).fetchone()
+                        print("RESULT",job[0],job[2],job[1],*row,flush=True)
+                    except Exception as exc:
+                        seed.defer(job)
+                        print("FAILED",job[0],job[2],job[1],type(exc).__name__,str(exc),flush=True)
+                        if not ib.isConnected():ib.disconnect()
+                    await asyncio.sleep(25)
+            finally:ib.disconnect()
+            for row in db.execute("SELECT symbol,status,count(*),sum(count) FROM december_ohlcv_jobs GROUP BY symbol,status ORDER BY symbol,status"):
+                print("SUMMARY",*row,flush=True)
+            bad=db.execute("SELECT count(*) FROM december_ohlcv_jobs WHERE status IN ('pending','unverified')").fetchone()[0]
+            print("FINISHED; unverified windows:",bad,flush=True)
+            return 1 if bad else 0
+
 def cli():
-    if len(sys.argv)!=2 or sys.argv[1] not in ("start","status"):
-        raise SystemExit("Usage: december_ohlcv.py start|status")
+    if len(sys.argv)!=2 or sys.argv[1] not in ("start","status","run"):
+        raise SystemExit("Usage: december_ohlcv.py run|status")
+    if sys.argv[1]=="run":
+        os.umask(0o077)
+        raise SystemExit(asyncio.run(manual_import()))
     if sys.argv[1]=="start":
         if not (RUNTIME/"ticks.sqlite").is_file():raise SystemExit("Existing live runtime not found")
         (RUNTIME/MARKER).touch(mode=0o600,exist_ok=True)
-        print("December 1-6 candle seed requested; existing BOT worker will process it. Enable MES, MNQ, COHR.")
+        print("Request registered. Use december_ohlcv.py run in tmux to import.")
         return
     try:
         with closing(sqlite3.connect((RUNTIME/"ticks.sqlite").as_uri()+"?mode=ro",uri=True,timeout=2)) as db:

@@ -1,5 +1,6 @@
 """Nonblocking historical OHLCV gap recovery; never synthesise order flow."""
 import asyncio
+import fcntl
 import logging
 import math
 import os
@@ -10,7 +11,7 @@ from zoneinfo import ZoneInfo
 from engine import Flow,day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from referencefill import ReferenceFill, merge_chart_history
-from december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS
+from december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS, HISTORY_LOCK
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -77,10 +78,19 @@ class GapFill:
         self.connection_retry={}
         self.december=DecemberCandles(db,runtime)
         self.last_tick_symbol=None
+        self.db_version=self.db.execute('PRAGMA data_version').fetchone()[0]
         self.running_symbol=None
         self.running_task=None
         self.reference=ReferenceFill(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
+
+    def refresh_external(self,collector=None):
+        version=self.db.execute('PRAGMA data_version').fetchone()[0]
+        if version!=self.db_version:
+            self.db_version=version
+            self.cache.clear()
+            self.reference.cache.clear();self.reference.chart_cache.clear();self.reference.swing_cache.clear()
+            if collector is not None:collector.future_fill.cache.clear()
 
     def rows(self,symbol,day):
         key=(symbol,day)
@@ -127,9 +137,9 @@ class GapFill:
             groups.setdefault((flow.day,"SMART"),{}).update(self.rows(symbol,flow.day))
         out=[]
         for (day,route),rows in sorted(groups.items(),reverse=True):
-            key=symbol if route=="SMART" else "OVERNIGHT:"+symbol
+            key=symbol if route=="SMART" else route+":"+symbol
             base=flow if route=="SMART" and flow.day==day else Flow(flow.bin_cents,flow.big_size,day=day,
-                       day_fn=overnight_day if route=="OVERNIGHT" else day_et)
+                       day_fn=overnight_day if route in ("OVERNIGHT","SMART_EVENING") else day_et)
             rows={ts:b for ts,b in rows.items() if ts not in flow.bars and base.day_fn(ts)==day}
             out.append((key,base,rows))
         return out
@@ -149,6 +159,7 @@ class GapFill:
         """Globally prioritize eligible candles; MES wins ties within a stage."""
         now=int(time.time()) if now is None else int(now)
         mono=time.monotonic() if monotonic is None else monotonic
+        self.refresh_external(collector)
         active=[]
         candles=[]
         candidates=dict(collector.active)
@@ -192,9 +203,6 @@ class GapFill:
         if qualification:return qualification[0]
         if candles:
             return min(candles,key=lambda entry:entry[0])[1]
-        seed=self.december.next_job(collector,{s for s,t in self.connection_retry.items() if mono<t})
-        if seed is not None and collector.state=="CONNECTED":
-            return (seed[0],None,None,seed[0]!="COHR",None,"december",seed)
         if not self.tickfill:
             return None
         selected=None
@@ -245,6 +253,13 @@ class GapFill:
                 self.last_attempt[symbol]=time.monotonic()
             async def recover_one():
                 if maintenance_active() or GUARD.sample():return
+                lease=None
+                if self.december.runtime is not None:
+                    lease=(self.december.runtime/HISTORY_LOCK).open("a")
+                    try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        lease.close()
+                        return
                 historical=IB()
                 historical.RaiseRequestErrors=True
                 started=time.monotonic()
@@ -266,8 +281,6 @@ class GapFill:
                     operation=kind
                     if kind=="qualify_history":
                         await self.december.qualify_history(historical,symbol,collector)
-                    elif kind=="december":
-                        await self.december.recover(historical,payload,collector,self.reference)
                     elif kind=="future":
                         operation="schedule" if payload[0]=="schedule" else "history"
                         await collector.future_fill.recover(historical,contract,future_key,payload)
@@ -297,12 +310,11 @@ class GapFill:
                     if operation in ("connect","qualify_history"):
                         delay=60
                         self.connection_retry[symbol]=time.monotonic()+delay
-                    elif kind=="december":
-                        delay=300
-                        self.december.defer(payload)
                     log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),delay)
                 finally:
-                    historical.disconnect()
+                    try:historical.disconnect()
+                    finally:
+                        if lease is not None:lease.close()
             self.running_symbol=symbol
             self.running_task=asyncio.create_task(recover_one())
             try:
@@ -329,7 +341,7 @@ class GapFill:
             positive={ts:b for ts,b in rows.items() if b["volume"]>0}
             valid={ts:d for ts,d in (self.tickfill.ready(key,base) if self.tickfill else {}).items() if ts in positive}
             ready.update(valid)
-            coverage.append(dict(day=base.day,route="OVERNIGHT" if key.startswith("OVERNIGHT:") else "SMART",
+            coverage.append(dict(day=base.day,route="SMART evening" if key.startswith("SMART_EVENING:") else "OVERNIGHT" if key.startswith("OVERNIGHT:") else "SMART",
                                  recovered_minutes=len(valid),pending_minutes=len(positive)-len(valid)))
         s=merge_tick_data(s,flow,wanted,ready,minutes,historical=True)
         s["tick_pending_minutes"]=len(wanted)-s["tick_backfilled_minutes"]

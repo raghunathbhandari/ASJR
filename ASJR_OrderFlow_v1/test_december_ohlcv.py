@@ -10,7 +10,7 @@ class DecemberPolicyTest(unittest.TestCase):
     def test_dates_and_types(self):
         sessions=[(d,clock(d,9,30),clock(d,16)) for d in ("2026-11-30","2026-12-01","2026-12-04","2026-12-07")]
         self.assertEqual({j[2] for j in windows("COHR",sessions)},{"2026-12-01","2026-12-04"})
-        self.assertEqual({j[1] for j in windows("COHR",sessions)},{"rth","pre","post","overnight"})
+        self.assertEqual({j[1] for j in windows("COHR",sessions)},{"rth","pre","post"})
         self.assertEqual({j[1] for j in windows("MES",sessions)},{"future"})
         self.assertEqual(floor_for("MES",Path(".")),"2026-12-07")
         self.assertIsNone(floor_for("AAPL",Path(".")))
@@ -51,3 +51,8 @@ class DecemberPolicyTest(unittest.TestCase):
                        ("COHR","2026-12-08","2026-12-07",1,2))
             self.assertEqual(g.stock_tick_days("COHR",clock("2026-12-08",12)),
                              {"2026-12-07","2026-12-08"})
+
+    def test_new_smart_start(self):
+        from referencefill import smart_start
+        self.assertEqual(smart_start("2026-12-04"),clock("2026-12-04",4))
+        self.assertEqual(smart_start("2026-12-07"),clock("2026-12-06",21))

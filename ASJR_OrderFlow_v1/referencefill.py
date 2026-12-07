@@ -20,6 +20,12 @@ def utc(ts):
 def clock(day,hour,minute=0):
     return int(datetime.fromisoformat(day).replace(hour=hour,minute=minute,tzinfo=ET).timestamp())
 
+def smart_start(day):
+    # Confirmed IBKR SMART extended session starts 21:00 ET previous calendar date from Dec 7.
+    if day>='2026-12-07':
+        return clock((datetime.fromisoformat(day).date()-timedelta(days=1)).isoformat(),21)
+    return clock(day,4)
+
 def overnight_bounds(day):
     """Overnight belongs to the following trading date, not the last RTH date."""
     d=datetime.fromisoformat(day).date()
@@ -140,12 +146,13 @@ class ReferenceFill:
         on0,on1=overnight_bounds(day)
         pn0,pn1=overnight_bounds(prev)
         windows=[("rth",prev,a,b),("post",prev,b,clock(prev,20)),
-                 ("overnight",day,on0,min(on1,now//300*300)),
-                 ("pre",prev,clock(prev,4),a),
-                 ("overnight",prev,pn0,pn1)]
+                 ("pre",prev,smart_start(prev),a)]
+        if day<'2026-12-07':
+            windows.extend([("overnight",day,on0,min(on1,now//300*300)),
+                            ("overnight",prev,pn0,pn1)])
         end=min(clock(day,9,30),now//300*300)
-        if end>clock(day,4):
-            windows.insert(2,("pre",day,clock(day,4),end))
+        if end>smart_start(day):
+            windows.insert(2,("pre",day,smart_start(day),end))
         current=self.db.execute("SELECT rth_start,rth_end FROM reference_calendar WHERE symbol=? AND day=?",(symbol,day)).fetchone()
         if current:
             ca,cb=current
@@ -245,8 +252,10 @@ class ReferenceFill:
         for d in (prev,day):
             lo,hi=overnight_bounds(d)
             cutoff=now//60*60
-            for route,left,right in (("OVERNIGHT",lo,min(hi,cutoff)),
-                                     ("SMART",clock(d,4),min(clock(d,20),cutoff))):
+            routes=[("SMART",max(smart_start(d),clock(d,0)),min(clock(d,20),cutoff))]
+            if d<'2026-12-07':routes.insert(0,("OVERNIGHT",lo,min(hi,cutoff)))
+            else:routes.insert(0,("SMART_EVENING",smart_start(d),min(clock(d,0),cutoff)))
+            for route,left,right in routes:
                 if right<=left:continue
                 rows={ts:dict(time=ts,open=o,high=h,low=l,close=c,volume=v)
                     for ts,o,h,l,c,v in self.db.execute(
@@ -271,12 +280,14 @@ class ReferenceFill:
         pn0,pn1=overnight_bounds(prev)
         on0,on1=overnight_bounds(day)
         windows=[(prev,pn0,pn1,"D-1 overnight"),
-                 (prev,clock(prev,4),a,"D-1 premarket"),
+                 (prev,smart_start(prev),a,"D-1 premarket"),
                  (prev,a,clock(prev,20),"D-1"),
                  (day,on0,min(on1,now//60*60),"D0 overnight"),
-                 (day,clock(day,4),end,"D0 premarket")]
+                 (day,smart_start(day),end,"D0 premarket")]
         groups={}
+        # New SMART extended period includes the old overnight interval; don't count it twice.
         for d,lo,hi,label in windows:
+            if d>='2026-12-07' and label.endswith("overnight"):continue
             for ts,o,h,l,c,v in self.db.execute(
                     """SELECT ts,open,high,low,close,volume FROM reference_bars
                     WHERE symbol=? AND day=? AND ts>=? AND ts<? ORDER BY ts""",
@@ -351,9 +362,9 @@ class ReferenceFill:
             return cache[2]
         reg=self.read(symbol,prev,a,b)
         post=self.read(symbol,prev,b,clock(prev,20))
-        pre=self.read(symbol,day,clock(day,4),end)
+        pre=self.read(symbol,day,smart_start(day),end)
         on0,on1=overnight_bounds(day)
-        overnight=self.read(symbol,day,on0,min(on1,now//60*60))
+        overnight=self.read(symbol,day,on0,min(on1,now//60*60)) if day<"2026-12-07" else []
         levels=reference_levels(reg,post+overnight,pre,bin_cents)
         def covered(d,seg,lo,hi):
             row=self.db.execute("""SELECT stop FROM reference_windows WHERE symbol=? AND day=?
@@ -361,17 +372,19 @@ class ReferenceFill:
             return bool(row and row[0]>=hi)
         regular_ok=covered(prev,"rth",a,b)
         post_ok=b>=clock(prev,20) or covered(prev,"post",b,clock(prev,20))
-        pre_ok=end>=clock(day,9,30) and covered(day,"pre",clock(day,4),clock(day,9,30))
+        pre_ok=end>=clock(day,9,30) and covered(day,"pre",smart_start(day),clock(day,9,30))
         # Never present an incomplete overnight range as a confirmed level.
         if not regular_ok:
             for k in ("pdh","pdl","poc_est","vah_est","val_est"):levels.pop(k,None)
         overnight_ok=now>=on1 and covered(day,"overnight",on0,on1)
         # Do not display the old incomplete OVH/OVL as full-session references.
-        if not (post_ok and pre_ok and overnight_ok):
+        new_session=day>="2026-12-07"
+        if not (post_ok and pre_ok and (new_session or overnight_ok)):
             levels.pop("ovh",None);levels.pop("ovl",None)
+        overnight_status=("OVH/OVL SMART only; EARLY 20-21 ET unverified" if post_ok and pre_ok else "SMART pre/post pending") if new_session else ("overnight downloaded" if post_ok and pre_ok and overnight_ok else "overnight pending / unavailable")
         result=dict(reference_day=prev,reference_levels=levels,
-            reference_status=f"D-1 RTH bars {len(reg)} | True overnight bars {len(overnight)} | "
-            +("overnight downloaded" if post_ok and pre_ok and overnight_ok else "overnight pending / unavailable")
+            reference_provisional=["ovh","ovl"] if new_session and "ovh" in levels else [],
+            reference_status=f"D-1 RTH bars {len(reg)} | SMART premarket bars {len(pre)} | "+overnight_status
             +" | VP estimate: minute WAP")
         self.cache[key]=(bin_cents,end,result)
         for old in list(self.cache):
