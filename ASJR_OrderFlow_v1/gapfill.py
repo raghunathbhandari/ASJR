@@ -134,6 +134,13 @@ class GapFill:
             out.append((key,base,rows))
         return out
 
+    def stock_tick_days(self,symbol,now=None):
+        floor=floor_for(symbol,self.december.runtime)
+        if not floor:return None
+        anchor,_=self.reference.anchor(symbol,now)
+        session=self.reference.session(symbol,anchor)
+        return {d for d in (anchor,session[0] if session else "") if d>=floor}
+
     def cancel_symbol(self,symbol):
         if self.running_symbol==symbol and self.running_task and not self.running_task.done():
             self.running_task.cancel()
@@ -199,16 +206,18 @@ class GapFill:
             symbol,contract,flow,is_future,key=item
             floor=floor_for(symbol,self.december.runtime)
             if is_future:
+                days=collector.future_fill.eligible_tick_days(key,floor) if floor else None
                 for base,rows in collector.future_fill.tick_inputs_all(key,flow):
-                    if floor and base.day<floor:continue
+                    if days is not None and base.day not in days:continue
                     starts=self.tickfill.schedule(key,base,rows,futures=True)
                     self.tickfill.build(key,base,starts)
                     if selected is None and tick_due:
                         job=self.tickfill.next_job(key,base,rows,futures=True,newest_first=True)
                         if job is not None:selected=item+("tick",job)
             else:
+                days=self.stock_tick_days(symbol,now)
                 for storage,base,rows in self.stock_tick_inputs(symbol,flow,now):
-                    if floor and base.day<floor:continue
+                    if days is not None and base.day not in days:continue
                     positive={ts:b for ts,b in rows.items() if b["volume"]>0}
                     starts=self.tickfill.schedule(storage,base,positive,historical=True)
                     self.tickfill.build(storage,base,starts)
@@ -310,7 +319,8 @@ class GapFill:
         all_rows={ts:b for _,_,rows in inputs for ts,b in rows.items()}
         s=merge_snapshot(flow,all_rows,minutes,now,full=True)
         floor=floor_for(symbol,self.december.runtime)
-        eligible=[(key,base,rows) for key,base,rows in inputs if not floor or base.day>=floor]
+        days=self.stock_tick_days(symbol,now)
+        eligible=[(key,base,rows) for key,base,rows in inputs if days is None or base.day in days]
         wanted={ts:b for _,_,rows in eligible for ts,b in rows.items() if b["volume"]>0}
         candle_only=sum(sum(b["volume"]>0 for b in rows.values()) for _,base,rows in inputs if floor and base.day<floor)
         ready={}

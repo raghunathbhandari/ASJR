@@ -30,3 +30,24 @@ class DecemberPolicyTest(unittest.TestCase):
             self.assertEqual(d.next_job(c)[:2],("MNQ","schedule"))
             self.assertEqual(db.execute("SELECT count(*) FROM december_ohlcv_jobs").fetchone()[0],3)
             self.assertIsNone(d.next_job(c,blocked={"MNQ"}))
+
+    def test_futures_tick_days_follow_broker_schedule(self):
+        from futuresfeed import FuturesFill
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        f=FuturesFill(db)
+        key="FUT:MES:123"
+        self.assertEqual(f.eligible_tick_days(key,"2026-12-07"),set())
+        f.schedules[key]=(1,[("2026-12-04",1,2),("2026-12-07",3,4)])
+        self.assertEqual(f.eligible_tick_days(key,"2026-12-07"),{"2026-12-07"})
+
+    def test_stock_tick_days_exclude_stale_flow_dates(self):
+        from gapfill import GapFill
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            g=GapFill(db,tmp)
+            db.execute("INSERT INTO reference_sessions VALUES(?,?,?,?,?)",
+                       ("COHR","2026-12-08","2026-12-07",1,2))
+            self.assertEqual(g.stock_tick_days("COHR",clock("2026-12-08",12)),
+                             {"2026-12-07","2026-12-08"})

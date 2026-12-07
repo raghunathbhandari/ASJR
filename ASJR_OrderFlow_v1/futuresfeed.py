@@ -177,6 +177,10 @@ class FuturesFill:
         status+=" | "+("RTH H/L fixed "+rth[2] if rth else ("RTH H/L pending "+str(count)+"/390" if rth_day else "RTH H/L pending"))
         return refs,status
 
+    def eligible_tick_days(self,key,floor):
+        # Broker schedule, not stale stored candles, defines the rolling dates.
+        return {d for d,a,b in self.schedules.get(key,(0,[]))[1] if d>=floor}
+
     def tick_inputs_all(self,key,flow):
         """Recover both displayed CME sessions, keeping each persisted job date separate."""
         hist=self.history(key)
@@ -219,7 +223,8 @@ class FuturesFill:
                  reference_status="CME futures OHLCV; VP estimated; "+status,
                  reference_day=days[0] if len(days)==2 else None)
         all_inputs=self.tick_inputs_all(key,flow)
-        inputs=[(base,rows) for base,rows in all_inputs if not tick_start or base.day>=tick_start]
+        eligible=self.eligible_tick_days(key,tick_start) if tick_start else None
+        inputs=[(base,rows) for base,rows in all_inputs if eligible is None or base.day in eligible]
         candle_only=sum(len(rows) for base,rows in all_inputs if tick_start and base.day<tick_start)
         recovered={t:b for _,rows in inputs for t,b in rows.items()}
         ready={}
@@ -236,6 +241,7 @@ class FuturesFill:
         # Merge once across both dates. Live Flow retains precedence on its minutes.
         # Never reset the profile or counts between days; OHLCV candles stay unchanged.
         s=merge_tick_data(s,flow,recovered,ready,minutes,futures=True)
+        if tick_start:s["backfilled_minutes"]=len(hist)
         s["day"]=days[-1] if days else flow.day
         if tick_start:
             s["reference_status"]+=" | Before "+tick_start+": candle history only; "+str(candle_only)+" positive-volume minutes outside tick recovery"

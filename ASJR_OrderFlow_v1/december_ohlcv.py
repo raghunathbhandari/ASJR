@@ -162,11 +162,16 @@ class DecemberCandles:
             if s=="COHR":
                 self.db.executemany("INSERT OR IGNORE INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",rows.values())
                 # Same window-response semantics as ReferenceFill, never overwrite a newer checkpoint.
-                self.db.execute("""INSERT OR IGNORE INTO reference_windows VALUES(?,?,?,?,?,?)""",
+                # A seed may advance a shorter checkpoint, never shorten one.
+                self.db.execute("""INSERT INTO reference_windows VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(symbol,day,segment,start) DO UPDATE SET
+                    stop=excluded.stop,count=excluded.count WHERE excluded.stop>reference_windows.stop""",
                     (s,day,kind,lo,hi,len(rows)))
             else:
                 self.db.executemany("INSERT OR IGNORE INTO future_bars VALUES(?,?,?,?,?,?,?)",rows.values())
-                self.db.execute("INSERT OR IGNORE INTO future_windows VALUES(?,?,?)",
+                self.db.execute("""INSERT INTO future_windows VALUES(?,?,?)
+                    ON CONFLICT(storage_key,start) DO UPDATE SET stop=excluded.stop
+                    WHERE excluded.stop>future_windows.stop""",
                     (f"FUT:{s}:{c.conId}",lo,min(hi,max(rows)+60)))
             self.mark(job,len(rows),"returned")
         if s=="COHR":
