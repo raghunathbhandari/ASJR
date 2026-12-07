@@ -7,6 +7,19 @@ const ASJRView=(()=>{
  const timeframeNames={"1":"1m","5":"5m","15":"15m","60":"1Hr","240":"4Hr"};
  if(Object.hasOwn(timeframeNames,tf)&&[...document.querySelectorAll("[data-tf]")].some(b=>b.dataset.tf===tf))by("tf").value=tf;
  if(by("mode")&&[...by("mode").options].some(o=>o.value===mode))by("mode").value=mode;
+ // A ticker switch is a fresh chart view, not a return to the old page scroll.
+ if("scrollRestoration" in history)history.scrollRestoration="manual";
+ function topOfPage(){
+  window.scrollTo({top:0,left:0,behavior:"instant"});
+  const pane=by("fullTradePane"),chartPane=document.querySelector(".full-chart-pane");
+  for(const el of [pane,chartPane])if(el)el.scrollTop=0;
+ }
+ if(!url.hash){
+  topOfPage();
+  window.addEventListener("pageshow",e=>{
+   if(!e.persisted&&!window.location.hash)topOfPage();
+  },{once:true});
+ }
  let switching=false;
  function target(symbol){
   const u=new URL(window.location.href);
@@ -24,6 +37,10 @@ const ASJRView=(()=>{
   if(!valid(symbol))throw Error("Invalid ticker");
   switching=true;
   const u=target(symbol);
+  // Activity Logs links add a fragment; never carry that fragment to a new ticker.
+  u.hash="";
+  if("scrollRestoration" in history)history.scrollRestoration="manual";
+  topOfPage();
   if(u.href===window.location.href)window.location.reload();else window.location.assign(u.href);
  }
  async function select(symbol,previous,invalidate){
