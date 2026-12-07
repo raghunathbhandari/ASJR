@@ -47,22 +47,8 @@ function draw(){
  if(right<=0||bottom<=0)return;
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  ASJRView.watermark(ctx,latest.symbol,latest.chart_tf||el("tf").value,right,bottom);
- const rows=latest.profile, maxV=Math.max(1,...rows.map(r=>r.volume)),maxD=Math.max(1,...rows.map(r=>Math.abs(r.delta)));
- const vpW=Math.min(190,right*.24), deltaW=Math.min(165,right*.22), colW=Math.max(vpW,deltaW);
- const step=rows.length>1?Math.min(...rows.slice(1).map((r,i)=>r.price-rows[i].price)):.1;
- for(const r of rows){
-  const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
-  if(y==null||y2==null)continue;
-  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.94));
-  // Total-volume width is preserved; classified buys/sells are stacked, unknown stays grey.
-  let vx=2;ctx.globalAlpha=.67;
-  for(const [vol,color] of [[r.buy,"#72b6a7"],[r.sell,"#b57883"],[r.unknown,"#858b93"]]){
-   const vw=vpW*Math.max(0,Number(vol)||0)/maxV;
-   if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
-  }
-  ctx.fillStyle=r.delta>=0?"#72b6a7":"#b57898";ctx.globalAlpha=.80;
-  const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(right-dw-2,y-bh/2,dw,bh);
- }
+ const colW=ASJRSessionProfiles.lane(right);
+ ASJRSessionProfiles.profiles(ctx,series,latest,right,bottom-24);
  ctx.globalAlpha=1;
  // Footprint mode: independent sell column | narrow OHLC | buy column.
  if(el("mode").value==="footprint"){
@@ -136,6 +122,7 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
+ ASJRSessionProfiles.delta(ctx,chart,latest.bars,right,bottom);
  ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,Number(el("tf").value)*60);
  ctx.restore();
 }
@@ -157,7 +144,7 @@ function paint(s){
  const vp=s.swing_profile||s.levels;
  el("poc").textContent=money(vp?.poc);el("va").textContent=money(vp?.vah)+" / "+money(vp?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Captured data only; gaps may exist.";
- if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; Left D-1 estimated OHLCV; right D0 available ticks; VP levels use full-swing OHLCV.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");

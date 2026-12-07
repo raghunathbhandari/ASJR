@@ -258,19 +258,14 @@ function draw(){
  if(!pix)return;
  const group=Math.max(1,Math.ceil(13/pix)),step=base*group;
  const rowH=Math.min(18,Math.max(12,pix*group*.9));
- const lane=Math.min(126,Math.max(50,right*.18)),edge=right-lane-5;
+ const lane=ASJRSessionProfiles.lane(right),edge=right-lane-5;
  const spacing=chart.timeScale().options().barSpacing;
  const half=Math.min(73,Math.max(0,spacing/2-2));
  el("instRowInfo").textContent=chartMode==="footprint"?"Sell | OHLC | Buy | Δ · row $"+(step/100).toFixed(2)+(group>1?" (grouped)":"")+" · inferred":chartMode==="renko"?"Renko · "+money(renkoBrick)+" points · completed "+el("tf").value+"m closes":chartMode==="balloon"?"Balloon · captured large trades":chartMode==="line"?"Line · real bar closes":"Normal · real OHLC candles";
  el("instModeLegend").textContent=chartMode==="footprint"?"Grey dot = unknown side · outline = bar POC":chartMode==="renko"?"Synthetic bricks · 2-brick reversal · real market levels":chartMode==="balloon"?"Circle size = trade size · colour = inferred side":"Gold dot = restored historical OHLC";
  el("instDeltaLegend").textContent=chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
- const profiles=groupRows(latest.profile,step,base,true);
- const maxV=profiles.reduce((m,r)=>Math.max(m,r.volume),1);
- for(const r of profiles){const y=series.priceToCoordinate(r.price);if(y==null||y<0||y>floor)continue;const vw=(lane-9)*r.volume/maxV;
-  ctx.fillStyle=palette.profile;ctx.fillRect(right-vw-2,y-rowH/2,vw,rowH);
-  ctx.fillStyle=r.delta>=0?palette.profileBuy:palette.profileSell;ctx.fillRect(right-3,y-rowH/2,3,rowH);
- }
+ ASJRSessionProfiles.profiles(ctx,series,latest,right,floor,palette);
  ctx.strokeStyle=palette.border;ctx.beginPath();ctx.moveTo(edge+2,0);ctx.lineTo(edge+2,floor);ctx.stroke();
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
  const short=n=>Math.abs(n)>=10000?(n/1000).toFixed(1)+"k":fmt(n);
@@ -424,7 +419,7 @@ function paint(s){
  const vp=s.swing_profile||s.levels;
  el("poc").textContent=money(vp?.poc);el("va").textContent=money(vp?.vah)+" / "+money(vp?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
- if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; Left D-1 estimated OHLCV; right D0 available ticks; VP levels use full-swing OHLCV.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");

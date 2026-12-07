@@ -82,7 +82,7 @@ function boot(){
  series=chart.addSeries(L.CandlestickSeries,{upColor:"#bfc4c7",downColor:"#3975cb",wickUpColor:"#bfc4c7",wickDownColor:"#3975cb",borderVisible:false,lastValueVisible:false,priceLineVisible:!fullChart,priceLineColor:fullChart?"#c4c8cc":"#858b93",priceLineWidth:1,priceLineStyle:fullChart?1:2});
  if(fullChart){
   fullVolume=chart.addSeries(L.HistogramSeries,{priceScaleId:"full-volume",priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false});
-  chart.priceScale("full-volume").applyOptions({scaleMargins:{top:.86,bottom:0}});
+  chart.priceScale("full-volume").applyOptions({scaleMargins:{top:.80,bottom:.055}});
  }
  el("fit").onclick=fitView;
  setInterval(draw,100);
@@ -96,37 +96,8 @@ function draw(){
  if(right<=0||bottom<=0)return;
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  ASJRView.watermark(ctx,latest.symbol,latest.chart_tf||el("tf").value,right,bottom);
- const raw=latest.profile||[];
- let rows=raw,step=raw.length>1?Math.min(...raw.slice(1).map((r,i)=>r.price-raw[i].price)):.1;
- let vpW=Math.min(190,right*.24),deltaW=Math.min(165,right*.22),deltaEnd=right-2;
- const laneBottom=fullChart?Math.floor(bottom*.86):bottom;
- if(fullChart){
-  const lanes=fullLaneWidths(right);
-  // Delta is anchored at the native price-axis boundary, no label gutter.
-  deltaEnd=right;
-  vpW=Math.max(0,Math.min(lanes.left-5,(deltaEnd-12)*.4));
-  deltaW=Math.max(0,Math.min(lanes.right-5,deltaEnd-vpW-12));
-  const tick=latest.volume_unit==="contracts"?.25:.01;
-  const ref=latest.bars.at(-1)?.close??raw[0]?.price;
-  const y=series.priceToCoordinate(ref),y2=series.priceToCoordinate(ref+tick);
-  const pixels=y!=null&&y2!=null?Math.abs(y-y2):4;
-  const grouped=fullProfileBins(raw,tick,pixels);rows=grouped.rows;step=grouped.step;
-  ctx.save();ctx.beginPath();ctx.rect(0,0,right,laneBottom);ctx.clip();
- }
- const maxV=rows.reduce((m,r)=>Math.max(m,r.volume),1),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
- for(const r of rows){
-  const y=series.priceToCoordinate(r.price), y2=series.priceToCoordinate(r.price+step);
-  if(y==null||y2==null)continue;
-  const bh=Math.max(1,Math.min(24,Math.abs(y-y2)*.94));
-  let vx=2;ctx.globalAlpha=fullChart?.48:.67;
-  for(const [vol,color] of [[r.buy,"#72b6a7"],[r.sell,"#b57883"],[r.unknown,"#858b93"]]){
-   const vw=vpW*Math.max(0,Number(vol)||0)/maxV;
-   if(vw>0){ctx.fillStyle=color;ctx.fillRect(vx,y-bh/2,vw,bh);vx+=vw;}
-  }
-  ctx.fillStyle=fullChart?(r.delta>=0?"#39c987":"#df526a"):(r.delta>=0?"#72b6a7":"#b57898");ctx.globalAlpha=fullChart?.54:.80;
-  const dw=deltaW*Math.abs(r.delta)/maxD;ctx.fillRect(deltaEnd-dw,y-bh/2,dw,bh);
- }
- if(fullChart)ctx.restore();
+ const laneBottom=fullChart?Math.floor(bottom*.80):bottom-24;
+ ASJRSessionProfiles.profiles(ctx,series,latest,right,laneBottom);
  ctx.globalAlpha=1;
  const tf=Number(el("tf").value)*60;
  const spacing=chart.timeScale().options().barSpacing;
@@ -167,6 +138,7 @@ function draw(){
   if(x==null||y==null||x<0||x>right||y-7<3||y>bottom)continue;
   ctx.beginPath();ctx.arc(x,y-5,1.5,0,Math.PI*2);ctx.fill();
  }
+ ASJRSessionProfiles.delta(ctx,chart,latest.bars,right,bottom);
  // The full view has a separate scroll-only label canvas, beyond the native axis.
  if(!fullChart)ASJRLabels.draw(ctx,chart,series,latest,referenceLabels,right,bottom,tf);
  ctx.restore();
@@ -200,7 +172,7 @@ function paint(s){
  const vp=s.swing_profile||s.levels;
  el("poc").textContent=money(vp?.poc);el("va").textContent=money(vp?.vah)+" / "+money(vp?.val);
  el("coverage").textContent="Captured NY day "+(s.day||"—")+" | "+uk(s.first_ts)+" → "+uk(s.last_ts)+" UK | Stream gaps: "+s.gaps+" | Last received trade: "+(s.age===null?"—":s.age+"s ago")+" | Not full-session data.";
- if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; side profiles use available ticks only; VP levels use full-swing OHLCV.";
+ if(s.backfilled_minutes!==undefined)el("coverage").textContent+=" | OHLCV restored: "+s.backfilled_minutes+" min"+(s.missing_minutes===undefined?"":" | Unfilled: "+s.missing_minutes+" min")+" | Gold dots = historical/mixed OHLCV; Left D-1 estimated OHLCV; right D0 available ticks; VP levels use full-swing OHLCV.";
  if(s.tick_backfilled_minutes!==undefined)el("coverage").textContent+=" | Historical ticks restored: "+s.tick_backfilled_minutes+" min | Tick recovery pending: "+s.tick_pending_minutes+" min";
  if(s.reference_status)el("coverage").textContent+=" | "+(s.reference_day||"D-1")+" | "+s.reference_status+" | Reference chart candles: "+(s.reference_chart_bars||0)+" (OHLCV only)";
  el("error").textContent=[s.error,s.watch_error].filter(Boolean).join(" | ");
