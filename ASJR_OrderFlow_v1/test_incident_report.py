@@ -68,4 +68,8 @@ class ReportTest(unittest.TestCase):
                     ("FUT:MES:123","2026-12-04","TRADES",1),("FUT:MES:123","2026-12-04","TRADES",0),
                     ("FUT:MES:999","2026-12-04","TRADES",0)])
             out=r.mes_job_progress(p)
+            self.assertEqual(out["status"],"scheduled_jobs_only")
             self.assertEqual(out["days"]["2026-12-04"]["TRADES"],dict(scheduled_windows=2,completed_windows=1,pending_windows=1))
+            self.assertEqual(r.mes_job_progress(p),out)
+            self.assertEqual(r.mes_job_progress(Path(tmp)/"missing.sqlite"),{"status":"unavailable"})
+            self.assertFalse((Path(tmp)/"missing.sqlite").exists())

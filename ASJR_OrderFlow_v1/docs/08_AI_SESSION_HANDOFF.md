@@ -1,6 +1,9 @@
 # 08 — AI session handoff (2026-12-06, 20:43 UK)
 
 
+## Dec 7 — Regression follow-up (16:27 UK)
+Operator ran the 76-test root discovery after pulling candle-first scheduler commit 35fc4151: 73 passed, including all five global candle priority tests; three errors remained in pre-existing files. MES progress reporting closed the SQLite connection inside its own transaction context, causing a caught ProgrammingError and unavailable result; use closing() on the existing read-only connection instead. Two reconciliation tests bypass the production initializer and lacked the request_scopes table; add that table to the isolated fixtures without inventing scope rows or changing reconciliation logic. No production order code, actual journal or data altered. Rerun full regression before controlled BOT restart. Live COHR recovery still unverified.
+
 ## Dec 7 — Global candle-first recovery (operator approved)
 Live trades/quotes and live candles continue independently. All active/desired symbols are examined before selecting each historical request. Calendar/schedule, D-1 RTH/previous futures session, remaining D-1 segments, then D0 OHLCV (including gaps) precede historical TRADES/BID_ASK pages. MES wins ties within a ready stage, not across stages. Stock reference windows prefer D-1 over D0. During failed-window cooldowns other eligible candle work continues; ticks may proceed only when no candle job is currently eligible and tick pacing permits. A connection failure defers that symbol for 60s. One read-only historical client, existing maintenance/resource guards, data, checkpoints, paper journal and live precedence preserved. COHR prior session recovery is the immediate operational objective; actual broker return and chart coverage remain unverified. No concurrent importer. Backend change requires regression tests and one controlled BOT restart only after checking broker positions/orders; Gateway stays running.
 

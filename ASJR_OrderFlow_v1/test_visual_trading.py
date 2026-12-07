@@ -47,6 +47,8 @@ class VisualTest(unittest.TestCase):
         v.db=sqlite3.connect(":memory:")
         self.addCleanup(v.db.close)
         v.db.execute("CREATE TABLE requests(id TEXT PRIMARY KEY,action TEXT,state TEXT,ts REAL)")
+        # Match the migrated production schema; no scope row for legacy requests.
+        v.db.execute("CREATE TABLE request_scopes(id TEXT PRIMARY KEY, symbol TEXT NOT NULL)")
         rid="11111111-1111-1111-1111-111111111111"
         v.db.execute("INSERT INTO requests VALUES(?,?,?,0)",(rid,"open","uncertain"))
         def trade(role,status):
@@ -141,6 +143,8 @@ class VisualTest(unittest.TestCase):
         v=VisualTrading.__new__(VisualTrading);v.account="DU123"
         v.db=sqlite3.connect(":memory:");self.addCleanup(v.db.close)
         v.db.execute("CREATE TABLE requests(id TEXT PRIMARY KEY,action TEXT,state TEXT,ts REAL)")
+        # Match the migrated production schema; no scope row for legacy requests.
+        v.db.execute("CREATE TABLE request_scopes(id TEXT PRIMARY KEY, symbol TEXT NOT NULL)")
         v.db.execute("CREATE TABLE request_prices(id TEXT PRIMARY KEY,ref TEXT,conid INTEGER,price REAL)")
         v.db.execute("INSERT INTO requests VALUES('r','modify','pending',0)")
         v.db.execute("INSERT INTO request_prices VALUES('r','ASJRVT:test:TP',123,7320)")

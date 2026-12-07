@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.parse import urlencode
@@ -197,21 +198,19 @@ def mes_job_progress(path=None):
     """Read only scheduled tick jobs for the current MES contract, not prices."""
     path=RUNTIME/"live"/"ticks.sqlite" if path is None else Path(path)
     try:
-        with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1) as db:
-            try:
-                row=db.execute("SELECT storage_key FROM future_contracts WHERE root='MES'").fetchone()
-                if not row:return {"status":"unavailable"}
-                if not re.fullmatch(r"FUT:MES:\d+",row[0]):return {"status":"unavailable"}
-                rows=db.execute("""SELECT day,kind,count(*),sum(CASE WHEN done=1 THEN 1 ELSE 0 END)
-                    FROM gap_tick_jobs WHERE symbol=? AND day IN
-                    (SELECT DISTINCT day FROM gap_tick_jobs WHERE symbol=? ORDER BY day DESC LIMIT 2)
-                    GROUP BY day,kind ORDER BY day DESC,kind""",(row[0],row[0])).fetchall()
-                days={}
-                for day,kind,total,done in rows:
-                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) and kind in ("TRADES","BID_ASK"):
-                        days.setdefault(day,{})[kind]={"scheduled_windows":total,"completed_windows":done,"pending_windows":total-done}
-                return {"status":"scheduled_jobs_only","days":days}
-            finally:db.close()
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+            row=db.execute("SELECT storage_key FROM future_contracts WHERE root='MES'").fetchone()
+            if not row:return {"status":"unavailable"}
+            if not re.fullmatch(r"FUT:MES:\d+",row[0]):return {"status":"unavailable"}
+            rows=db.execute("""SELECT day,kind,count(*),sum(CASE WHEN done=1 THEN 1 ELSE 0 END)
+                FROM gap_tick_jobs WHERE symbol=? AND day IN
+                (SELECT DISTINCT day FROM gap_tick_jobs WHERE symbol=? ORDER BY day DESC LIMIT 2)
+                GROUP BY day,kind ORDER BY day DESC,kind""",(row[0],row[0])).fetchall()
+            days={}
+            for day,kind,total,done in rows:
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) and kind in ("TRADES","BID_ASK"):
+                    days.setdefault(day,{})[kind]={"scheduled_windows":total,"completed_windows":done,"pending_windows":total-done}
+            return {"status":"scheduled_jobs_only","days":days}
     except (OSError,sqlite3.Error,TypeError,ValueError):return {"status":"unavailable"}
 
 def publish(force=False):
