@@ -268,3 +268,6 @@ Operator logs confirm account flatten closed the single MES position at 7221.00,
 
 ## Dec 7 — Order manager table and chart label priority
 Replaced account popup row cards with summary counts, Pending/Filled/Positions tabs, sortable table, symbol/status filter, 10-row pagination and footer actions; shared across three visual trading pages with responsive styling. Missing verified fill fields display dashes. Chart order label pointer/focus raises z-index; price coordinate and drag logic remain intact. Fully hidden badges may still need further collision spacing. UI/browser verification pending.
+
+## Dec 7 — Separate session profiles
+Display-only API fields previous_session_profile and current_session_profile. Left previous stock RTH / previous CME trading session OHLCV range-allocation estimate (100 rows, coverage status); right only current logical session captured/recovered ticks, no combined D-1 volume, no fabricated prior delta. Existing swing levels, combined analytics, recovery policy, chart archive and execution unchanged. Current coverage not certified. UI uses shared price scale; bottom candle delta. Tests added; deployment verification pending.

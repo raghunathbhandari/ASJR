@@ -12,6 +12,8 @@ from engine import Flow,day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from referencefill import ReferenceFill, merge_chart_history
 from chartarchive import ChartArchive, START as ARCHIVE_START
+from sessionprofiles import previous_profile, current_profile
+from referencefill import smart_start, clock, overnight_bounds
 from december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS, HISTORY_LOCK
 
 LOG = logging.getLogger("orderflow")
@@ -354,6 +356,22 @@ class GapFill:
         s["tick_coverage_by_day"]=coverage
         s["reference_chart_bars"]=sum(b["source"]=="historical" for b in s["bars"])
         s.update(self.reference.snapshot(symbol,flow.bin_cents,now))
+        anchor,asof=self.reference.anchor(symbol,now)
+        session=self.reference.session(symbol,anchor)
+        if session:
+            prev,a,b=session
+            prior=self.reference.read(symbol,prev,a,b)
+            check=self.db.execute("SELECT stop FROM reference_windows WHERE symbol=? AND day=? AND segment='rth' AND start=?",(symbol,prev,a)).fetchone()
+            s["previous_session_profile"]=previous_profile(prev,prior,.01,"Previous RTH",bool(check and check[0]>=b))
+        else:s["previous_session_profile"]=None
+        lo,hi=smart_start(anchor),clock(anchor,20)
+        on0,on1=overnight_bounds(anchor)
+        def in_session(ts):
+            return ts<=asof and (lo<=ts<hi or (anchor<"2026-12-07" and on0<=ts<on1))
+        # Filter recovered ticks by logical trading day, not the combined swing scope.
+        today_ready={ts:ready[ts] for _,base,rows in eligible if base.day==anchor
+                     for ts in rows if ts in ready}
+        s["current_session_profile"]=current_profile(anchor,flow,today_ready,in_session)
         # Keep PDH/PDL/OVH/OVL; never expose stale D-1-only estimates as swing levels.
         refs={k:v for k,v in s["reference_levels"].items() if not k.endswith("_est")}
         swing=self.reference.swing_profile(symbol,flow,recovered,minutes,now)

@@ -7,6 +7,7 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from swingprofile import full_swing_profile
 from chartarchive import ChartArchive, START as ARCHIVE_START
+from sessionprofiles import previous_profile, current_profile
 from engine import Flow
 from tickbackfill import merge_tick_data
 ROOTS={"MES","MNQ"}
@@ -245,6 +246,12 @@ class FuturesFill:
         s=merge_tick_data(s,flow,recovered,ready,minutes,futures=True)
         if tick_start:s["backfilled_minutes"]=len(hist)
         s["day"]=days[-1] if days else flow.day
+        prior_day=days[-2] if len(days)>1 else None
+        windows=[(a,b) for d,a,b in self.schedules.get(key,(0,[]))[1] if d==prior_day]
+        covered=bool(windows) and all((lambda row:bool(row and row[0]>=b))(
+            self.db.execute("SELECT stop FROM future_windows WHERE storage_key=? AND start=?",(key,a)).fetchone()) for a,b in windows)
+        s["previous_session_profile"]=previous_profile(prior_day,[b for t,b in hist.items() if trade_day(t)==prior_day],.25,"Previous CME session",covered)
+        s["current_session_profile"]=current_profile(s["day"],flow,ready,lambda ts:trade_day(ts)==s["day"])
         if tick_start:
             s["reference_status"]+=" | Before "+tick_start+": candle history only; "+str(candle_only)+" positive-volume minutes outside tick recovery"
             s["tick_candle_only_minutes"]=candle_only
