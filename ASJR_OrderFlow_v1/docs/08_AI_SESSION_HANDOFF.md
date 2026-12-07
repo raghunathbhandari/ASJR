@@ -1,5 +1,10 @@
 # 08 — AI session handoff (2026-12-06, 20:43 UK)
 
+
+## Dec 7 — shared ASJR VP review UI implementation (R12–R17)
+Operator approved the chart inspection changes for this release. Shared static VP review panel across Institutional, Visual Full, Visual Trading, Futures and legacy chart versions: tap candle or use previous/next/latest, captured per-candle Delta strip, selected OHLC/UK timestamp/volume/buy/sell/unknown, exact base-bin footprint table, adjacent displayed reference distances with provisional 15/20-point research bands, and experimental HVN/LVN candidate table. Missing footprint is blank, not zero; Renko has no per-brick flow. Candidate rule is 5 contiguous observed positive bins, local extrema ≥1.5× or ≤0.5× mean of four neighbors; provisional research, not automatic signals. Thresholds, contiguous zone boundaries and chart markers still need operator review. MES range USD is geometric points × $5, not attainable P&L. Estimated off-tick levels are flagged in tick count. Institutional recent footprint fit reserves right lane; legacy footprint recent controls adjusted. Existing order and broker code unchanged. R17 independent-provider numerical validation remains pending, as does real mobile/browser acceptance. Pure JS totals/ranges/nodes smoke checks and syntax checks passed on the active chart scripts; no runtime or broker test performed. Static pull and hard refresh; no BOT/Gateway restart. Other phase requirements remain gated.
+
+
 ## ASJR VP trading — mandatory real-chart teaching format (7 Dec 2026, 14:32 UK)
 
 ASJR VP is the operator's main trading research project across AI sessions. Implementation remains `ASJR_OrderFlow_v1`; default workspace Institutional V1, primary instrument MES. When the operator says "ASJR VP trading", "explain", or requests trade review/eye training in this context, use their actual chart, not generic theory or synthetic diagrams. This is a presentation/research requirement, not a new entry strategy or permission to execute orders.

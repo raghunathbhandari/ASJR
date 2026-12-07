@@ -50,7 +50,7 @@ function draw(){
  ctx.restore();
 }
 function paint(s){
- latest=s;
+ s.chart_tf=el("tf").value;latest=s;
  const sel=el("ticker"),before=sel.value;
  if([...sel.options].map(o=>o.value).join(",")!==s.watchlist.join(",")){
   sel.replaceChildren(...s.watchlist.map(v=>new Option(v,v)));
@@ -76,6 +76,7 @@ function paint(s){
  if(s.levels)for(const [label,p] of Object.entries(s.levels)){
   lines.push(series.createPriceLine({price:p,color:label==="poc"?"#d1b879":"#a78bce",lineWidth:1,lineStyle:2,axisLabelVisible:true,title:label.toUpperCase()}));
  }
+ ASJRVP.update(chart,s,s.bars,s.levels);
  draw();
 }
 async function refresh(){

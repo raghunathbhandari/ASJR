@@ -401,7 +401,7 @@ async function tape(){
  finally{tapeBusy=false;}
 }
 function paint(s){
- s.chart_tf=el("tf").value;
+ s.chart_tf??=el("tf").value;
  if(latest&&(latest.symbol!==s.symbol||latest.chart_tf!==s.chart_tf))candleHoverTime=null;
  latest=s;updateChartControls(s);
  displayBars=chartMode==="renko"?ASJRChartModes.renko(s.bars,Number(s.chart_tf)*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):s.bars||[];
@@ -470,7 +470,7 @@ async function refresh(){
   if(!r.ok)throw Error("HTTP "+r.status);
   const s=await r.json();if(token===generation&&!ASJRView.switching){
    if(chosen&&s.symbol!==chosen)throw Error("Unexpected chart ticker");
-   chosen=s.symbol;ASJRView.remember(chosen);paint(s);
+   chosen=s.symbol;s.chart_tf=q.get("minutes");ASJRView.remember(chosen);paint(s);
   }
  }catch(e){if(token===generation&&!ASJRView.switching){el("status").textContent="WEB FEED OFFLINE";el("error").textContent=String(e);}}
  finally{busy=false;}
