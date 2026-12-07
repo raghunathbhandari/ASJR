@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ASJR · Transaction Report</title><link rel="stylesheet" href="/static/transaction-report.css?v=1"></head>
+<body><header class="topbar"><a class="brand" href="/static/institutional-v1.html" data-return><svg viewBox="0 0 36 30" width="30" height="26" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M18 25C8 21 5 11 18 3c13 8 10 18 0 22Z"/><path d="M18 25C6 27 2 17 2 9c10 1 16 7 16 16Zm0 0c12 2 16-8 16-16-10 1-16 7-16 16ZM5 27h26"/></svg><strong>ASJR OrderFlow</strong></a><div class="top-actions"><span class="paper">PAPER ACCOUNT</span><a class="back" data-return href="/static/institutional-v1.html">← Trading chart</a></div></header>
+<main id="transactionReportPage">
+ <div class="page-title"><div><p class="eyebrow">TRADING / PERFORMANCE</p><h1>Transaction Report</h1><p>Execution history and realized profit &amp; loss · UK time</p></div><button type="button" data-refresh>Refresh report</button></div>
+ <form class="filters"><label>From date<input type="date" name="start" required></label><label>To date<input type="date" name="end" required></label><button type="submit" data-search>Search</button><button type="button" data-today>Today</button><label class="symbol-filter">Symbol<input type="search" data-symbol placeholder="All symbols"></label></form>
+ <section data-summary class="report-summary" aria-label="Realized P&L summary"></section>
+ <section class="table-panel" aria-label="Transaction details">
+  <div class="panel-title"><h2>Transaction history</h2><p data-status role="status">Loading…</p></div>
+  <nav class="tabs" aria-label="Transaction filters"><button type="button" data-tab="closed" aria-pressed="true">Closed trades</button><button type="button" data-tab="all" aria-pressed="false">All executions</button><button type="button" data-tab="gain" aria-pressed="false">Gains</button><button type="button" data-tab="loss" aria-pressed="false">Losses</button></nav>
+  <p class="tab-note" data-tab-note></p>
+  <div class="table-scroll"><table><thead data-head></thead><tbody data-rows></tbody></table></div>
+  <div class="pages"><span data-pages></span><div><button data-prev type="button">Previous</button><button data-next type="button">Next</button></div></div>
+ </section>
+ <footer data-note></footer>
+</main><script src="/static/transaction-report.js?v=2"></script></body></html>

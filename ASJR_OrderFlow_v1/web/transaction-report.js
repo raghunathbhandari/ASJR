@@ -1,61 +1,73 @@
 "use strict";
 (()=>{
- const trigger=document.getElementById("transactionReport");
- if(!trigger)return;
- const d=document.createElement("dialog");d.id="transactionReportDialog";d.setAttribute("aria-labelledby","trTitle");
- d.innerHTML='<header class="tr-head"><div><small>ASJR ORDERFLOW / PAPER ACCOUNT</small><h2 id="trTitle">Transaction Report</h2><p>IBKR executions · UK dates and time</p></div><button type="button" data-close aria-label="Close report">×</button></header><form class="tr-filter"><label>From <input type="date" name="start" required></label><label>To <input type="date" name="end" required></label><button type="submit" data-search>Search</button><button type="button" data-today>Today</button><label class="tr-symbol-filter">Symbol <input type="search" data-symbol placeholder="All symbols"></label></form><section data-summary class="tr-summary" aria-label="Realized P&L summary"></section><p class="tr-status" data-status role="status"></p><div class="tr-table"><table><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry time (UK)</th><th>Entry price</th><th>Fill time (UK)</th><th>Fill price</th><th>Gross est.</th><th>Fee</th><th>Realized P&L</th></tr></thead><tbody data-rows></tbody></table></div><div class="tr-pages"><small data-pages></small><button data-prev>Previous</button><button data-next>Next</button></div><footer><small data-note></small></footer>';
- document.body.append(d);
- const q=s=>d.querySelector(s),form=q("form"),start=form.elements.start,end=form.elements.end;
+ const trigger=document.getElementById("transactionReport"),root=document.getElementById("transactionReportPage");
+ if(trigger){
+  trigger.onclick=()=>{const url=new URL("/static/transaction-report.html",location.origin);url.searchParams.set("return",location.pathname+location.search);window.open(url.href,"_blank","noopener");};
+  return;
+ }
+ if(!root)return;
+ const q=s=>root.querySelector(s),form=q("form"),start=form.elements.start,end=form.elements.end;
+ const returnPath=new URLSearchParams(location.search).get("return");
+ if(returnPath){try{const u=new URL(returnPath,location.origin);if(u.origin===location.origin&&["/static/visual-full.html","/static/visual-v1.html","/static/institutional-v1.html"].includes(u.pathname)){for(const a of document.querySelectorAll("[data-return]"))a.href=u.pathname+u.search;}}catch{}}
  const today=()=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const get=k=>p.find(x=>x.type===k).value;return get("year")+"-"+get("month")+"-"+get("day");};
- let state=null,busy=false,page=0;const pageSize=15;
- const fmt=(v,digits=2)=>v==null||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-GB",{minimumFractionDigits:digits,maximumFractionDigits:digits});
+ let state=null,busy=false,page=0,tab="closed";const pageSize=20;
+ const fmt=(v,digits=2,min=digits)=>v==null||!Number.isFinite(Number(v))?"—":Number(v).toLocaleString("en-GB",{minimumFractionDigits:min,maximumFractionDigits:digits});
  const money=(v,c)=>v==null?"—":(v>0?"+":"")+fmt(v)+" "+(c||"");
  const stamp=v=>v?new Date(v).toLocaleString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}):"—";
  const add=(parent,tag,value,cls)=>{const e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;parent.append(e);return e;};
- const tone=v=>v==null?"":v>0?"tr-gain":v<0?"tr-loss":"";
+ const tone=v=>v==null?"muted":v>0?"gain":v<0?"loss":"";
+ const tabs={closed:"Closed trades",all:"All executions",gain:"Gains",loss:"Losses"};
+ const test={closed:r=>r.gross!=null||r.realized!=null,all:()=>true,gain:r=>r.realized!=null&&r.realized>0,loss:r=>r.realized!=null&&r.realized<0};
  function render(){
-  const summary=q("[data-summary]"),tbody=q("[data-rows]");summary.replaceChildren();tbody.replaceChildren();
+  const summary=q("[data-summary]"),tbody=q("[data-rows]"),head=q("[data-head]");summary.replaceChildren();tbody.replaceChildren();head.replaceChildren();
   const filter=q("[data-symbol]").value.trim().toUpperCase();
-  const rows=(state?.rows||[]).filter(r=>!filter||[r.symbol,r.contract].some(s=>String(s||"").toUpperCase().includes(filter)));
-  if(state){
-   for(const s of state.summaries){
-    const box=document.createElement("div");box.className="tr-currency";summary.append(box);
-    add(box,"h3",s.currency+" · reported realized P&L");
-    const grid=document.createElement("div");grid.className="tr-metrics";box.append(grid);
-    for(const [label,value,cls] of [["Gains",money(s.gain,s.currency),"tr-gain"],["Losses",money(s.loss,s.currency),"tr-loss"],["Net realized",money(s.net,s.currency),tone(s.net)],["Reported fees",money(s.fees,s.currency),""]]){
-     const m=document.createElement("div");grid.append(m);add(m,"small",label);add(m,"strong",value,cls);
-    }
-    add(box,"small",s.winners+" positive / "+s.losers+" negative realized executions · "+s.unknown+" P&L unverified · "+s.fee_unknown+" fee records unverified");
+  const filtered=(state?.rows||[]).filter(r=>!filter||[r.symbol,r.contract].some(s=>String(s||"").toUpperCase().includes(filter)));
+  const rows=filtered.filter(test[tab]);
+  for(const b of root.querySelectorAll("[data-tab]")){const k=b.dataset.tab;b.setAttribute("aria-pressed",String(k===tab));b.replaceChildren(document.createTextNode(tabs[k]));if(state)add(b,"span",String(filtered.filter(test[k]).length),"tab-count");}
+  q("[data-tab-note]").textContent=tab==="closed"?"Matched ASJR exits or executions with broker-reported realized P&L. Partial exits are separate rows.":tab==="all"?"Every available broker fill, including opening executions.": "Only executions with confirmed "+(tab==="gain"?"positive":"negative")+" broker-reported realized P&L.";
+  const summaries=state?.summaries?.length?state.summaries:[{currency:"",gain:null,loss:null,net:null,fees:null,known:0,unknown:0,winners:0,losers:0,fee_unknown:0}];
+  for(const s of summaries){
+   const box=document.createElement("div");summary.append(box);add(box,"h2",s.currency?s.currency+" · Selected period":"Selected period","currency-heading");
+   const grid=document.createElement("div");grid.className="metrics";box.append(grid);
+   for(const [label,value,cls,unit] of [["Net realized P&L",s.net,tone(s.net),s.currency],["Total gains",s.gain,"gain",s.currency],["Total losses",s.loss,"loss",s.currency],["Reported fees",s.fees,"",s.currency],["Executions",state?(state.rows||[]).filter(r=>(r.commission_currency||r.currency||"Unknown")===s.currency).length:null,"","fills"]]){
+    const m=document.createElement("div");m.className="metric";grid.append(m);add(m,"small",label);add(m,"strong",value==null?"—":label==="Executions"?String(value):(value>0&&label!=="Reported fees"?"+":"")+fmt(value),cls);add(m,"span",unit||"","unit");
    }
-   q("[data-note]").textContent=state.coverage+" Summary covers the entire selected date range; symbol filter affects the table only.";
-  }else q("[data-note]").textContent="";
-  const empty=message=>{const tr=document.createElement("tr"),td=add(tr,"td",message,"tr-empty");td.colSpan=10;tbody.append(tr);};
+   if(state&&s.currency)add(box,"p",s.winners+" positive / "+s.losers+" negative realized executions · "+s.unknown+" P&L unverified · "+s.fee_unknown+" fee records unverified","summary-note");
+  }
+  const closed=tab!=="all";
+  const columns=closed?["Symbol","Exit side","Qty","Entry time (UK)","Entry price","Exit time (UK)","Exit price","Gross est.","Fee","Realized P&L"]:["Symbol","Side","Qty","Fill time (UK)","Fill price","Gross est.","Fee","Realized P&L"];
+  const trh=document.createElement("tr");head.append(trh);for(const label of columns)add(trh,"th",label,["Qty","Entry price","Exit price","Fill price","Gross est.","Fee","Realized P&L"].includes(label)?"num":"");
+  const empty=message=>{const tr=document.createElement("tr"),td=add(tr,"td",message,"empty");td.colSpan=columns.length;tbody.append(tr);};
   page=Math.min(page,Math.max(0,Math.ceil(rows.length/pageSize)-1));
-  if(!rows.length)empty(busy?"Loading broker records…":state?"No available executions match this selection.":"Select dates and Search.");
+  if(!rows.length)empty(busy?"Loading broker records…":state?"No available records in this tab. Select All executions to inspect opening or unverified fills.":"Select dates and Search.");
   for(const r of rows.slice(page*pageSize,(page+1)*pageSize)){
    const tr=document.createElement("tr");tbody.append(tr);
-   add(tr,"td",r.contract||r.symbol,"tr-symbol");add(tr,"td",r.side,r.side==="BUY"?"tr-gain":"tr-loss");
-   add(tr,"td",fmt(r.quantity,4),"tr-num");add(tr,"td",stamp(r.entry_time));add(tr,"td",fmt(r.entry_price,4),"tr-num");
-   add(tr,"td",stamp(r.time));add(tr,"td",fmt(r.price,4),"tr-num");
-   add(tr,"td",money(r.gross,r.currency),"tr-num "+tone(r.gross));add(tr,"td",money(r.commission,r.commission_currency),"tr-num");
-   add(tr,"td",money(r.realized,r.commission_currency||r.currency),"tr-num "+tone(r.realized));
+   add(tr,"td",r.contract||r.symbol||"—","sym");add(tr,"td",r.side||"—","side "+(r.side==="BUY"?"gain":"loss"));
+   add(tr,"td",fmt(r.quantity,4,0),"num");
+   if(closed){add(tr,"td",stamp(r.entry_time));add(tr,"td",fmt(r.entry_price,4,2),"num");}
+   add(tr,"td",stamp(r.time));add(tr,"td",fmt(r.price,4,2),"num");
+   add(tr,"td",money(r.gross,r.currency),"num "+tone(r.gross));add(tr,"td",money(r.commission,r.commission_currency),"num");
+   add(tr,"td",money(r.realized,r.commission_currency||r.currency),"num "+tone(r.realized));
   }
-  q("[data-pages]").textContent=rows.length?(page*pageSize+1)+"–"+Math.min(rows.length,(page+1)*pageSize)+" of "+rows.length+" executions":"0 executions";
+  q("[data-pages]").textContent=rows.length?(page*pageSize+1)+"–"+Math.min(rows.length,(page+1)*pageSize)+" of "+rows.length+" records":"0 records";
   q("[data-prev]").disabled=busy||page===0;q("[data-next]").disabled=busy||(page+1)*pageSize>=rows.length;
-  q("[data-search]").disabled=busy;q("[data-today]").disabled=busy;
+  q("[data-search]").disabled=q("[data-today]").disabled=q("[data-refresh]").disabled=busy;
+  start.disabled=end.disabled=busy;
+  q("[data-note]").textContent=state?state.coverage+" Summary covers the selected date range, across symbols. Tabs and symbol search filter the table only.":"Realized P&L and fees come from available IBKR records. Missing amounts are not assumed to be zero.";
  }
  function setToday(){const v=today();start.max=end.max=v;start.value=end.value=v;}
  async function load(){
   if(busy)return;
-  if(!start.value||!end.value||start.value>end.value||end.value>today()){q("[data-status]").textContent="Select a valid From/To date range.";return;}
-  busy=true;state=null;page=0;render();q("[data-status]").textContent="Loading available IBKR executions…";
-  try{const r=await fetch("/api/transaction-report?"+new URLSearchParams({start:start.value,end:end.value}),{cache:"no-store"});const x=await r.json();if(!r.ok)throw Error(x.detail||"Report unavailable");state=x;q("[data-status]").textContent=x.start+" to "+x.end+" · "+x.fills+" available executions · "+x.refresh;}
-  catch(e){q("[data-status]").textContent=String(e);}
+  const status=q("[data-status]");status.classList.remove("error");
+  if(!start.value||!end.value||start.value>end.value||end.value>today()){status.textContent="Select a valid From/To date range.";status.classList.add("error");return;}
+  busy=true;state=null;page=0;render();status.textContent="Loading available IBKR executions…";
+  try{const r=await fetch("/api/transaction-report?"+new URLSearchParams({start:start.value,end:end.value}),{cache:"no-store"});const x=await r.json();if(!r.ok)throw Error(x.detail||"Report unavailable");state=x;status.textContent=x.start+" to "+x.end+" · "+x.fills+" available executions · "+x.refresh;}
+  catch(e){status.textContent=String(e);status.classList.add("error");}
   finally{busy=false;render();}
  }
- trigger.onclick=()=>{if(d.open)return;setToday();q("[data-symbol]").value="";d.showModal();load();};
- form.onsubmit=e=>{e.preventDefault();load();};q("[data-today]").onclick=()=>{setToday();load();};
+ form.onsubmit=e=>{e.preventDefault();load();};q("[data-today]").onclick=()=>{setToday();load();};q("[data-refresh]").onclick=load;
  q("[data-symbol]").oninput=()=>{page=0;render();};
+ for(const b of root.querySelectorAll("[data-tab]"))b.onclick=()=>{tab=b.dataset.tab;page=0;render();};
  q("[data-prev]").onclick=()=>{page--;render();};q("[data-next]").onclick=()=>{page++;render();};
- q("[data-close]").onclick=()=>d.close();
+ setToday();load();
 })();
