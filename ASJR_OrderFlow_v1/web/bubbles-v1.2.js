@@ -233,6 +233,7 @@ function paint(s){
  }
  // Numeric tags only on native scale; descriptive labels remain in the scroll extension.
  if(fullChart&&Number.isFinite(b?.close))lines.push(series.createPriceLine({price:b.close,color:"#c4c8cc",lineWidth:1,lineStyle:1,axisLabelVisible:true,axisLabelColor:"#c4c8cc",axisLabelTextColor:"#111315",title:""}));
+ ASJRVP.update(chart,s,s.bars,chartLevels);
  draw();
 }
 async function refresh(){

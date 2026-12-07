@@ -182,8 +182,11 @@ function fitView(){
  const n=displayBars.length;if(!n)return;
  const w=el("chartbox").clientWidth-chart.priceScale("right").width();
  const spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18;
- const count=Math.max(2,Math.min(chartMode==="footprint"?7:120,Math.floor((w-100)/spacing)));
- chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-count-0.5),to:n-1+1.4});
+ const lane=Math.min(126,Math.max(50,w*.18));
+ const pad=chartMode==="footprint"?Math.max(1.4,(lane+spacing/2+12)/spacing):1.4;
+ if(w<=0)return;
+ chart.timeScale().applyOptions({rightOffset:pad});
+ chart.timeScale().setVisibleLogicalRange({from:n-1+pad-Math.max(1,w/spacing),to:n-1+pad});
 }
 let candleHoverTime=null;
 let candleIndex=new Map();
@@ -433,7 +436,7 @@ function paint(s){
  
  const historyCount=s.reference_chart_bars||0;
  if(displayBars.length&&(key!==lastKey||(!lastHistoryCount&&historyCount))){
-  if(fullChart||historyCount){fitView();lastKey=key;}
+  if(chartMode==="footprint"||fullChart||historyCount){fitView();lastKey=key;}
   else{if(key!==lastKey&&displayBars.length){const n=displayBars.length;chart.timeScale().setVisibleLogicalRange({from:Math.max(-1,n-8),to:n+1});lastKey=key;}}
  }
  lastHistoryCount=historyCount;
@@ -455,6 +458,7 @@ function paint(s){
  // Numeric tags only on native scale; descriptive labels remain in the scroll extension.
  if(fullChart&&Number.isFinite(b?.close))lines.push(series.createPriceLine({price:b.close,color:"#c4c8cc",lineWidth:1,lineStyle:1,axisLabelVisible:true,axisLabelColor:"#c4c8cc",axisLabelTextColor:"#111315",title:""}));
  context(s);
+ ASJRVP.update(chart,s,displayBars,chartLevels,chartMode==="renko");
  draw();
 }
 async function refresh(){
