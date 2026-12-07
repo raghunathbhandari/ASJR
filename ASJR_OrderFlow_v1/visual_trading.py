@@ -26,6 +26,9 @@ def audit_fill(t,fill):
 
 def audit_error(req,code,message,contract):
     AUDIT.info("PAPER TEST | IBKR event request=%s code=%s",req,code)
+    if code==321:
+        # Private runtime log only: capture validation reason, redact account identifiers.
+        AUDIT.warning("PAPER TEST | validation request=%s reason=%s",req,re.sub(r"\b(?:DU|U)[0-9]+\b","[account]",str(message)))
 
 CLIENT=185
 PREFIX="ASJRVT:"
@@ -689,10 +692,24 @@ class VisualTrading:
                         if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
                         o=Order(orderId=self.ib.client.getReqId(),account=self.account,
                                 action="SELL" if p2.position>0 else "BUY",orderType="MKT",
-                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=symbol!="COHR",orderRef=PREFIX+rid+":CLOSE")
-                        closing=self.ib.placeOrder(p2.contract,o)
+                                totalQuantity=int(n),tif="DAY",transmit=True,outsideRth=False,orderRef=PREFIX+rid+":CLOSE")
+                        # Position contracts may omit exchange. Use exact qualified chart
+                        # contract, already matched to the current position by conId.
+                        AUDIT.info("PAPER TEST | close contract symbol=%s conId=%s exchange=%s localSymbol=%s",symbol,c.conId,c.exchange,c.localSymbol)
+                        closing=self.ib.placeOrder(c,o)
                         self.targets(rid,[closing])
-                        outcome=await self.ack([closing])
+                        deadline=time.monotonic()+30
+                        outcome="pending"
+                        while self.ib.isConnected() and time.monotonic()<deadline:
+                            status=closing.orderStatus.status
+                            if status in ("Cancelled","ApiCancelled","Inactive"):
+                                raise ValueError("Broker rejected or cancelled market exit; inspect IBKR")
+                            if status=="Filled":
+                                ps3,ts3=self.scope(*(await self.sync()),symbol)
+                                if not ps3:
+                                    outcome="acknowledged"
+                                    break
+                            await asyncio.sleep(.2)
                 self.finish(rid,outcome)
                 AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s outcome=%s elapsed_ms=%d",a,symbol,rid,outcome,int((time.monotonic()-started)*1000))
                 return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()),symbol=symbol)}
