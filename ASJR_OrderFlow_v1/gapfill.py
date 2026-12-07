@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from engine import Flow,day_et, session_start
 from tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from referencefill import ReferenceFill, merge_chart_history
+from december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -63,7 +64,7 @@ def history_priority(active):
     return sorted(active.items(),key=lambda item: 0 if item[0]=="MES" else 1)
 
 class GapFill:
-    def __init__(self, db):
+    def __init__(self, db, runtime=None):
         self.db=db
         self.db.execute("""CREATE TABLE IF NOT EXISTS candle_backfill(
             symbol TEXT NOT NULL, day TEXT NOT NULL, ts INTEGER NOT NULL,
@@ -74,6 +75,8 @@ class GapFill:
         self.cache={}
         self.last_attempt={}
         self.connection_retry={}
+        self.december=DecemberCandles(db,runtime)
+        self.last_tick_symbol=None
         self.running_symbol=None
         self.running_task=None
         self.reference=ReferenceFill(db)
@@ -141,9 +144,21 @@ class GapFill:
         mono=time.monotonic() if monotonic is None else monotonic
         active=[]
         candles=[]
-        for symbol,(contract,kinds) in history_priority(collector.active):
+        candidates=dict(collector.active)
+        history_only=set()
+        qualification=[]
+        if self.december.runtime is not None and collector.state=="CONNECTED":
+            for symbol in SYMBOLS:
+                if symbol in candidates or not history_allowed(collector,symbol) or mono<self.connection_retry.get(symbol,0):continue
+                cached=self.december.history_contracts.get(symbol)
+                if cached and cached[0]==day_et(now):
+                    candidates[symbol]=(cached[1],("history",))
+                    history_only.add(symbol)
+                else:
+                    qualification.append((symbol,None,None,symbol!="COHR",None,"qualify_history",None))
+        for symbol,(contract,kinds) in history_priority(candidates):
             if (collector.state!="CONNECTED" or not kinds or symbol in collector.errors
-                    or not collector.enabled.get(symbol,False) or symbol not in collector.desired()
+                    or not collector.enabled.get(symbol,False) or (symbol not in collector.desired() and symbol not in history_only)
                     or mono<self.connection_retry.get(symbol,0)):
                 continue
             flow=collector.flow(symbol)
@@ -151,31 +166,41 @@ class GapFill:
             key=collector.storage_key(symbol)
             item=(symbol,contract,flow,is_future,key)
             active.append(item)
+            floor=floor_for(symbol,self.december.runtime)
             if is_future:
-                job=collector.future_fill.next_job(key,now)
+                job=collector.future_fill.next_job(key,now,min_day=floor)
                 if job is not None:
                     rank=0 if job[0]=="schedule" else 1 if overnight_day(job[1])<overnight_day(now) else 3
                     candles.append((rank,item+("future",job)))
             else:
-                refjob=self.reference.next_job(symbol,now)
+                refjob=self.reference.next_job(symbol,now,min_day=floor)
                 if refjob is not None:
                     anchor,(segment,day,lo,hi)=refjob
                     rank=0 if segment=="schedule" else (1 if segment=="rth" else 2) if day<anchor else 3
                     candles.append((rank,item+("reference",refjob)))
                 wanted=missing_minutes(flow,self.rows(symbol,flow.day),now)
-                if wanted and mono-self.last_attempt.get(symbol,-1e9)>=300:
+                if wanted and (not floor or flow.day>=floor) and mono-self.last_attempt.get(symbol,-1e9)>=300:
                     candles.append((3,item+("gap",wanted)))
         # Stable min preserves MES-first order only for equivalent ready work.
+        if qualification:return qualification[0]
         if candles:
             return min(candles,key=lambda entry:entry[0])[1]
+        seed=self.december.next_job(collector,{s for s,t in self.connection_retry.items() if mono<t})
+        if seed is not None and collector.state=="CONNECTED":
+            return (seed[0],None,None,seed[0]!="COHR",None,"december",seed)
         if not self.tickfill:
             return None
         selected=None
         tick_due=self.tickfill.next_request<=mono
+        if self.last_tick_symbol in [i[0] for i in active]:
+            pos=next(i for i,v in enumerate(active) if v[0]==self.last_tick_symbol)+1
+            active=active[pos:]+active[:pos]
         for item in active:
             symbol,contract,flow,is_future,key=item
+            floor=floor_for(symbol,self.december.runtime)
             if is_future:
                 for base,rows in collector.future_fill.tick_inputs_all(key,flow):
+                    if floor and base.day<floor:continue
                     starts=self.tickfill.schedule(key,base,rows,futures=True)
                     self.tickfill.build(key,base,starts)
                     if selected is None and tick_due:
@@ -183,6 +208,7 @@ class GapFill:
                         if job is not None:selected=item+("tick",job)
             else:
                 for storage,base,rows in self.stock_tick_inputs(symbol,flow,now):
+                    if floor and base.day<floor:continue
                     positive={ts:b for ts,b in rows.items() if b["volume"]>0}
                     starts=self.tickfill.schedule(storage,base,positive,historical=True)
                     self.tickfill.build(storage,base,starts)
@@ -205,6 +231,7 @@ class GapFill:
                 await asyncio.sleep(5)
                 continue
             symbol,contract,flow,is_future,future_key,kind,payload=work
+            if kind=="tick":self.last_tick_symbol=symbol
             if kind=="gap":
                 self.last_attempt[symbol]=time.monotonic()
             async def recover_one():
@@ -219,14 +246,20 @@ class GapFill:
                         int(os.getenv("OF_IB_PORT","4002")),
                         clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
                         timeout=10,readonly=True)
-                    if (maintenance_active() or GUARD.sample()
-                            or not collector.enabled.get(symbol,False)
-                            or symbol not in collector.desired()
-                            or symbol not in collector.active):
+                    if maintenance_active() or GUARD.sample() or not collector.enabled.get(symbol,False):return
+                    if not (symbol in collector.active and symbol in collector.desired()) and not (
+                            history_allowed(collector,symbol) and self.december.runtime is not None):
                         return
+                    if kind not in ("qualify_history","december"):
+                        active_contract=collector.active.get(symbol)
+                        if active_contract and active_contract[0].conId!=contract.conId:return
                     self.connection_retry.pop(symbol,None)
                     operation=kind
-                    if kind=="future":
+                    if kind=="qualify_history":
+                        await self.december.qualify_history(historical,symbol,collector)
+                    elif kind=="december":
+                        await self.december.recover(historical,payload,collector,self.reference)
+                    elif kind=="future":
                         operation="schedule" if payload[0]=="schedule" else "history"
                         await collector.future_fill.recover(historical,contract,future_key,payload)
                     elif kind=="reference":
@@ -252,9 +285,12 @@ class GapFill:
                     raise
                 except Exception as exc:
                     delay=0
-                    if operation=="connect":
+                    if operation in ("connect","qualify_history"):
                         delay=60
                         self.connection_retry[symbol]=time.monotonic()+delay
+                    elif kind=="december":
+                        delay=300
+                        self.december.defer(payload)
                     log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),delay)
                 finally:
                     historical.disconnect()
@@ -273,10 +309,13 @@ class GapFill:
         inputs=self.stock_tick_inputs(symbol,flow,now)
         all_rows={ts:b for _,_,rows in inputs for ts,b in rows.items()}
         s=merge_snapshot(flow,all_rows,minutes,now,full=True)
-        wanted={ts:b for ts,b in all_rows.items() if b["volume"]>0}
+        floor=floor_for(symbol,self.december.runtime)
+        eligible=[(key,base,rows) for key,base,rows in inputs if not floor or base.day>=floor]
+        wanted={ts:b for _,_,rows in eligible for ts,b in rows.items() if b["volume"]>0}
+        candle_only=sum(sum(b["volume"]>0 for b in rows.values()) for _,base,rows in inputs if floor and base.day<floor)
         ready={}
         coverage=[]
-        for key,base,rows in inputs:
+        for key,base,rows in eligible:
             positive={ts:b for ts,b in rows.items() if b["volume"]>0}
             valid={ts:d for ts,d in (self.tickfill.ready(key,base) if self.tickfill else {}).items() if ts in positive}
             ready.update(valid)
@@ -284,7 +323,7 @@ class GapFill:
                                  recovered_minutes=len(valid),pending_minutes=len(positive)-len(valid)))
         s=merge_tick_data(s,flow,wanted,ready,minutes,historical=True)
         s["tick_pending_minutes"]=len(wanted)-s["tick_backfilled_minutes"]
-        s["tick_profile_days"]=sorted({base.day for _,base,_ in inputs})
+        s["tick_profile_days"]=sorted({base.day for _,base,_ in eligible})
         s["tick_coverage_by_day"]=coverage
         s["reference_chart_bars"]=sum(b["source"]=="historical" for b in s["bars"])
         s.update(self.reference.snapshot(symbol,flow.bin_cents,now))
@@ -297,6 +336,9 @@ class GapFill:
             refs.update({k+"_est":swing[k] for k in ("poc","vah","val")})
         s["reference_status"]=s["reference_status"].replace("VP estimate: minute WAP",
             "VP estimate: full swing, 100 rows, 70% VA")
+        if floor:
+            s["tick_candle_only_minutes"]=candle_only
+            s["reference_status"]+=" | Before "+floor+": candle history only; "+str(candle_only)+" positive-volume minutes outside tick recovery"
         s["reference_status"]+=" | D/D-1 tick recovery: "+", ".join(
             f"{v['day']} {v['route']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']}" for v in coverage)
         return s

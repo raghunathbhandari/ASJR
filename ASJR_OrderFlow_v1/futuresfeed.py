@@ -35,7 +35,7 @@ async def resolve(ib,root):
     details=await asyncio.wait_for(ib.reqContractDetailsAsync(Future(root,exchange="CME",currency="USD")),15)
     return pick_contract(details,root,datetime.now(ET).strftime("%Y%m%d"))
 
-def ranges(schedule,now):
+def ranges(schedule,now,limit=2):
     aliases={"EST":"America/New_York","EDT":"America/New_York","CST":"America/Chicago","CDT":"America/Chicago",
              "Central Standard Time":"America/Chicago","Eastern Standard Time":"America/New_York"}
     zone=ZoneInfo(aliases.get(schedule.timeZone,schedule.timeZone))
@@ -50,7 +50,7 @@ def ranges(schedule,now):
         if a<b and a<now:
             day=datetime.strptime(r.refDate.replace("-",""),"%Y%m%d").date().isoformat()
             out.append((day,a,b))
-    days=sorted({d for d,a,b in out})[-2:]
+    days=sorted({d for d,a,b in out})[-limit:]
     return sorted(set((d,a,b) for d,a,b in out if d in days))
 
 def rth_bounds(day):
@@ -80,13 +80,14 @@ class FuturesFill:
         return key
     def info(self,root):
         return self.db.execute("SELECT storage_key,local_symbol,expiry FROM future_contracts WHERE root=?",(root,)).fetchone()
-    def next_job(self,key,now=None):
+    def next_job(self,key,now=None,min_day=None):
         now=int(time.time()) if now is None else int(now)
         old=self.schedules.get(key)
         if not old or time.monotonic()-old[0]>=900:
             if time.monotonic()-self.attempt.get((key,"schedule"),-1e9)>=300:return ("schedule",0,0,0)
         if not old:return None
         for day,a,b in old[1]:
+            if min_day and day<min_day:continue
             end=min(b,now//300*300)
             if end<=a:continue
             saved=self.db.execute("SELECT stop FROM future_windows WHERE storage_key=? AND start=?",(key,a)).fetchone()
@@ -95,7 +96,7 @@ class FuturesFill:
         # A dedicated regular-hours repair request if the full CME download
         # has not yet supplied all 390 official one-minute bars.
         day=completed_rth_day({d for d,a,b in old[1]},now)
-        if day:
+        if day and (not min_day or day>=min_day):
             a,b=rth_bounds(day)
             if not self.fixed(key,"rth",day):
                 count=self.db.execute("SELECT count(*) FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,a,b)).fetchone()[0]
@@ -190,7 +191,7 @@ class FuturesFill:
     def tick_inputs(self,key,flow):
         inputs=self.tick_inputs_all(key,flow)
         return inputs[0] if inputs else (flow,{})
-    def snapshot(self,key,flow,minutes,tickfill=None):
+    def snapshot(self,key,flow,minutes,tickfill=None,tick_start=None):
         s=flow.snapshot(minutes)
         hist=self.history(key)
         days=sorted({trade_day(t) for t in hist}|({flow.day} if flow.day else set()))[-2:]
@@ -217,7 +218,9 @@ class FuturesFill:
         s.update(bars=result,reference_levels=refs,swing_profile=vp,reference_chart_bars=sum(b["source"]=="historical" for b in result),
                  reference_status="CME futures OHLCV; VP estimated; "+status,
                  reference_day=days[0] if len(days)==2 else None)
-        inputs=self.tick_inputs_all(key,flow)
+        all_inputs=self.tick_inputs_all(key,flow)
+        inputs=[(base,rows) for base,rows in all_inputs if not tick_start or base.day>=tick_start]
+        candle_only=sum(len(rows) for base,rows in all_inputs if tick_start and base.day<tick_start)
         recovered={t:b for _,rows in inputs for t,b in rows.items()}
         ready={}
         coverage=[]
@@ -234,8 +237,11 @@ class FuturesFill:
         # Never reset the profile or counts between days; OHLCV candles stay unchanged.
         s=merge_tick_data(s,flow,recovered,ready,minutes,futures=True)
         s["day"]=days[-1] if days else flow.day
+        if tick_start:
+            s["reference_status"]+=" | Before "+tick_start+": candle history only; "+str(candle_only)+" positive-volume minutes outside tick recovery"
+            s["tick_candle_only_minutes"]=candle_only
         if tickfill:
-            s["reference_status"]+=" | Tick VP/delta: both displayed CME sessions | "+", ".join(
+            s["reference_status"]+=" | Tick VP/delta: eligible displayed CME sessions | "+", ".join(
                 f"{v['day']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']} recovered"
                 for v in coverage)
         else:

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from engine import Flow, classify, day_et
 from gapfill import GapFill
+from december_ohlcv import floor_for
 from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from maintenance import active as maintenance_active
 
@@ -57,7 +58,7 @@ class Collector:
         self.db.commit()
         self.run_id = time.time_ns()
         self.demo = demo
-        self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db)
+        self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db,self.runtime)
         self.enabled,self.futures = read_watchlist_settings(self.path,True)
         self.watchlist = list(self.enabled)
         self.selected = next((s for s in self.watchlist if self.enabled[s]),self.watchlist[0])
@@ -442,7 +443,7 @@ class Collector:
         return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,big_trade_min=flow.big_size,volume_unit="contracts" if is_future else "shares",selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
                     age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
-                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
+                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None, floor_for(s,self.runtime) if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):
         self.db.commit()

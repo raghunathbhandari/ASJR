@@ -160,7 +160,7 @@ class ReferenceFill:
                 pending.append((seg,d,lo,hi))
         return day,pending
 
-    def next_job(self,symbol,now=None):
+    def next_job(self,symbol,now=None,min_day=None):
         calendar_day=datetime.fromtimestamp(int(time.time()) if now is None else int(now),ET).date().isoformat()
         if not self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone():
             if time.monotonic()>=self.retry.get((symbol,"schedule",calendar_day),0):
@@ -169,6 +169,7 @@ class ReferenceFill:
         # Prior-session OHLCV (RTH first) precedes today's missing segments.
         jobs=sorted(jobs,key=lambda j:0 if j[0]=="schedule" else 1 if j[1]<day and j[0]=="rth" else 2 if j[1]<day else 3)
         for job in jobs:
+            if min_day and job[0]!="schedule" and job[1]<min_day:continue
             if time.monotonic()>=self.retry.get((symbol,job[0],job[1]),0):
                 return day,job
         return None
