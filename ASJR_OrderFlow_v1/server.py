@@ -108,7 +108,8 @@ def make_app(watchlist, runtime, demo):
             preview_spec=spec_from_file_location("asjr_mckv2_preview",preview_path)
             preview=module_from_spec(preview_spec)
             preview_spec.loader.exec_module(preview)
-            preview.register_preview(app,https_host,captured_tape)
+            preview.register_preview(app,https_host,captured_tape,
+                execution_enabled=lambda: (Path(runtime)/'enable_mckv2_paper_execution').is_file())
         except Exception:
             logging.getLogger("orderflow").exception("V2 preview registration failed; V1 remains available")
     app.mount("/static",StaticFiles(directory=ROOT/"web"),name="static")

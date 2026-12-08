@@ -4,7 +4,7 @@ import logging
 from importlib.util import spec_from_file_location, module_from_spec
 import time
 from pathlib import Path
-from fastapi import WebSocket
+from fastapi import WebSocket, Request, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketDisconnect
@@ -17,6 +17,9 @@ _payload_spec = spec_from_file_location('asjr_v2_payload', ROOT/'payload.py')
 _payload = module_from_spec(_payload_spec)
 _payload_spec.loader.exec_module(_payload)
 build_packet, source_health = _payload.build_packet, _payload.source_health
+_exec_spec = spec_from_file_location('asjr_v2_execution_guard', ROOT/'execution_guard.py')
+_exec = module_from_spec(_exec_spec)
+_exec_spec.loader.exec_module(_exec)
 
 
 def origin_allowed(headers, https_host):
@@ -84,7 +87,7 @@ class PreviewHub:
         return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error)
 
 
-def register_preview(app, https_host, tape):
+def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
 
@@ -98,6 +101,34 @@ def register_preview(app, https_host, tape):
         return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
                     clients=sum(h.clients for h in hubs.values()),
                     timeframes={str(m): h.health() for m,h in hubs.items()})
+
+    def paper_enabled():
+        return bool(execution_enabled() and getattr(app.state.visual, 'enabled', False)
+                    and not getattr(app.state.collector, 'demo', True))
+
+    @app.get('/api/v2/paper/capability')
+    async def paper_capability():
+        return {'enabled': paper_enabled(), 'mode': 'PAPER', 'mes_quantity': 1}
+
+    @app.post('/api/v2/paper/order')
+    async def paper_order(request: Request):
+        if not origin_allowed(request.headers, https_host):
+            raise HTTPException(403, 'Same-origin browser required')
+        if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
+            raise HTTPException(415, 'JSON required')
+        if not paper_enabled():
+            raise HTTPException(403, 'V2 paper execution disabled')
+        try:
+            data = await request.json()
+        except ValueError:
+            raise HTTPException(400, 'Invalid JSON')
+        try:
+            return await _exec.execute(app.state.visual, app.state.collector, data, paper_enabled())
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        except Exception:
+            LOG.exception('V2 manual paper request failed; inspect broker state')
+            raise HTTPException(503, 'Broker request uncertain; inspect IBKR before retrying')
 
     @app.websocket('/api/v2/stream')
     async def stream(ws: WebSocket):
