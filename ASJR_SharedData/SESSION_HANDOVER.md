@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 11:17 UK.  
+**Last updated:** 8 December 2026, 11:21 UK.  
 **Development branch:** develop/orderflow-v2  
 **Last verified implementation commit:** b9a6b1ed997a824320df7480ffe0c3f995e8fb14  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** F2 — repair projection and historical safety coded; CI pending. B2b application remains open.
+**Current phase:** G1 — isolated integration/checklist coded; F2 fixture errors corrected, CI pending. Production startup intentionally blocked.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -41,11 +41,12 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | D | IBKR error-specific reconnection, backoff, data freshness, durable pacing reservation | 95 shared tests passed |
 | E | Candidate heartbeat, persistent holds and existing watchdog adapter | 103 shared tests passed; actual wiring/delivery pending cutover |
 | F1 | Read-only partial-minute evidence, 8,000-row replay, five-frame exact parity | 107 shared tests passed |
-| F2 | Read-only replacement projection, candidate manual hold, history connectivity, callback contention fixture | Coded; six tests pending CI; repair application and legacy manual cutover guard open |
+| F2 | Read-only replacement projection, candidate manual hold, history connectivity, callback contention fixture | Two fixture clock errors in CI; correction awaiting rerun |
+| G1 | Actual ASGI demo integration and read-only cutover checklist | Coded; five new tests pending CI |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify F2 CI and benchmark output. Next: prepare exclusive candidate server/watchdog startup and rollback integration, with explicit guard against legacy manual importer and pacing handoff. Finish B2b operator-reviewed partial-minute application or fail-closed coverage gate before production. No runtime activation until all gates and explicit approval. Update docs and handover in each commit.
+Verify G1 CI including repaired F2 tests and demo integration. Fix failures without waiving safety. G2: prepare reviewed production startup/legacy command fencing and watchdog adapter wiring, retain explicit approval and exclusive cutover, resolve partial-minute recovery policy before enabling. No live activation in G1. Record exact tested commit and evidence in docs/handover.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -84,3 +85,6 @@ Verified E CI 48047510862 at ea8866b: 103 shared +174 other Python=277 passed, J
 
 ## Phase F2 — repair projection and history safety (8 Dec 2026, 11:17 UK)
 Verified F1 CI 48048019099 at b9a6b1e: 107 shared +174 other Python=281 passed, JS/Chromium passed. 8,000 synthetic records exact FIFO and five-frame aggregate parity, oldest-batch persistence p95 66.46ms. Added repair_projection.py: read-only closed-minute historical reconstruction from actual trade and quote records, preserves same-second prints, strict earlier quote inference, checks matched storage key, both completed cursors, built footprint settings and exact official volume. Mismatch blocks; matching volume is not certification. Projection does not combine captured and recovered prints, alter raw rows, clear holds or yet replace published Flow. Unsupported overnight routes remain blocked. Added historical client connectivity epoch checks: discard responses crossing loss/1300/10197, bounded cooldown, durable port hold; candidate manual seed refuses shared enable or safety holds. Legacy V1 manual seed still unchanged: do not run it during candidate ownership, enforce in cutover wrapper. Six new tests (four repair/callback + two historical session); synthetic quote+trade callback fixture with contending SQLite history lock, pending CI. Actual broker, callback under full live load, historical aggregation/transaction latency and safe operator-approved projection integration remain unverified. No deployment, V1 files or orders. Next verify F2 CI then finish exclusive startup/cutover design and unresolved repair application; do not waive open gates. Development revert only.
+
+## Phase G1 — isolated integration and cutover checklist (8 Dec 2026, 11:21 UK)
+F2 CI 48048635475 failed two repair tests because fixed fixture timestamp was later than CI clock; closed-minute guard correctly rejected them. Corrected tests with deterministic now=t+120 and added open-minute rejection test. The callback contention fixture passed (quote+trade p95 0.0077ms, persistence p95 14.79ms; synthetic), 8,000-record replay passed. Added integration.py: isolated V1 server module factory, candidate Collector injected into same existing ASGI app, strictly demo only, no live activation, no new process or DB service; test uses V1 state route, V2 preview socket, shared collector identity, disabled paper execution and clean drain. Added read-only stopped-state checklist, explicit evidence fields, 600s legacy pacing cooldown, persistent holds and existing lease probe. Checklist does not prove atomic ownership or authorize start. Five added tests (four integration plus open-minute), CI pending. Still need production startup/legacy command fencing, existing watchdog wiring and approved cutover/rollback rehearsal, B2b reviewed repair application or explicit fail-closed data handling, actual VPS performance and live paper gates. No V1 file changes, deployment, restart, marker activation or orders. Development revert only.

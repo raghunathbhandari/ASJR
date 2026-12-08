@@ -34,7 +34,7 @@ class RepairTests(unittest.TestCase):
         c.db.commit()
     def test_projection_replaces_not_adds(self):
         self.fixture(4)
-        out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500)
+        out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500,now=self.t+120)
         self.assertEqual(out["status"],"REVIEW_REQUIRED")
         self.assertEqual(out["projection"]["trades"],2)
         self.assertEqual(out["projection"]["volumes"]["buy"],4)
@@ -42,8 +42,10 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(self.c.db.execute("SELECT count(*) FROM ticks").fetchone()[0],1)
     def test_mismatch_blocks(self):
         self.fixture(5)
-        out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500)
+        out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500,now=self.t+120)
         self.assertEqual(out["status"],"BLOCKED")
+    def test_open_minute_rejected(self):
+        with self.assertRaises(ValueError):replacement(self.c.runtime,'COHR',self.day,self.t,10,500,now=self.t+30)
     def test_manual_seed_hold(self):
         self.assertTrue(manual_allowed(self.c.runtime))
         (self.c.runtime/ENABLE).touch()
