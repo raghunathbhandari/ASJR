@@ -68,3 +68,16 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 :root{--order-pending:#d1b879}body[data-theme=light]{--order-pending:#8b6418}.working-order-line[data-pending=true]{--order-color:var(--order-pending)}.working-order-line button:disabled{pointer-events:auto;cursor:default}#paperRows tr[data-pending=true]{color:var(--order-pending)}
 
 .chart-heading [data-panel-lines][aria-pressed=true]{color:var(--pos);border-color:var(--pos)}.chart-heading [data-panel-lines][aria-pressed=false]{opacity:.75}
+
+/* Lightweight icon-and-text menu; only genuine form controls retain their input styling. */
+#mainMenu nav{min-width:260px;width:max-content;max-width:min(310px,92vw);max-height:min(85dvh,720px);padding:6px;scrollbar-width:thin}
+#mainMenu .menu-title{padding:8px 9px;font-size:13px;font-weight:650;border-bottom:1px solid var(--border)}
+#mainMenu nav>strong{padding:10px 9px 4px;font-size:10px;letter-spacing:.04em;opacity:.75}
+#mainMenu .menu-action{display:flex;align-items:center;gap:9px;width:100%;margin:0;padding:7px 9px;min-height:32px;border:0;border-radius:4px;background:transparent;text-decoration:none;text-align:left;font:inherit;color:var(--text);white-space:normal}
+#mainMenu .menu-icon{flex:0 0 16px;width:16px;height:16px;opacity:.85}
+#mainMenu .menu-action:not(:disabled):hover,#mainMenu .menu-action:focus-visible{background:color-mix(in srgb,var(--text) 10%,var(--panel));color:var(--pos)}
+#mainMenu .menu-action:disabled{opacity:.38;cursor:default}
+#mainMenu .menu-field{display:flex;align-items:center;gap:10px;padding:6px 9px;min-height:32px}
+#mainMenu .menu-field-name{display:flex;align-items:center;gap:9px}
+#mainMenu .menu-field input[type=number]{width:64px}#mainMenu .menu-field select{max-width:135px;padding:3px 5px}
+#mainMenu #historyWindow{display:block;padding:3px 9px 5px 34px}

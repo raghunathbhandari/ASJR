@@ -75,3 +75,6 @@ Operator requests a true/false option beside the timeframe selector on both supp
 
 ## V2.0.17 — lightweight chart workspace (8 December 2026 UK)
 Operator requests removing entire duplicate bottom order/position/history panel, managing orders from separate existing Order Management and Transaction Report pages. Removed bottom panel, splitter, table rendering and workspace trade-history script initialization/load. Keep separate menu links, active chart order handles, trading ticket, last action status, response sound and existing ticket activity/LogsView unchanged (operator latest feedback: logs fine now). Shared account stream retained because chart positions and P&L require it. No data/backend changes, CI paused; manual visual review pending. Historical trade-history module remains in repository, not loaded on workspace.
+
+## V2.0.18 — icon-and-text workspace menu (8 December 2026 UK)
+Operator requests removing textbox-looking navigation/action buttons. Menu actions and page links now use compact inline SVG icons and plain text rows, theme-coloured hover/focus, disabled state, and grouped headings; checkboxes, selectors and numeric input remain real controls. Existing action IDs, links and handlers preserved. No additional JS library, network request, backend, order or data change. CI paused; manual visual review pending.
