@@ -1,6 +1,7 @@
 "use strict";
 // V1 trade amount helpers and explicitly gated manual paper controls.
 const ASJRTradeAmounts=(()=>{
+ const priceNumbers=new Intl.NumberFormat('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:true});
  // Instrument-specific gross price-based estimate.
  function amount(side,entry,target,quantity,multiplier){
   if(!["BUY","SELL"].includes(side)||![entry,target,quantity,multiplier].every(Number.isFinite)||entry<=0||target<=0||quantity<=0)return null;
@@ -9,7 +10,7 @@ const ASJRTradeAmounts=(()=>{
  }
  function text(v){
   if(v===null||!Number.isFinite(v))return "—";
-  return (v>0?"+":v<0?"−":"")+"$"+Math.abs(v).toFixed(2);
+  return (v>0?"+":v<0?"−":"")+"$"+priceNumbers.format(Math.abs(v));
  }
  function points(side,entry,target){
   if(!["BUY","SELL"].includes(side)||![entry,target].every(Number.isFinite)||entry<=0||target<=0)return null;
@@ -17,7 +18,7 @@ const ASJRTradeAmounts=(()=>{
  }
  function riskText(v,p){
   if(v===null||p===null||!Number.isFinite(v)||!Number.isFinite(p))return "—";
-  return text(v)+" ("+(p>0?"+":p<0?"−":"")+Math.abs(p).toFixed(2)+" pts)";
+  return text(v)+" ("+(p>0?"+":p<0?"−":"")+priceNumbers.format(Math.abs(p))+" pts)";
  }
  function color(v){return v>0?"var(--pos)":v<0?"var(--neg)":"var(--text)";}
  return {amount,text,color,points,riskText};

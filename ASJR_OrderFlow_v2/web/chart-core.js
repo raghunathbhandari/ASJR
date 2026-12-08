@@ -2,6 +2,8 @@
 // Stateless chart primitives extracted from Institutional V1 at 7e71f4ef7411039d54d81e42d96465dde498b367.
 // Browser and Node compatible; no network, DOM state, chart timers or broker actions.
 const ASJRChartCore=(()=>{
+const priceNumbers=new Intl.NumberFormat('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:true});
+const formatPrice=n=>Number.isFinite(n)?priceNumbers.format(n):'—';
 const PALETTES={
  dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",tagText:"#111315"},
  light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",tagText:"#ffffff"}
@@ -151,7 +153,7 @@ const ASJRLabels=(()=>{
   ctx.save();ctx.globalAlpha=1;ctx.font="11px system-ui";ctx.textBaseline="middle";
   const edge=right-5;
   for(const r of labels){
-   const text=r.name+"  "+r.price.toFixed(2);
+   const text=r.name+"  "+formatPrice(r.price);
    const width=ctx.measureText(text).width+10;
    const left=edge-width;
    ctx.strokeStyle=r.color;ctx.globalAlpha=.7;ctx.lineWidth=1;ctx.beginPath();
@@ -203,7 +205,7 @@ const ASJRChartModes=(()=>{
 
 const ASJRVP=(()=>{
  const qty=n=>Number.isFinite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:2}):"—";
- const price=n=>Number.isFinite(n)?n.toFixed(2):"—";
+ const price=formatPrice;
  const signed=n=>Number.isFinite(n)?(n>0?"+":"")+qty(n):"—";
  const utc=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"});
  function totals(b){
@@ -269,6 +271,6 @@ const ASJRVP=(()=>{
   const fresh=s.status==="RECEIVING"&&!s.demo&&Number.isFinite(s.age)&&s.age<=30&&Number.isFinite(s.last_ts)&&now-s.last_ts<=30&&s.last_ts<=now+5;
   return {price,fresh,label:fresh?ASJRLabels.remaining(s,Number(s.timeframe||s.chart_tf||5)*60,now)||"LAST":"STALE"};
  }
- return {paletteFor,levels,referenceLabels,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP};
+ return {formatPrice,paletteFor,levels,referenceLabels,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartCore;

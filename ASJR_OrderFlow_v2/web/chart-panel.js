@@ -3,7 +3,7 @@
 const ASJRChartPanel=(()=>{
 const core=ASJRChartCore, num=Number.isFinite;
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
-const money=n=>num(n)?n.toFixed(2):"—";
+const money=core.formatPrice;
 const signed=n=>(n>0?"+":"")+fmt(n);
 function groupRows(rows,step,base,profile=false){
  const out=new Map();
@@ -36,7 +36,7 @@ function create(host,overlay,options={}){
  let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={},brokerLines=[];
  const legend={row:"",mode:"",delta:"",bubbles:""};
  const showProfile=options.showProfile!==false,showDeltaStrip=options.showDeltaStrip!==false;
- const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:showDeltaStrip ? .18 : .08}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:(t,type)=>{if(!num(t))return null;const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;if(!num(source))return "";const date=new Date(source*1000);return type<=2?date.toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):date.toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});}},localization:{timeFormatter:t=>{const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;return num(source)?new Date(source*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";}}});
+ const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:showDeltaStrip ? .18 : .08}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:(t,type)=>{if(!num(t))return null;const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;if(!num(source))return "";const date=new Date(source*1000);return type<=2?date.toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):date.toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});}},localization:{priceFormatter:money,timeFormatter:t=>{const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;return num(source)?new Date(source*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";}}});
  const series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:original=>{const info=original(),mark=latest?.bars?.at(-1)?.close;if(!info?.priceRange)return info;const prices=[mark,...(draft?[draft.entry,draft.tp,draft.sl]:[])].filter(num);if(!prices.length)return info;return {...info,priceRange:{minValue:Math.min(info.priceRange.minValue,...prices),maxValue:Math.max(info.priceRange.maxValue,...prices)}};}});
  const vw=options.vwap?chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:2,priceLineVisible:false,lastValueVisible:false}):null;
  const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
@@ -64,7 +64,7 @@ function create(host,overlay,options={}){
    const previousBars=displayBars,previousRange=chart.timeScale().getVisibleLogicalRange();
    const real=validBars(s.bars);displayBars=chartMode==="renko"?core.modes.renko(real,s.timeframe*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):real;
    const data=displayBars.map(({time,open,high,low,close})=>({time,open,high,low,close}));
-   if(changed){identity=key;picked=null;series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?.25:.01}});}
+   if(changed){identity=key;picked=null;series.applyOptions({priceFormat:{type:"custom",formatter:money,minMove:s.volume_unit==="contracts"?.25:.01}});}
    const change=changed?"reset":seriesChange(lastOHLC,data);
    if(change==="reset")series.setData(data);else if(change==="tail")for(let i=lastOHLC.length-1;i<data.length;i++)series.update(data[i]);
    lastOHLC=data;

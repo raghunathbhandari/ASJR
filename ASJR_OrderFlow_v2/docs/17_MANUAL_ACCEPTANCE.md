@@ -148,3 +148,6 @@ Operator requests removing textbox-looking navigation/action buttons. Menu actio
 
 ## V2.0.19 — stable main chart OHLC readout (8 December 2026 UK)
 Operator reports main chart flicker from OHLC detail row wrapping/resizing and requests distinct label/value colours. Main detail row fixed at 26px, no wrap; horizontal overflow can scroll without adding height, navigation remains visible. Static OHLC/flow pair nodes updated only when needed; neutral labels muted, values stronger, close/change/delta use selected theme sign colours. Subchart readouts unchanged. No data, broker or server changes. CI paused; manual chart flicker review pending. No claim that other resize causes are eliminated.
+
+## V2.0.20 — comma-separated display prices (8 December 2026 UK)
+Operator requests UK-style thousands separators, e.g. 7,263.00. Grouped two-decimal display formatting for OHLC, last price, DOM/tape, reference labels, native price axis, draft and broker order labels, VP review and dollar amounts. Numeric editable order inputs, tick rounding, payloads and existing V1 separate management/report pages unchanged to avoid changing execution semantics. CI remains paused, visual acceptance pending; no server, importer or broker logic changes.

@@ -1,6 +1,6 @@
 "use strict";
 const ASJRWorkspaceTools=(()=>{
- const finite=Number.isFinite, fmt=n=>finite(n)?n.toFixed(2):"—", qty=n=>finite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:2}):"—", signed=n=>finite(n)?(n>0?"+":"")+qty(n):"—";
+ const finite=Number.isFinite, fmt=core.formatPrice, qty=n=>finite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:2}):"—", signed=n=>finite(n)?(n>0?"+":"")+qty(n):"—";
  function ladder(s){
   const step=s.volume_unit==="contracts"?.25:.01,q=s.tape?.quote,mark=s.bars?.at(-1)?.close,mid=q&&finite(q.bid)&&finite(q.ask)&&q.bid>0&&q.bid<=q.ask?(q.bid+q.ask)/2:mark;
   if(!finite(mid))return [];
