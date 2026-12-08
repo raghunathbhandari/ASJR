@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 10:54 UK.  
+**Last updated:** 8 December 2026, 10:56 UK.  
 **Development branch:** develop/orderflow-v2  
 **Last implementation commit:** b33630803e1f9fc46704428da6e4d1316673e660  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** A — isolated baseline; verification status below.
+**Current phase:** B1 — live writer coded; regression pending. Phase A offline verified.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -34,7 +34,8 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | Phase | Work | Status |
 |---|---|---|
 | A | Verify isolated baseline, fix any CI failures before starting B | Offline passed |
-| B | Bounded queue, one thread-owned batch SQLite writer, atomic persistence coordination, ordering, crash and backpressure handling, callback/commit measurements | Pending |
+| B1 | Bounded live queue and batch SQLite thread, ordering, failure marker, shutdown drain, metrics | Coded; eight tests pending CI |
+| B2 | Historical transaction coordination, cache invalidation, explicit crash/partial-minute recovery, measured callback/commit latency | Pending |
 | C | Persistent historical connection with exclusive lease, serial centralized pacing, efficient scheduler/checkpoints | Pending |
 | D | IBKR error-specific reconnection, maintenance, backoff and data freshness checks | Pending |
 | E | Existing watchdog integration, backlog/commit age, failure/recovery alerts | Pending |
@@ -42,7 +43,7 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-First check CI run 48044291375 and logs; fix failures without modifying old V1 importer. Only after baseline passes, design and implement Phase B in ASJR_SharedData. Inspect all writers and checkpoint boundaries (collector raw, gapfill, tickbackfill, referencefill, futuresfeed, december_ohlcv); do not pass one SQLite connection across threads or split an atomic checkpoint transaction. Keep pending queue bounded; record overflow/failure, no silent drop or blind retry. Build fixture tests for FIFO, same-second identical prints, transaction rollback, writer error, shutdown drain and recovery. Update README, development progress and this handover in each task commit.
+Check new CI for Phase B1, repair any failures; then Phase B2: measure contention with historical transactions and the writer, avoid unnecessary cache invalidation without missing external updates, design durable coverage reconciliation for unclean markers/partial minutes, and benchmark callback/commit latency. Do not enable production candidate. Update docs and handover in the same commit.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -60,3 +61,5 @@ Operator direction, 8 December 2026 UK: every implementation step, bug fix, opti
 
 Minimum per-step record: UK date/time; task/phase; status; changed files; reason and constraints; tests/CI evidence; production impact; unresolved issues; remaining work; next action; rollback/recovery instructions where applicable. Documentation-only and test-only tasks follow the same rule.
 
+## Phase B1 — bounded threaded live persistence (8 Dec 2026, 10:56 UK)
+Implemented only in candidate: live_writer.py, collector.py and test_live_writer.py; eight new tests wired into validate_candidate.py. Existing baseline 66 candidate + 174 other Python cases passed in run 48044291375. One thread-owned SQLite connection for live ticks, FIFO bounded 10,000 outstanding including in-flight, up to 512 rows per transaction or 100ms from oldest queued tick. No new database or schema. Main-loop Flow is updated only after enqueue, not after durable commit; tape reads committed rows, so transient lag is expected. Writer reports accepted/committed/rejected, backlog, oldest age, commit duration and fault. Snapshot is stale when oldest outstanding exceeds 2s; writer failure blocks live import and leaves fsynced private unclean marker. Clean shutdown drains then removes marker. No auto-retry after ambiguous failure; an operator must reconcile possible partial-minute loss before removing marker (no automatic repair or deletion implemented). Historical checkpoint writes retain existing transactions on existing main connection; SQLite WAL serializes writers. This is not yet a unified single writer for all history; DB contention and data_version invalidation caused by live writer commits may still affect event-loop and cache performance. Startup restore remains synchronous. Phase B2 must address these issues, benchmark latency and design explicit coverage recovery before declaring B complete. No production wiring or V1 changes. Tests: python -m ASJR_SharedData.validate_candidate; CI pending. Rollback in development only: revert this candidate commit; no runtime migration.

@@ -20,7 +20,7 @@ def main():
     for name in MODULES:
         sys.modules[name]=importlib.import_module("ASJR_SharedData."+name)
     loader=unittest.TestLoader()
-    suite=loader.loadTestsFromNames(SUITES+["ASJR_SharedData.test_candidate"])
+    suite=loader.loadTestsFromNames(SUITES+["ASJR_SharedData.test_candidate","ASJR_SharedData.test_live_writer"])
     suite.addTests(loader.discover(str(root/"ASJR_OrderFlow_v1"/"tests"),pattern="test_engine.py"))
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     print("SHARED IMPORT CANDIDATE | cases=%d | failures=%d | errors=%d" %

@@ -16,6 +16,7 @@ from .gapfill import GapFill
 from .december_ohlcv import floor_for
 from .futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from .maintenance import active as maintenance_active
+from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -85,6 +86,7 @@ class Collector:
         self.watch_error = ""
         self.ib = None
         self.gap_task = None
+        self.live_writer = None
 
     def storage_key(self,s):
         return self.future_keys.get(s,"FUT:"+s+":unresolved") if self.futures.get(s) else s
@@ -228,15 +230,25 @@ class Collector:
 
     def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
             bid_size=None, ask_size=None, side=None, exchange="", conditions=""):
-        self.db.execute("INSERT INTO ticks(run_id,symbol,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (self.run_id,self.storage_key(s),kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions))
+        row=(self.run_id,self.storage_key(s),kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions)
+        if self.live_writer is None:
+            # Offline direct-call fixtures and existing restore tests only.
+            self.db.execute(LIVE_INSERT,row)
+        else:
+            self.live_writer.enqueue(row)
+
+    def import_metrics(self):
+        return self.live_writer.metrics() if self.live_writer is not None else {"status":"NOT STARTED"}
+
+    def _writer_check(self):
+        if self.live_writer is not None:self.live_writer.check()
 
     def quote(self,s,ts,bid,ask,bs,az):
         if not all(math.isfinite(x) for x in (bid,ask,bs,az)):
             return
         now = time.time()
-        self.quotes[s] = (ts,bid,ask,time.monotonic())
         self.raw(s,"quote",ts,now,bid=bid,ask=ask,bid_size=bs,ask_size=az)
+        self.quotes[s] = (ts,bid,ask,time.monotonic())
 
     def trade(self,s,ts,price,size,exchange="",conditions=""):
         if not (math.isfinite(price) and math.isfinite(size) and price>0 and size>0):
@@ -257,11 +269,19 @@ class Collector:
                 continue
             for tick in t.tickByTicks:
                 ts = int(tick.time.timestamp())
-                if isinstance(tick,TickByTickBidAsk):
-                    self.quote(s,ts,float(tick.bidPrice),float(tick.askPrice),float(tick.bidSize),float(tick.askSize))
-                elif isinstance(tick,TickByTickAllLast):
-                    # Preserve the received print and its exchange/condition; no MBO inference.
-                    self.trade(s,ts,float(tick.price),float(tick.size),tick.exchange,tick.specialConditions)
+                try:
+                    if isinstance(tick,TickByTickBidAsk):
+                        self.quote(s,ts,float(tick.bidPrice),float(tick.askPrice),float(tick.bidSize),float(tick.askSize))
+                    elif isinstance(tick,TickByTickAllLast):
+                        # Preserve the received print and its exchange/condition; no MBO inference.
+                        self.trade(s,ts,float(tick.price),float(tick.size),tick.exchange,tick.specialConditions)
+                except WriterFault:
+                    if self.state!="IMPORT ERROR":
+                        LOG.error("SHARED IMPORT | live persistence failed; coverage unverified")
+                    self.state="IMPORT ERROR"
+                    self.connection_error="Live tick persistence unconfirmed; reconcile before restart"
+                    # Remaining callbacks are counted as rejected rather than applied to Flow.
+                    continue
 
     def on_error(self,req_id,code,msg,contract):
         LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
@@ -342,6 +362,26 @@ class Collector:
                 LOG.info("Subscribed %s %s",s,kind)
 
     async def run(self):
+        # Candidate only. Production V1 still owns the runtime until approved cutover.
+        self.db.commit()
+        self.live_writer=LiveTickWriter(self.runtime/"ticks.sqlite")
+        try:
+            self.live_writer.start()
+            await self._run_import()
+        except WriterFault:
+            self.state="IMPORT ERROR"
+            self.connection_error="Live persistence unconfirmed; reconcile before restart"
+            raise
+        finally:
+            try:
+                await asyncio.to_thread(self.live_writer.close)
+            except WriterFault:
+                self.state="IMPORT ERROR"
+                self.connection_error="Live persistence unconfirmed; reconcile before restart"
+                LOG.error("SHARED IMPORT | unclean writer stop; coverage unverified")
+                raise
+
+    async def _run_import(self):
         if self.demo:
             import random
             rng=random.Random(42)
@@ -349,6 +389,7 @@ class Collector:
             self.state="DEMO"
             LOG.info("Collector DEMO")
             while True:
+                self._writer_check()
                 self.reload()
                 for s in self.desired():
                     p=round(prices.get(s,252.)+rng.uniform(-.2,.2),2)
@@ -360,6 +401,7 @@ class Collector:
                 await asyncio.sleep(.5)
         from ib_insync import IB
         while True:
+            self._writer_check()
             if maintenance_active():
                 await asyncio.sleep(15)
                 continue
@@ -381,6 +423,7 @@ class Collector:
                     gap_task=asyncio.create_task(self.gapfill.run(self))
                     self.gap_task=gap_task
                 while self.ib.isConnected():
+                    self._writer_check()
                     self.reload()
                     if not maintenance_active():
                         await self.reconcile()
@@ -388,7 +431,7 @@ class Collector:
                     await asyncio.sleep(.5)
                 self.state="DISCONNECTED"
                 LOG.info("Collector DISCONNECTED")
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, WriterFault):
                 raise
             except Exception as exc:
                 self.state="ERROR"
@@ -409,6 +452,7 @@ class Collector:
                 if self.ib and self.ib.isConnected():
                     self.ib.disconnect()
                 self.db.commit()
+            self._writer_check()
             await asyncio.sleep(20)
 
     def snapshot_v2(self,s,minutes):
@@ -436,7 +480,12 @@ class Collector:
         last=self.last_trade.get(s)
         age=None if last is None else round(now-last,1)
         fresh_quote=quote is not None and now-quote[3]<=15
-        if not self.enabled.get(s,False):
+        persistence=self.import_metrics()
+        if persistence.get('status')=='FAIL' or self.state=='IMPORT ERROR':
+            status='IMPORT ERROR'
+        elif persistence.get('oldest_ms',0)>2000:
+            status='WAITING / STALE'
+        elif not self.enabled.get(s,False):
             status="DISABLED"
         elif self.demo:
             status="DEMO" if s in active else "PAUSED"
@@ -458,9 +507,12 @@ class Collector:
         asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
         return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,big_trade_min=flow.big_size,volume_unit="contracts" if is_future else "shares",selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
-                    age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
+                    age=age,error=('Live persistence unconfirmed' if status=='IMPORT ERROR' else self.errors.get(s,"") or self.connection_error),watch_error=self.watch_error,
                     **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None, floor_for(s,self.runtime) if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):
-        self.db.commit()
-        self.db.close()
+        try:
+            if self.live_writer is not None:self.live_writer.close()
+        finally:
+            self.db.commit()
+            self.db.close()
