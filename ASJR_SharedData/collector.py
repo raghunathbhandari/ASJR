@@ -17,6 +17,7 @@ from .december_ohlcv import floor_for
 from .futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from .maintenance import active as maintenance_active
 from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
+from .health import PORT_HOLD, latch_port, publish, heartbeat
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -88,7 +89,8 @@ class Collector:
         self.gap_task = None
         self.live_writer = None
         self.reconnect_required=False
-        self.port_blocked=False
+        self.port_blocked=(self.runtime/PORT_HOLD).exists()
+        if self.port_blocked:self.state='PORT CHANGE'
         self.reconnect_attempts=0
         self.connection_events=0
         self.last_connection_code=None
@@ -314,6 +316,14 @@ class Collector:
             if code==1300:
                 self.port_blocked=True
                 self.reconnect_required=True
+                try:latch_port(self.runtime)
+                except OSError:
+                    LOG.error('SHARED IMPORT | unable to persist port-change hold')
+                    if self.live_writer is not None:
+                        with self.live_writer.cv:
+                            self.live_writer.error='port_hold_write_failed'
+                            self.live_writer.stopping=True
+                            self.live_writer.cv.notify_all()
                 self.state="PORT CHANGE"
                 self.connection_error="IBKR port changed; operator verification required"
                 self.pause_history()
@@ -419,17 +429,26 @@ class Collector:
         # Candidate only. Production V1 still owns the runtime until approved cutover.
         self.db.commit()
         self.live_writer=LiveTickWriter(self.runtime/"ticks.sqlite",run_id=self.run_id)
+        health_task=None
         try:
+            if self.port_blocked:
+                publish(self)
+                raise WriterFault('Persistent port-change hold; operator verification required')
             # Main-loop historical writes may contend with the short live batch.
             # Bound lock waits; no cross-thread sharing of this connection.
             self.db.execute('PRAGMA busy_timeout=100')
             self.live_writer.start()
+            health_task=asyncio.create_task(heartbeat(self))
             await self._run_import()
         except WriterFault:
             self.state="IMPORT ERROR"
             self.connection_error="Live persistence unconfirmed; reconcile before restart"
             raise
         finally:
+            if health_task is not None:
+                health_task.cancel()
+                try:await health_task
+                except asyncio.CancelledError:pass
             try:
                 await asyncio.to_thread(self.live_writer.close)
             except WriterFault:
@@ -437,6 +456,9 @@ class Collector:
                 self.connection_error="Live persistence unconfirmed; reconcile before restart"
                 LOG.error("SHARED IMPORT | unclean writer stop; coverage unverified")
                 raise
+            finally:
+                try:publish(self,stopped=True)
+                except OSError:LOG.error('SHARED IMPORT | final health write failed')
 
     async def _run_import(self):
         if self.demo:
