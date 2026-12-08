@@ -74,7 +74,7 @@ class PreviewHub:
             state = getattr(collector, 'snapshot_v2', collector.snapshot)(symbol, self.minutes)
             tape = (shared_tape or self.tape)(collector, symbol, limit=40)
             packet, size = build_packet(state, tape, symbol, self.minutes)
-            if self.latest is None or self.latest['data'] != packet:
+            if self.error or self.latest is None or self.latest['data'] != packet:
                 self.revision += 1
                 current = dict(type='snapshot', revision=self.revision, data=packet)
                 self.patch = _delta.delta(self.latest, current)

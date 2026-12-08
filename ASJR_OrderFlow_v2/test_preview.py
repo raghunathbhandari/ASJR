@@ -38,7 +38,7 @@ class Tests(unittest.TestCase):
     def test_failure_recovery(self):
         c=FakeCollector();h=PreviewHub(tape);first=h.sample(c,0)
         c.fail=True;self.assertIs(h.sample(c,2),first);self.assertEqual(h.health()['status'],'DEGRADED')
-        c.fail=False;self.assertEqual(h.sample(c,4)['revision'],2);self.assertEqual(h.health()['status'],'READY')
+        c.fail=False;self.assertEqual(h.sample(c,4)['revision'],2);self.assertEqual(h.health()['status'],'READY');self.assertEqual(h.latest['type'],'snapshot')
     def test_fast_refresh_adapts_and_unchanged_is_heartbeat(self):
         c=FakeCollector();h=PreviewHub(tape)
         first=h.sample(c,0,fast=True)
