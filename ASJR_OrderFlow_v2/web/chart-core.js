@@ -253,12 +253,12 @@ const ASJRVP=(()=>{
   });
  }
  function capturedVWAP(s){
-  let day=null,pv=0,vol=0;
+  let day=null,pv=0,vol=0,mean=0,m2=0;
   return (s.bars||[]).filter(b=>Number.isFinite(b.time)).map(b=>{
    const key=sessionKey(b.time,s.volume_unit==="contracts");
-   if(key!==day){day=key;pv=0;vol=0;}
-   for(const r of b.footprint||[]){const size=(Number(r.buy)||0)+(Number(r.sell)||0)+(Number(r.unknown)||0);if(size>0&&Number.isFinite(r.cents)){vol+=size;pv+=r.cents/100*size;}}
-   return {time:b.time,close:b.close,vwap:vol?pv/vol:null,day};
+   if(key!==day){day=key;pv=0;vol=0;mean=0;m2=0;}
+   for(const r of b.footprint||[]){const size=(Number(r.buy)||0)+(Number(r.sell)||0)+(Number(r.unknown)||0);if(size>0&&Number.isFinite(size)&&Number.isFinite(r.cents)){const price=r.cents/100,d=price-mean;vol+=size;pv+=price*size;mean+=d*size/vol;m2+=size*d*(price-mean);}}
+   const vwap=vol?pv/vol:null,sigma=vol?Math.sqrt(Math.max(0,m2/vol)):null;return {time:b.time,close:b.close,vwap,day,sigma,upper1:vol?vwap+sigma:null,lower1:vol?vwap-sigma:null,upper2:vol?vwap+2*sigma:null,lower2:vol?vwap-2*sigma:null};
   });
  }
  function mark(s,now=Date.now()/1000){
