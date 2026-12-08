@@ -64,3 +64,6 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 
 /* Broker labels use the selected chart theme, not a shared green outline. */
 .working-order-line{--order-color:var(--text)}.working-order-line[data-role=TP]{--order-color:var(--pos)}.working-order-line[data-role=SL]{--order-color:var(--neg)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=positive]{--order-color:var(--pos)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=negative]{--order-color:var(--neg)}.working-order-line button{border-color:var(--order-color);color:var(--order-color);background:var(--panel)}.working-order-line button:disabled{opacity:1}
+
+/* Pending is a distinct state; preserve the selected theme for normal P&L. */
+:root{--order-pending:#d1b879}body[data-theme=light]{--order-pending:#8b6418}.working-order-line[data-pending=true]{--order-color:var(--order-pending)}.working-order-line button:disabled{pointer-events:auto;cursor:default}#paperRows tr[data-pending=true]{color:var(--order-pending)}

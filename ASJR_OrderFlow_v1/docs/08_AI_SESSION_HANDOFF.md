@@ -411,3 +411,6 @@ Operator requests UI/basic PAPER workflow and logging all cases before live/data
 
 ## V2.0.13 — themed working-order labels (8 Dec 2026 UK)
 Operator screenshot confirms a visible broker-reported PAPER position with TP and SL after OK; all DOM label borders previously hardwired to positive theme token. Use selected theme positive for TP, negative for SL, and signed estimated/running P&L for ENTRY/POSITION (neutral if flat/unknown); apply same colour to label, close control and plotted line. No broker or data changes; CI paused by operator; visual acceptance pending. Fast UI update only, no restart.
+
+## V2.0.14 — essential V1 trading parity (8 December 2026 UK)
+Operator asks only necessary improvements. Selected: hover/focus working label to front, keep read-only/pending labels visible, projected gross amount during active-order drag, pending colour/status, panel P&L in USD/points/ticks with theme colour, filled/remaining and external order status in working blotter, detailed click/drag/price/request logs. Existing amendment confirmation and broker guards retained; no changes to draft reversal, quantity editing, or uncertain-response lock (reconcile before retry). UI-only, no backend, CI remains paused, manual paper verification pending. No order sent by AI.
