@@ -39,13 +39,11 @@ with sync_playwright() as p:
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
-      window.WebSocket=class{constructor(url){window.mockSocket=this;this.frames=new URLSearchParams(url.split('?')[1]).get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}},20)}close(){this.onclose?.()}};
+      window.WebSocket=class{constructor(url){window.mockSocket=this;this.frames=new URLSearchParams(url.split('?')[1]).get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
       window.fetch=async(input,options={})=>{
        const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
        window.requests.push({path:u.pathname,method});
        const json=d=>new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}});
-       if(u.pathname==='/api/v2/paper/capability')return json({enabled:false,mode:'PAPER',mes_quantity:1});
-       if(u.pathname==='/api/visual/state')return json({connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true});
        if(u.pathname==='/api/paper-account')return json({mode:'PAPER',filled:[{contract:'MESZ6',side:'BUY',filled:1,price:101,time:'Broker time',status:'Filled'}],fill_status:'Fixture completed orders'});
        if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
@@ -71,6 +69,7 @@ with sync_playwright() as p:
     expect(page.locator('#paperCapability')).to_have_text('Execution disabled by server')
     expect(page.locator('#paperSummary')).to_have_text('No positions or orders reported')
     assert page.locator('#paperArm').is_disabled()
+    assert page.evaluate("window.requests.every(r=>r.path!=='/api/visual/state'&&r.path!=='/api/v2/paper/capability')")
     for k in ['candle','vwap','footprint']:
         expect(page.locator('#'+k)).to_be_visible()
         expect(page.locator('#'+k+'Legend')).not_to_be_empty()

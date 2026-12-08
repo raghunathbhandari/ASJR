@@ -99,6 +99,63 @@ class PreviewHub:
         return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error, sent_bytes=self.sent_bytes, full_messages=self.full_messages, patch_messages=self.patch_messages)
 
 
+class AccountFeed:
+    """One existing-owner read in flight; never delay the market stream."""
+    def __init__(self):
+        self.task=None
+        self.latest=None
+        self.last_attempt=float('-inf')
+        self.epoch=0
+        self.revision=0
+        self.clients=0
+        self.command_busy=0
+
+    def invalidate(self):
+        self.epoch+=1
+        self.latest=None
+        self.last_attempt=float('-inf')
+
+    async def read(self,owner,symbol,epoch):
+        try:
+            state=await owner.get(symbol)
+            if not isinstance(state,dict):raise ValueError('Invalid account state')
+            if state.get('connected') and state.get('symbol')!=symbol:raise ValueError('Account identity mismatch')
+            # State is already the existing private V1 response, not raw IBKR data.
+            state=_delta.encode(state)
+            if len(state)>256*1024:raise ValueError('Account state too large')
+            import json
+            return epoch,symbol,json.loads(state)
+        except Exception:
+            return epoch,symbol,None
+
+    def sample(self,owner,symbol,enabled):
+        now=time.monotonic()
+        if self.task is not None and self.task.done():
+            epoch,key,state=self.task.result()
+            self.task=None
+            if epoch==self.epoch and key==symbol:
+                self.revision+=1
+                self.latest=dict(symbol=key,state=state,revision=self.revision,at=now)
+        if self.latest and self.latest['symbol']!=symbol:self.invalidate()
+        if not getattr(owner,'enabled',False) or symbol not in ('MES','MNQ','COHR'):
+            return dict(type='account',symbol=symbol,epoch=self.epoch,revision=self.revision,capability=False,state=None)
+        if not self.command_busy and self.task is None and now-self.last_attempt>=3:
+            self.last_attempt=now
+            self.task=asyncio.create_task(self.read(owner,symbol,self.epoch))
+        latest=self.latest
+        return dict(type='account',symbol=symbol,epoch=self.epoch,revision=self.revision,capability=enabled,
+                    state=latest['state'] if latest and now-latest['at']<=10 and not self.command_busy else None,
+                    age=round(now-latest['at'],3) if latest else None)
+
+    def detach(self):
+        if not self.clients:
+            self.invalidate()
+            # Allow an already-started read to finish; no second read or polling
+            # without viewers. Collect result on next connection.
+            if self.task is not None and self.task.done():
+                self.task.result();self.task=None
+
+
 def requested_frames(params):
     """Legacy single minutes or up to three distinct workspace timeframes."""
     raw = params.get('frames')
@@ -116,6 +173,7 @@ def requested_frames(params):
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
     connections = 0
+    account=AccountFeed()
     app.state.v2_health_row = lambda: _health.health_row([h.health() for h in hubs.values()], time.time())
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
 
@@ -132,7 +190,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     timeframes={str(m): h.health() for m,h in hubs.items()})
 
     def paper_enabled():
-        return bool(execution_enabled() and getattr(app.state.visual, 'enabled', False)
+        return bool(execution_enabled() and getattr(getattr(app.state,'visual',None), 'enabled', False)
                     and not getattr(app.state.collector, 'demo', True))
 
     @app.get('/api/v2/paper/capability')
@@ -152,7 +210,14 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         except ValueError:
             raise HTTPException(400, 'Invalid JSON')
         try:
-            return await _exec.execute(app.state.visual, app.state.collector, data, paper_enabled())
+            account.command_busy+=1
+            account.invalidate()
+            try:
+                result=await _exec.execute(app.state.visual, app.state.collector, data, paper_enabled())
+            finally:
+                account.command_busy-=1
+                account.invalidate()
+            return dict(result,account_epoch=account.epoch)
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         except Exception:
@@ -164,6 +229,8 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         nonlocal connections
         try:
             frames = requested_frames(ws.query_params)
+            account_requested=ws.query_params.get('account','0')
+            if account_requested not in ('0','1'):raise ValueError('Invalid account selection')
         except ValueError:
             await ws.close(code=1008)
             return
@@ -171,6 +238,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
             await ws.close(code=1008)
             return
         connections += 1
+        if account_requested=='1':account.clients+=1
         active = [hubs[m] for m in frames]
         for hub in active:
             hub.clients += 1
@@ -197,6 +265,10 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     hub.sent_bytes += len(encoded)
                     hub.full_messages += int(msg['type'] == 'snapshot')
                     hub.patch_messages += int(msg['type'] == 'patch')
+                if account_requested=='1':
+                    owner=getattr(app.state,'visual',None)
+                    msg=account.sample(owner,app.state.collector.selected,paper_enabled())
+                    await asyncio.wait_for(ws.send_text(_delta.encode(msg).decode()),timeout=3)
                 try:
                     event = await asyncio.wait_for(ws.receive(), timeout=2)
                     if event['type'] == 'websocket.disconnect':
@@ -209,6 +281,9 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
             pass
         finally:
             connections -= 1
+            if account_requested=='1':
+                account.clients-=1
+                account.detach()
             for hub in active:
                 hub.clients -= 1
                 if not hub.clients:

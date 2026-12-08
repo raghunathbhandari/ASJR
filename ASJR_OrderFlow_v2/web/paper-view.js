@@ -30,9 +30,9 @@ const ASJRPaperView=(()=>{
  function risk(d,symbol,quantity=1){if(!d||!instruments[symbol])return null;const [step,multiplier]=instruments[symbol];if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
  if(typeof document==="undefined")return {match,pnl,risk,amount:ASJRTradeAmounts};
  function init(getMarket,getDraft,getStale,log,onChange){
-  const by=id=>document.getElementById(id);let state=null,controller=null,token=0,requestSymbol=null,timer=null,lastStatus=null,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
+  const by=id=>document.getElementById(id);let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
   const text=(id,v)=>{const e=by(id);if(e.textContent!==v)e.textContent=v;};
-  function invalidate(){token++;controller?.abort();controller=null;state=null;requestSymbol=null;received=0;by('paperArm').checked=false;paint();}
+  function invalidate(resetEpoch=false){state=null;requestSymbol=null;received=0;lastRevision=-1;if(resetEpoch){lastEpoch=-1;minEpoch=-1;}by('paperArm').checked=false;paint();}
   function paint(){
    const market=getMarket(),draft=getDraft(),valid=match(market,state),d=risk(draft,market?.symbol,draft?.quantity??1),p=valid?pnl(market,state):null;
    text("draftRisk",d?ASJRTradeAmounts.text(d.loss):"—");text("draftReward",d?ASJRTradeAmounts.text(d.reward):"—");text("draftRR",d?.rr!=null?"1 : "+d.rr.toFixed(2):"—");
@@ -65,11 +65,19 @@ const ASJRPaperView=(()=>{
   }
   function available(){return !!(capability&&by("paperArm").checked&&!busy&&!settingsBusy&&!historyBusy&&!uncertain&&Date.now()-received<=12000&&match(getMarket(),state));}
   function canOpen(){return available()&&!getStale()&&state.can_open&&!state.pending&&!state.uncertain;}
-  async function capabilityCheck(){
-   try{const r=await fetch("/api/v2/paper/capability",{cache:"no-store",signal:AbortSignal.timeout(8000)}),d=await r.json();capability=r.ok&&d.enabled===true&&d.mode==="PAPER"&&d.mes_quantity===1;}
-   catch{capability=false;}
+  function acceptAccount(m){
+   if(document.hidden||busy||!Number.isInteger(m.epoch)||!Number.isInteger(m.revision)||m.epoch<minEpoch||m.epoch<lastEpoch||m.symbol!==getMarket()?.symbol)return;
+   capability=m.capability===true;
    if(!capability)by("paperArm").checked=false;
-   text("paperCapability",capability?"Paper route available · manual confirmation required":"Execution disabled by server");paint();
+   text("paperCapability",capability?"Paper route available · manual confirmation required":"Execution disabled by server");
+   if(m.epoch>lastEpoch){lastEpoch=m.epoch;lastRevision=-1;}
+   if(!m.state||!Number.isFinite(m.age)||m.age<0||m.age>10){state=null;received=0;by("paperArm").checked=false;}
+   else if(m.revision>=lastRevision){
+    lastRevision=m.revision;state=m.state;received=Date.now()-m.age*1000;requestSymbol=m.symbol;
+    const summary=[state.connected,state.contract,state.uncertain,state.pending,state.orders?.length,state.position?.quantity].join("/");
+    if(summary!==lastStatus){lastStatus=summary;log("BROKER STATE",state.connected?"Paper state updated · "+(state.contract||m.symbol):"Paper connection unavailable");}
+   }
+   paint();onChange?.();
   }
   function message(v){text("paperActionStatus",v);log("PAPER ACTION",v);}
   async function send(payload,question){
@@ -78,18 +86,18 @@ const ASJRPaperView=(()=>{
    if(!confirm(question+"\nPAPER account only. Confirm?"))return false;
    if(!available()||state!==broker||getMarket()?.symbol!==market.symbol)return false;
    const request={...payload,symbol:market.symbol,conId:broker.conId,confirmed:true,request_id:crypto.randomUUID()};
-   busy=true;token++;controller?.abort();controller=null;paint();onChange?.();
+   busy=true;paint();onChange?.();
    message("Sending "+request.action+" · "+request.request_id);
    try{
     const r=await fetch("/api/v2/paper/order",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(60000)});
     const d=await r.json();log("API RESPONSE","HTTP "+r.status+" · "+(d.outcome||"No confirmed outcome"));
     if(!r.ok||!["acknowledged","pending"].includes(d.outcome))throw Error("No confirmed response");
-    state=d.state||null;received=Date.now();message(d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged");return true;
+    if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();message(d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged");return true;
    }catch(e){
     uncertain=true;state=null;received=0;by("paperArm").checked=false;
     message("Result not confirmed. Inspect IBKR and reconcile; no automatic resend. Further V2 actions locked for this page.");
     return false;
-   }finally{busy=false;paint();onChange?.();poll();}
+   }finally{busy=false;paint();onChange?.();}
   }
   function submit(d){
    if(!d||!canOpen()||d.symbol!==getMarket()?.symbol||d.contract!==getMarket()?.contract)return Promise.resolve(false);
@@ -116,24 +124,14 @@ const ASJRPaperView=(()=>{
   by("tradeSettings").onclick=async()=>{if(busy||dragging||settingsBusy||historyBusy)return;settings.showModal();lockSettings(true);text("settingsMessage","Loading existing V1 settings…");try{const d=await settingsRequest();for(const [id,k] of Object.entries(keys))by(id).checked=d[k];text("settingsMessage","Shared with V1. Existing orders are unchanged.");lockSettings(false);}catch(e){lockSettings(false);by("saveSettings").disabled=true;text("settingsMessage",String(e));}};
   by("closeSettings").onclick=by("cancelSettings").onclick=()=>{if(!settingsBusy)settings.close();};
   settings.addEventListener("cancel",e=>{if(settingsBusy)e.preventDefault();});
-  by("saveSettings").onclick=async()=>{if(busy||settingsBusy||!confirm("Save shared paper settings? These also apply to V1."))return;const d=Object.fromEntries(Object.entries(keys).map(([id,k])=>[k,by(id).checked]));lockSettings(true);try{const saved=await settingsRequest(d);if(Object.keys(d).some(k=>saved[k]!==d[k]))throw Error("Settings response not confirmed");log("SETTINGS","Shared paper settings saved");invalidate();settings.close();}catch(e){invalidate();text("settingsMessage","Result not confirmed. Reopen settings before retrying.");}finally{lockSettings(false);if(settings.open)by("saveSettings").disabled=true;poll();}};
+  by("saveSettings").onclick=async()=>{if(busy||settingsBusy||!confirm("Save shared paper settings? These also apply to V1."))return;const d=Object.fromEntries(Object.entries(keys).map(([id,k])=>[k,by(id).checked]));lockSettings(true);try{const saved=await settingsRequest(d);if(Object.keys(d).some(k=>saved[k]!==d[k]))throw Error("Settings response not confirmed");log("SETTINGS","Shared paper settings saved");invalidate();settings.close();}catch(e){invalidate();text("settingsMessage","Result not confirmed. Reopen settings before retrying.");}finally{lockSettings(false);if(settings.open)by("saveSettings").disabled=true;}};
   by("paperArm").onchange=()=>{if(by("paperArm").checked&&!confirm("Enable manual PAPER order actions for this workspace? Each action still requires confirmation."))by("paperArm").checked=false;paint();onChange?.();};
   by("clearPending").onclick=()=>{if(!getDraft()&&state?.can_clear&&Array.isArray(state.clear_ids))send({action:"clear_pending",expected_ids:state.clear_ids},"Clear all ASJR pending paper orders across supported tickers? No filled position will be closed.");};
-  by("paperRefresh").onclick=()=>{capabilityCheck();poll();};
-  capabilityCheck();
-  async function poll(){
-   const m=getMarket(),symbol=m?.symbol;if(document.hidden||!instruments[symbol]||controller||busy||dragging||settingsBusy||historyBusy)return;
-   if(!by("blotter").open&&document.body.classList.contains("hide-trade"))return;
-   if(requestSymbol!==symbol){state=null;requestSymbol=symbol;paint();}
-   const own=++token,ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),8000);controller=ctl;
-   try{const r=await fetch("/api/visual/state?symbol="+encodeURIComponent(symbol),{cache:"no-store",signal:ctl.signal});if(!r.ok)throw Error("Trading API "+r.status);const next=await r.json();if(own!==token||getMarket()?.symbol!==symbol)return;state=next;received=Date.now();const summary=[state.connected,state.contract,state.uncertain,state.pending,state.orders?.length,state.position?.quantity].join("/");if(summary!==lastStatus){lastStatus=summary;log("BROKER STATE",state.connected?"Paper state updated · "+(state.contract||symbol):"Paper connection unavailable");}paint();}
-   catch(e){if(own===token){state=null;received=0;by('paperArm').checked=false;paint();if(lastStatus!=="unavailable"){lastStatus="unavailable";log("BROKER STATE","Paper state unavailable · "+e.name);}}}
-   finally{clearTimeout(timeout);if(controller===ctl)controller=null;onChange?.();}
-  }
-  function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();if(symbol&&requestSymbol!==symbol)poll();}
-  timer=setInterval(poll,3000);by("blotter").addEventListener("toggle",poll);document.addEventListener("visibilitychange",()=>{if(document.hidden){invalidate();}else poll();});
-  window.addEventListener("pagehide",()=>{clearInterval(timer);invalidate();});window.addEventListener("pageshow",e=>{if(e.persisted){clearInterval(timer);timer=setInterval(poll,3000);poll();}});
-  return {update,invalidate,submit,canOpen,lines,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();if(!v)poll();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
+  by("paperRefresh").onclick=()=>{invalidate();message("Waiting for next shared account update");};
+  function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();}
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
+  window.addEventListener("pagehide",()=>invalidate());
+  return {update,invalidate,acceptAccount,submit,canOpen,lines,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
  }
  return {init,match,pnl,risk,amount:ASJRTradeAmounts};
 })();

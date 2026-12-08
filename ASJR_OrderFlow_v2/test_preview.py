@@ -2,7 +2,8 @@ import unittest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
-from preview import PreviewHub, origin_allowed, register_preview
+from preview import PreviewHub, AccountFeed, origin_allowed, register_preview
+import asyncio
 
 
 class FakeCollector:
@@ -74,5 +75,32 @@ class Tests(unittest.TestCase):
                 self.assertEqual(packet['timeframe'],15)
                 ws.send_text('submit')
                 with self.assertRaises(WebSocketDisconnect):ws.receive_json()
+
+class AccountTests(unittest.IsolatedAsyncioTestCase):
+    async def test_single_read_and_invalidation(self):
+        class Owner:
+            enabled=True
+            calls=0
+            async def get(self,symbol):
+                self.calls+=1
+                await asyncio.sleep(0)
+                return dict(connected=True,symbol=symbol,mode='PAPER')
+        owner=Owner();feed=AccountFeed()
+        self.assertIsNone(feed.sample(owner,'MES',True)['state'])
+        feed.sample(owner,'MES',True)
+        await feed.task
+        self.assertEqual(feed.sample(owner,'MES',True)['state']['symbol'],'MES')
+        self.assertEqual(owner.calls,1)
+        feed.invalidate()
+        feed.sample(owner,'MES',True)
+        feed.invalidate()
+        await feed.task
+        self.assertIsNone(feed.sample(owner,'MNQ',True)['state'])
+        await feed.task
+        self.assertEqual(feed.sample(owner,'MNQ',True)['state']['symbol'],'MNQ')
+    async def test_disabled_owner_does_not_connect(self):
+        feed=AccountFeed()
+        self.assertIsNone(feed.sample(None,'MES',True)['state'])
+        self.assertIsNone(feed.task)
 
 if __name__=='__main__':unittest.main()
