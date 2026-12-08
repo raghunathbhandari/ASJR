@@ -34,8 +34,14 @@ const ASJRPaperView=(()=>{
   const text=(id,v)=>{const e=by(id);if(e.textContent!==v)e.textContent=v;};
   function invalidate(resetEpoch=false){state=null;requestSymbol=null;received=0;lastRevision=-1;if(resetEpoch){lastEpoch=-1;minEpoch=-1;}by('paperArm').checked=false;paint();}
   function paint(){
-   const market=getMarket(),draft=getDraft(),valid=match(market,state),d=risk(draft,market?.symbol,draft?.quantity??1),p=valid?pnl(market,state):null;
-   text("draftRisk",d?ASJRTradeAmounts.text(d.loss):"—");text("draftReward",d?ASJRTradeAmounts.text(d.reward):"—");text("draftRR",d?.rr!=null?"1 : "+d.rr.toFixed(2):"—");
+   const market=getMarket(),draft=getDraft(),valid=match(market,state),p=valid?pnl(market,state):null;
+   const selected=valid?(state.orders||[]).filter(o=>o.conId===state.conId&&o.status!=="PendingCancel"):[],position=valid?state.position:null;
+   const entries=selected.filter(o=>o.role==="ENTRY"),stops=selected.filter(o=>o.role==="SL"),targets=selected.filter(o=>o.role==="TP"),entry=entries.length===1?entries[0]:null;
+   const base=position||entry,ambiguous=entries.length>1||stops.length>1||targets.length>1||(position&&entry);
+   const brokerValues=base&&!ambiguous?{side:base.side,quantity:Math.abs(base.quantity),entry:base.entry??base.price,sl:stops.length===1?stops[0].price:null,tp:targets.length===1?targets[0].price:null}:null;
+   const values=draft||brokerValues,d=risk(values,market?.symbol,values?.quantity??1);
+   if(!draft)for(const k of ["entry","sl","tp"]){const input=by(k);input.disabled=true;input.value=Number.isFinite(brokerValues?.[k])?brokerValues[k].toFixed(2):"";}
+   text("draftRisk",d?ASJRTradeAmounts.riskText(d.loss,ASJRTradeAmounts.points(values.side,values.entry,values.sl)):"—");text("draftReward",d?ASJRTradeAmounts.riskText(d.reward,ASJRTradeAmounts.points(values.side,values.entry,values.tp)):"—");text("draftRR",d?.rr!=null?"1 : "+d.rr.toFixed(2):"—");
    const instrument=instruments[market?.symbol];text("instrumentMeta",instrument?"Tick "+instrument[0]+" · multiplier "+instrument[1]:"—");
    text("brokerStatus",!state?"Paper state unavailable":!valid?(state.message||"Broker or contract not confirmed"):(state.message||"Paper connected")+(state.uncertain?" · unresolved request":""));
    text("paperPnl",p?ASJRTradeAmounts.text(p.dollars)+" · "+p.points.toFixed(2)+" pts"+(getStale()?" · stale mark":""):valid&&!state.position?"Flat":"—");
