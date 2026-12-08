@@ -19,7 +19,7 @@ const ASJRTradeAmounts=(()=>{
   if(v===null||p===null||!Number.isFinite(v)||!Number.isFinite(p))return "—";
   return text(v)+" ("+(p>0?"+":p<0?"−":"")+Math.abs(p).toFixed(2)+" pts)";
  }
- function color(v){return v>0?"var(--asjr-trade-positive, #39ff88)":v<0?"var(--asjr-trade-negative, #ff476f)":"#c4cbd1";}
+ function color(v){return v>0?"var(--pos)":v<0?"var(--neg)":"var(--text)";}
  return {amount,text,color,points,riskText};
 })();
 
@@ -127,9 +127,9 @@ const ASJRPaperView=(()=>{
     let a=null,prefix="";
     if(o.role==="ENTRY"){a=ASJRTradeAmounts.amount(o.side,o.price,mark,o.quantity,multiplier);prefix="Est. ";}
     else if(o.role==="TP"||o.role==="SL"){const base=p?.conId===state.conId?p:!p&&parent&&o.owned?parent:null;if(base&&base.side!==o.side)a=ASJRTradeAmounts.amount(base.side,base.entry??base.price,o.price,Math.min(Math.abs(base.quantity),o.quantity),multiplier);}
-    return {...identity,key:"order:"+o.id,id:o.id,price:o.price,role:o.role,quantity:o.quantity,status:o.status,amount:a===null?"":prefix+ASJRTradeAmounts.text(a)+(o.role==="ENTRY"&&getStale()?" stale":""),editable:!!(manage&&o.owned&&o.editable),removable:!!(manage&&o.owned&&o.cancellable)};
+    return {...identity,key:"order:"+o.id,id:o.id,price:o.price,role:o.role,quantity:o.quantity,status:o.status,pnlValue:a,amount:a===null?"":prefix+ASJRTradeAmounts.text(a)+(o.role==="ENTRY"&&getStale()?" stale":""),editable:!!(manage&&o.owned&&o.editable),removable:!!(manage&&o.owned&&o.cancellable)};
    });
-   if(p?.conId===state.conId){const a=pnl(market,state);out.push({...identity,key:"position:"+p.conId,price:p.entry,role:"POSITION",quantity:Math.abs(p.quantity),signedQuantity:p.quantity,status:"Broker position",amount:a?ASJRTradeAmounts.text(a.dollars)+(getStale()?" stale":""):"",editable:false,removable:!!manage});}return out;}
+   if(p?.conId===state.conId){const a=pnl(market,state);out.push({...identity,key:"position:"+p.conId,price:p.entry,role:"POSITION",quantity:Math.abs(p.quantity),signedQuantity:p.quantity,status:"Broker position",pnlValue:a?.dollars??null,amount:a?ASJRTradeAmounts.text(a.dollars)+(getStale()?" stale":""):"",editable:false,removable:!!manage});}return out;}
   function amendLine(r,price){if(!available()||getDraft()||r.symbol!==getMarket()?.symbol||r.conId!==state?.conId)return;const o=state.orders.find(x=>x.id===r.id&&x.conId===r.conId&&x.price===r.price&&x.quantity===r.quantity&&x.role===r.role);if(o)return modify(o,price);}
   function removeLine(r){if(!available()||getDraft()||r.symbol!==getMarket()?.symbol||r.conId!==state?.conId)return;if(r.role==="POSITION"){const p=state.position;if(p?.quantity===r.signedQuantity&&p.entry===r.price)return closePosition(p);}else{const o=state.orders.find(x=>x.id===r.id&&x.conId===r.conId&&x.role===r.role&&x.price===r.price&&x.quantity===r.quantity);if(o)return cancelOrder(o);}}
   function setDragging(v){dragging=!!v;if(!v)onChange?.();}

@@ -61,3 +61,6 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 .draft-order-line[data-active=true]{z-index:10}
 
 #ticketOrderLog{max-height:250px;overflow:auto;overflow-wrap:anywhere;font-size:10px;font-variant-numeric:tabular-nums}#ticketOrderLog p{padding:4px 0;margin:0;border-bottom:1px solid var(--border)}#ticketOrderLog .ticket-log-empty{opacity:.65}#ticketOrderLog [data-result=ack]{color:var(--pos)}#ticketOrderLog [data-result=blocked],#ticketOrderLog [data-result=uncertain]{color:var(--neg)}
+
+/* Broker labels use the selected chart theme, not a shared green outline. */
+.working-order-line{--order-color:var(--text)}.working-order-line[data-role=TP]{--order-color:var(--pos)}.working-order-line[data-role=SL]{--order-color:var(--neg)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=positive]{--order-color:var(--pos)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=negative]{--order-color:var(--neg)}.working-order-line button{border-color:var(--order-color);color:var(--order-color);background:var(--panel)}.working-order-line button:disabled{opacity:1}

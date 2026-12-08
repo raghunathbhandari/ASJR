@@ -25,7 +25,7 @@ const ASJROrderHandles=(()=>{
      handle.onpointercancel=()=>cancel();handle.onlostpointercapture=()=>cancel();
      remove.onclick=()=>{if(!drag&&node.row.removable)adapter.removeLine(node.row);};
     }
-    node.row=row;const y=scale?.y(row.price);
+    node.row=row;node.line.dataset.role=row.role;node.line.dataset.pnl=row.pnlValue>0?'positive':row.pnlValue<0?'negative':'flat';const y=scale?.y(row.price);
     node.line.style.display=Number.isFinite(y)&&y>=5&&y<=scale.floor-5?"flex":"none";
     if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=row.role+" "+row.quantity+" · "+row.price.toFixed(2)+(row.amount?" | "+row.amount:"");}
     node.line.style.width=Math.max(0,scale?.axis||0)+"px";node.handle.disabled=!row.editable;node.remove.hidden=!row.removable;node.remove.disabled=!!drag;node.remove.setAttribute("aria-label",row.role==="POSITION"?"Close position":"Cancel "+row.role);
