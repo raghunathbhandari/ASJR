@@ -39,3 +39,18 @@ Ctrl+F5; verify exact V2 version, SHA, health and requested manual features. Rec
 
 ## Current candidate
 V2.0.9, application SHA 0bc5bcb2fbcb01981e201ebd5a51b16bf741b45d, CI 48121796559 SUCCESS. At this documentation update main remains V2.0.8 ef5975a49c7202d426492b23af0141cf8ef23850. V2.0.9 promotion and actual deployment not confirmed. No code or importer change in this runbook.
+
+## Fast UI test release — operator decision, 8 December 2026 UK
+For UI-only changes use the dedicated `ASJR_OrderFlow_v2/release_ui.sh` route. No broker/health/backfill/backup/baseline prompt or BOT/Gateway restart for UI-only releases; no runtime marker modification. Git ancestry, exact approved main SHA, allowed path scope, clean app source and disabled V2 paper execution are the only protective guards. V2 static HTML/JS/CSS are read directly from disk by existing server.py/preview.py; browser Ctrl+F5 loads new UI. Close/finish any unsent drafts before refresh. /api/v2/version is the startup backend identity and may retain the previous version; UI header is the frontend identity. If deployed HEAD has backend changes relative to candidate, use original guarded backend procedure, never bypass. Separate shared-import/paper gates unchanged. For this UI test, V2.0.9 exact candidate 0bc5bcb2fbcb01981e201ebd5a51b16bf741b45d passed CI 48121796559; V2.0.8 main-to-candidate diff is UI/docs/browser-test/version only. Release tooling/docs only, no new application version. No VPS execution tested here.
+
+### Standard fast UI update/release command (replaces steps 1–3 for UI-only changes)
+AI verifies the diff is UI-only, successful CI on the exact application candidate, and promotes that SHA to main on the operator's UI-release request. SSH uses one command; no separate --check or APPLY confirmation:
+
+```bash
+cd /root/trading/ASJR &&
+git fetch origin develop/orderflow-v2 &&
+git show origin/develop/orderflow-v2:ASJR_OrderFlow_v2/release_ui.sh > /tmp/asjr-release-ui.sh &&
+bash /tmp/asjr-release-ui.sh APPROVED_SHA
+```
+
+Only substitute the full approved SHA each time. Ctrl+F5; verify frontend header and feedback. The original guarded apply remains for backend/importer/execution changes. The new script itself is deployment tooling, not an application version.
