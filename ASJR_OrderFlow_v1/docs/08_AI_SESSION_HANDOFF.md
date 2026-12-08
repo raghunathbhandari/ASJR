@@ -417,3 +417,6 @@ Operator asks only necessary improvements. Selected: hover/focus working label t
 
 ## V2.0.15 — lighter supporting charts (8 December 2026 UK)
 Operator requests removing volume profile graphics (both sides) and bottom delta bars from both Candlestick and VWAP supporting charts. Explicit per-panel options disable these rendering paths and reclaim reserved profile lane and delta-strip space on both subcharts; main Footprint chart unchanged. Preserve market/reference price levels, VWAP, chart modes, candle readouts and VP review functionality; underlying shared stream, calculations, broker and data unchanged. Rendering-only optimization; no measured server or network improvement claimed. CI paused; manual visual review pending.
+
+## V2.0.16 — independent subchart reference lines toggle (8 December 2026 UK)
+Operator requests a true/false option beside the timeframe selector on both supporting charts. Each has an independent Lines ON/OFF button, default ON, stored with existing local preferences. OFF removes native reference price lines, axis tags and overlay reference labels (POC/VAH/VAL/PDH/PDL/etc.) only on that panel. Current market price and VWAP series remain visible; main chart unchanged, existing global market-label setting retained. No data, broker, or server changes. CI paused by operator; visual review pending.

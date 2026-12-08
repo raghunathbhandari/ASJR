@@ -67,3 +67,5 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 
 /* Pending is a distinct state; preserve the selected theme for normal P&L. */
 :root{--order-pending:#d1b879}body[data-theme=light]{--order-pending:#8b6418}.working-order-line[data-pending=true]{--order-color:var(--order-pending)}.working-order-line button:disabled{pointer-events:auto;cursor:default}#paperRows tr[data-pending=true]{color:var(--order-pending)}
+
+.chart-heading [data-panel-lines][aria-pressed=true]{color:var(--pos);border-color:var(--pos)}.chart-heading [data-panel-lines][aria-pressed=false]{opacity:.75}
