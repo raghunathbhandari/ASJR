@@ -1,0 +1,12 @@
+"use strict";
+const assert=require("node:assert/strict");
+global.ASJRChartCore=require("./web/chart-core.js");
+const {visibleBars}=require("./web/chart-panel.js");
+const bars=Array.from({length:10000},(_,i)=>i);
+assert.equal(visibleBars(bars,null),bars);
+assert.deepEqual(visibleBars(bars,{from:100,to:110}),bars.slice(98,113));
+assert.deepEqual(visibleBars(bars,{from:-20,to:2}),bars.slice(0,5));
+assert.deepEqual(visibleBars(bars,{from:9998,to:10010}),bars.slice(9996));
+assert.deepEqual(visibleBars(bars,{from:10010,to:10020}),[]);
+assert.equal(visibleBars(bars,{from:NaN,to:1}),bars);
+console.log("6 visible-overlay assertions passed");

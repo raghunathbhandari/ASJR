@@ -18,6 +18,12 @@ function groupRows(rows,step,base,profile=false){
 }
 
 function validBars(bars){return (bars||[]).filter(b=>[b.time,b.open,b.high,b.low,b.close].every(num));}
+// Keep complete chart history; only paint overlay rows near the visible logical range.
+function visibleBars(bars,range){
+ if(!range||!num(range.from)||!num(range.to)||range.from>range.to)return bars;
+ const start=Math.max(0,Math.floor(range.from)-2),end=Math.min(bars.length,Math.ceil(range.to)+3);
+ return end<=start?[]:bars.slice(start,end);
+}
 function sameOHLC(a,b){return !!a&&!!b&&["time","open","high","low","close"].every(k=>a[k]===b[k]);}
 function seriesChange(before,after){
  if(!before.length||after.length<before.length)return "reset";
@@ -46,7 +52,7 @@ function create(host,overlay,options={}){
  function update(s,settings={}){
   const previous=latest;latest=s;lastSettings=settings;transportStale=!!settings.stale;draft=settings.draft||null;brokerLines=settings.brokerLines||[];labelsVisible=settings.labelsVisible!==false;
   const key=[s.symbol,s.contract,s.day,s.timeframe,chartMode,renkoBrick].join("/"),changed=key!==identity;
-  if(previous!==s||changed){
+  if(previous?.bars!==s.bars||changed||(chartMode==='renko'&&previous!==s)){
    const real=validBars(s.bars);displayBars=chartMode==="renko"?core.modes.renko(real,s.timeframe*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):real;
    const data=displayBars.map(({time,open,high,low,close})=>({time,open,high,low,close}));
    if(changed){identity=key;picked=null;series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?.25:.01}});}
@@ -67,7 +73,7 @@ function create(host,overlay,options={}){
   const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=chartMode==="renko"?bottom:bottom-28;if(right<60||floor<40)return;
   ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+latest.timeframe+"m",right/2,floor/2,right*.78);ctx.restore();
   legend.row=legend.mode=legend.delta=legend.bubbles="";
- const bars=displayBars,mark=bars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
+ const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode="Completed source closes only";legend.delta="No per-brick delta";}return;}
  const y0=series.priceToCoordinate(mark),y1=series.priceToCoordinate(mark+base/100);
  const pix=y0==null||y1==null?0:Math.abs(y1-y0);
@@ -168,6 +174,6 @@ function create(host,overlay,options={}){
  }
  return {update,clear,fit,setMode,setPalette,select,schedule,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
-return {create,seriesChange,validBars};
+return {create,seriesChange,validBars,visibleBars};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartPanel;
