@@ -6,6 +6,22 @@ from unittest.mock import patch
 import incident_report as r
 
 class ReportTest(unittest.TestCase):
+    def test_shared_hold_fences_manual_and_history_download(self):
+        from december_ohlcv import shared_fenced as seed_fenced
+        from history import shared_fenced as download_fenced
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for check in (seed_fenced,download_fenced):
+                self.assertFalse(check(root))
+            for name in ('enable_shared_import_v2','shared_import_pilot_approval.json',
+                         'shared_import_port_hold','shared_live_writer_unclean',
+                         'shared_import_coverage_hold.json'):
+                marker=root/name
+                marker.touch()
+                for check in (seed_fenced,download_fenced):
+                    self.assertTrue(check(root),name)
+                marker.unlink()
+
     @patch("incident_report.gh")
     def test_public_refused(self,gh):
         gh.return_value={"private":False,"visibility":"public","full_name":"owner/reports","default_branch":"main"}
