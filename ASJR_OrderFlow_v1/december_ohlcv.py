@@ -185,7 +185,7 @@ class DecemberCandles:
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
 def shared_fenced(runtime):
-    return any((Path(runtime)/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean'))
+    return any((Path(runtime)/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean','shared_import_coverage_hold.json'))
 
 async def manual_import():
     if shared_fenced(RUNTIME):raise SystemExit('Shared importer ownership or hold; legacy seed refused')

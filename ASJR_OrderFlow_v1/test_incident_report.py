@@ -18,6 +18,8 @@ class ReportTest(unittest.TestCase):
     def test_safe_projection(self):
         self.assertEqual(r.evidence("Non-loopback bind; IBKR Java PID 123"),"Non-loopback bind; IBKR Java")
         self.assertEqual(r.evidence("password=abc"),"Detail retained locally")
+        self.assertEqual(r.evidence("Interrupted capture; coverage review required"),"Interrupted capture; coverage review required")
+        self.assertEqual(r.evidence("Interrupted capture; coverage review required: private detail"),"Detail retained locally")
         self.assertEqual(r.evidence("Recent codes: 2104,2172"),"Recent codes: 2104,2172")
     def test_stage_transitions(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(r,"LATEST",Path(tmp)/"latest.json"):

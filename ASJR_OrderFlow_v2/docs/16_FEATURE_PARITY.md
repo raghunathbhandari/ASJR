@@ -22,3 +22,6 @@ Basis: reviewed V2 d75b287, V1 Institutional/VisualTrading sources, approved doc
 | Release | isolated branch, private runtime marker disabled | final CI, baseline, live read-only candidate, safe flat/reconciled paper pilot, explicit promotion |
 
 No waiver of plan gaps, no full parity certification. Actual live VPS access unavailable in this session; no deploy or orders. Do not treat offline tests as production readiness.
+
+## G4 verification update — 8 December 2026 UK
+G3 integrated offline gate passed at ae0e8c6 ([CI 48050644186](https://github.com/raghunathbhandari/ASJR/actions/runs/48050644186)), including shared ASGI HTTP/WebSocket fixture. G4 extends coverage fences; CI pending. Existing parity table remaining gates still apply: older-page loading, ORH/ORL producer verification, optional linked crosshair decision, numerical/visual/live parity, actual VPS metrics, broker acknowledgement and rollback/paper gates. No full parity certification or production release.

@@ -52,9 +52,12 @@ def setup(db):
                        (day.isoformat(),seg,kind,start,stop,start,"PENDING"))
     db.commit()
 
+def shared_fenced(runtime):
+    return any((Path(runtime)/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean','shared_import_coverage_hold.json'))
+
 def download():
     live=RUNTIME.parent/'live'
-    if any((live/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean')):
+    if shared_fenced(live):
         raise SystemExit('Shared importer ownership or hold; legacy history download refused')
     from ib_insync import IB, Stock
     logging.disable(logging.CRITICAL)
@@ -78,6 +81,9 @@ def download():
                 log("NO PENDING PAGES; inspect per-stream status")
                 break
             for day,seg,kind,start,stop,cursor in jobs:
+                if shared_fenced(live):
+                    log('STOP shared importer ownership or hold')
+                    return 1
                 if cursor >= stop:
                     db.execute("UPDATE jobs SET state='BOUNDARY_REACHED' WHERE day=? AND segment=? AND kind=?",(day,seg,kind))
                     db.commit()

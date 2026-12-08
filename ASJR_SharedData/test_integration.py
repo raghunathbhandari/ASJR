@@ -6,7 +6,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from .integration import make_fixture_app,preflight
 from .collector import Collector
-from .december_ohlcv import HISTORY_LOCK
+from .december_ohlcv import HISTORY_LOCK,manual_allowed
+from .health import COVERAGE_HOLD
 
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
@@ -35,6 +36,16 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse((self.runtime/"shared_live_writer_unclean").exists())
     def test_reject_non_demo_runtime(self):
         with self.assertRaises(ValueError):make_fixture_app(self.watch,self.root)
+    def test_coverage_hold_blocks_fixture_and_manual(self):
+        self.assertTrue(manual_allowed(self.runtime))
+        (self.runtime/COVERAGE_HOLD).touch()
+        self.assertFalse(manual_allowed(self.runtime))
+        with self.assertRaises(ValueError):
+            make_fixture_app(self.watch,self.runtime)
+        (self.runtime/COVERAGE_HOLD).unlink()
+        (self.runtime/"shared_import_pilot_approval.json").touch()
+        self.assertFalse(manual_allowed(self.runtime))
+
     def test_missing_evidence_blocks(self):
         result=preflight(self.runtime,{})
         self.assertEqual(result["status"],"BLOCKED")
@@ -48,7 +59,12 @@ class IntegrationTests(unittest.TestCase):
         result=preflight(self.runtime,evidence,now=700)
         self.assertEqual(result["status"],"REVIEW_READY")
         self.assertFalse(result["activation_supported"])
-        (self.runtime/"shared_live_writer_unclean").touch()
-        self.assertEqual(preflight(self.runtime,evidence,now=700)["status"],"BLOCKED")
+        for name in ("shared_live_writer_unclean",COVERAGE_HOLD):
+            marker=self.runtime/name
+            marker.touch()
+            result=preflight(self.runtime,evidence,now=700)
+            self.assertEqual(result["status"],"BLOCKED")
+            self.assertTrue(any(name in item for item in result["blockers"]))
+            marker.unlink()
 
 if __name__=="__main__":unittest.main()

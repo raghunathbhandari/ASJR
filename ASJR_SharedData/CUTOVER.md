@@ -11,3 +11,5 @@ NOT approved to execute. No activation markers or approval files created.
 Remaining: no production-tested cutover/rollback; unresolved B2b repair application, legacy probe fencing and live gates remain mandatory. All times UK in reports; manifest uses epoch seconds.
 
 G3: shared_import_coverage_hold.json is an additional safety hold. Capture may continue but charts and health are unverified. Never clear automatically or rollback around it; review affected stream/minute intervals. BOT retains watchdog_hold during read-only pilot. No cutover performed.
+
+G4: coverage hold also fences legacy/manual downloads, candidate manual seed, demo fixture and read-only preflight. Legacy downloader checks before each page but an in-flight request can still finish; require verified stop of all legacy owners and 600s historical handoff before pilot. G3 offline CI passed; G4 CI pending. No cutover authorization.

@@ -7,6 +7,22 @@ from december_ohlcv import DecemberCandles, windows, floor_for, MARKER
 from referencefill import clock
 
 class DecemberPolicyTest(unittest.TestCase):
+    def test_shared_hold_fences_manual_and_history_download(self):
+        from december_ohlcv import shared_fenced as seed_fenced
+        from history import shared_fenced as download_fenced
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for check in (seed_fenced,download_fenced):
+                self.assertFalse(check(root))
+            for name in ('enable_shared_import_v2','shared_import_pilot_approval.json',
+                         'shared_import_port_hold','shared_live_writer_unclean',
+                         'shared_import_coverage_hold.json'):
+                marker=root/name
+                marker.touch()
+                for check in (seed_fenced,download_fenced):
+                    self.assertTrue(check(root),name)
+                marker.unlink()
+
     def test_dates_and_types(self):
         sessions=[(d,clock(d,9,30),clock(d,16)) for d in ("2026-11-30","2026-12-01","2026-12-04","2026-12-07")]
         self.assertEqual({j[2] for j in windows("COHR",sessions)},{"2026-12-01","2026-12-04"})

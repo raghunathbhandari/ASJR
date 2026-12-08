@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 11:29 UK.  
+**Last updated:** 8 December 2026 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** b9a6b1ed997a824320df7480ffe0c3f995e8fb14  
+**Last verified implementation commit:** ae0e8c6d451fd4b249a26674d2f92d675be1e5eb  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** G3 — fail-closed coverage and startup audit coded; integrated CI pending. No production approval.
+**Current phase:** G4 — remaining coverage fences and incident evidence coded; G3 integrated CI passed, G4 CI pending. No production approval.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -44,11 +44,12 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | F2 | Read-only replacement projection, candidate manual hold, history connectivity, callback contention fixture | All F2 cases passed in G2 run |
 | G1 | Actual ASGI demo integration and read-only cutover checklist | WebSocket fixture host mismatch correction pending CI |
 | G2 | Read-only startup selection, ownership lock, watchdog/legacy fencing and cutover guide | Startup fixtures passed; full CI blocked by ASGI test |
-| G3 | Coverage fail-closed hold, probe/recovery fences, cleanup and fixture correction | Coded; CI pending |
+| G3 | Coverage fail-closed hold, probe/recovery fences, cleanup and fixture correction | Integrated CI passed |
+| G4 | Remaining coverage fences, preflight and incident allowlist | Coded; CI pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify G3 CI and fix failures. Extend new coverage fence to legacy manual/download and read-only preflight, add incident evidence allowlist. Confirm actual shared owner V1 HTTP and V2 WebSocket fixture, audit V2 parity. Coverage hold is fail-closed, not automatic repair; reviewed recovery still needed. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
+Verify G4 CI and fix failures. G3 integrated offline gate passed. Audit and resolve remaining V2 feature parity and coverage repair gaps. Coverage hold is fail-closed, not automatic repair; reviewed recovery still needed. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -96,3 +97,6 @@ G1 CI 48049200723: 118 candidate cases, one error in actual ASGI test due to eve
 
 ## Phase G3 — safety audit / fail-closed coverage (8 Dec 2026, 11:29 UK)
 G2 CI 48049853198: 123 shared cases, one ASGI WebSocket denial; all repair/startup tests passed. Likely cause TestClient relative WebSocket URL using testserver host despite HTTP base_url localhost; fixture now uses absolute ws://localhost with matching Origin. No production origin relaxation. Synthetic callback p95 0.0048ms; persistence p95 9.56ms, 8,000 replay records exact five frames. Added persistent private coverage hold for active non-demo capture interruption. Capture may continue for review but snapshots explicitly COVERAGE UNVERIFIED, health FAIL, startup/rollback blocked, no automatic marker clearance. Conservative policy may flag maintenance interruptions; operator-reviewed replacement remains required, no automatic partial-minute repair. Existing legacy probe and direct recovery startup paths fenced; BOT preserves watchdog hold during shared pilot and refuses fresh startup with safety hold. Existing server cleanup closes owners even when task raises. Two additional hold tests, CI pending. V1 importer algorithm unchanged; integration wiring changes on development branch only. Remaining: extend coverage fence to legacy manual/download and read-only preflight, incident publisher evidence allowlist; verify CI and full V2 parity; actual VPS/broker/Discord/rollback and paper gates not run. No production deployment, marker change or orders. Development revert only.
+
+## Phase G4 — release-readiness safety fence (8 December 2026 UK)
+Verified G3 commit ae0e8c6 via [CI 48050644186](https://github.com/raghunathbhandari/ASJR/actions/runs/48050644186): completed success, integrated offline regression job and gate passed, including the corrected ASGI fixture. Exact individual counts were not retrieved. Development-only changes: extend persistent coverage-hold fence to legacy December manual seed, legacy history downloader (before connection and each page), candidate manual seed (also approval marker), isolated demo and read-only preflight. Add exact sanitized incident evidence allowlist and regression assertions for both legacy helpers, candidate manual/demo and preflight, and incident redaction. No change to V1 import algorithm, production main or deployed runtime. An already-running legacy process/in-flight request is not forcibly stopped; verified exclusive stop and 600s historical handoff are still required. No automatic partial-minute replacement, hold clearance, broker requests, orders, activation or deployment. G4 CI pending; run full offline gate bash ASJR_OrderFlow_v2/validate_release.sh. Review docs/16_FEATURE_PARITY.md: offline gate is not certification of full feature parity. Actual VPS feed/performance, Discord, paper execution, rollback rehearsal and operator-reviewed recovery remain mandatory. Next: verify G4 CI; resolve outstanding parity and coverage-repair gaps before any approved read-only pilot. Rollback: revert development commit only.

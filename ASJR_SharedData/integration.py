@@ -9,7 +9,7 @@ import asyncio
 import sys
 import time
 from .collector import Collector
-from .health import ENABLE,PORT_HOLD,UNCLEAN,row
+from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,row
 from .december_ohlcv import HISTORY_LOCK
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -22,7 +22,7 @@ def make_fixture_app(watchlist,runtime):
     if root.name!="demo":
         raise ValueError("Candidate fixture requires a separate demo runtime")
     if not root.is_dir():raise ValueError("Create isolated demo directory first")
-    if (root/PORT_HOLD).exists() or (root/UNCLEAN).exists():
+    if any((root/name).exists() for name in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD)):
         raise ValueError("Fixture runtime safety hold")
     if str(V1) not in sys.path:sys.path.insert(0,str(V1))
     spec=spec_from_file_location("_asjr_shared_fixture_server",V1/"server.py")
@@ -54,7 +54,7 @@ def preflight(runtime,observed,now=None):
     now=time.time() if now is None else now
     blockers=[]
     if not root.is_dir() or not (root/"ticks.sqlite").is_file():blockers.append("Existing runtime/database not verified")
-    for name in (PORT_HOLD,UNCLEAN,"enable_mckv2_paper_execution"):
+    for name in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD,"enable_mckv2_paper_execution"):
         if (root/name).exists():blockers.append("Runtime safety/activation marker present: "+name)
     if (root/ENABLE).exists():blockers.append("Shared importer activation marker already present")
     required={

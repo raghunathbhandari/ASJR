@@ -185,8 +185,8 @@ class DecemberCandles:
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
 def manual_allowed(runtime):
-    from .health import ENABLE,PORT_HOLD,UNCLEAN
-    return not any((Path(runtime)/name).exists() for name in (ENABLE,PORT_HOLD,UNCLEAN))
+    from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD
+    return not any((Path(runtime)/name).exists() for name in (ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,'shared_import_pilot_approval.json'))
 
 async def manual_import():
     if not manual_allowed(RUNTIME):raise SystemExit('Shared import ownership or safety hold: manual seed disabled')
