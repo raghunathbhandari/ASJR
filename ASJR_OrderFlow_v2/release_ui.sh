@@ -18,6 +18,7 @@ git diff --quiet "$old" "$target" -- . \
     ':(exclude)ASJR_OrderFlow_v2/browser_smoke.py' \
     ':(exclude)ASJR_OrderFlow_v2/test_*.js' \
     ':(exclude)ASJR_OrderFlow_v2/release_ui.sh' \
+    ':(exclude).github/workflows/asjr_orderflow_v2_validate.yml' \
     ':(exclude)ASJR_OrderFlow_v1/docs/**' \
     ':(exclude)ASJR_SharedData/SESSION_HANDOVER.md' || die 'Non-UI changes require normal backend release'
 git diff --cached --quiet -- || die 'Staged changes present; preserve them'

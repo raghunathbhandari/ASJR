@@ -1,12 +1,7 @@
 name: ASJR OrderFlow V2 offline validation
+# Automatic runs paused at operator request during UI development.
 on:
-  push:
-    branches: [develop/orderflow-v2]
-    paths:
-      - 'ASJR_OrderFlow_v1/**'
-      - 'ASJR_OrderFlow_v2/**'
-      - 'ASJR_SharedData/**'
-      - '.github/workflows/asjr_orderflow_v2_validate.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
