@@ -426,3 +426,6 @@ Operator requests removing entire duplicate bottom order/position/history panel,
 
 ## V2.0.18 — icon-and-text workspace menu (8 December 2026 UK)
 Operator requests removing textbox-looking navigation/action buttons. Menu actions and page links now use compact inline SVG icons and plain text rows, theme-coloured hover/focus, disabled state, and grouped headings; checkboxes, selectors and numeric input remain real controls. Existing action IDs, links and handlers preserved. No additional JS library, network request, backend, order or data change. CI paused; manual visual review pending.
+
+## V2.0.19 — stable main chart OHLC readout (8 December 2026 UK)
+Operator reports main chart flicker from OHLC detail row wrapping/resizing and requests distinct label/value colours. Main detail row fixed at 26px, no wrap; horizontal overflow can scroll without adding height, navigation remains visible. Static OHLC/flow pair nodes updated only when needed; neutral labels muted, values stronger, close/change/delta use selected theme sign colours. Subchart readouts unchanged. No data, broker or server changes. CI paused; manual chart flicker review pending. No claim that other resize causes are eliminated.

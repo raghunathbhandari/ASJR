@@ -20,7 +20,7 @@ tfButtons();
 let state=null, stale=true, pending=false, ws=null, timer=null, delay=1000, closed=false, lastMessage=0;
 function dirty(){if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;render();});}}
 function status(text){if($('status').textContent!==text){$('status').textContent=text;ASJRLogs.log('FEED',text);}}
-function restartFeed(){historyPending=false;stale=true;state=null;frameStates.clear();frameWaiting.clear();lastVWAPState=null;vwapPoints=[];resetSelection();workspaceTools?.refreshReview();paperView?.invalidate();$('ticker').disabled=true;$('buyDraft').disabled=$('sellDraft').disabled=$('okDraft').disabled=true;for(const id of chartIds){panels[id]?.clear();$(id+'Tf').textContent=tfName(panelTf[id])+' · waiting';$(id+'Readout').querySelector('.bar-info').textContent='Waiting for data';$(id+'Readout').querySelector('.ohlc').textContent='O — H — L — C —';$(id+'Readout').querySelector('.flow-info').textContent='Δ —';}rows('quoteRows',[]);rows('tape',[]);$('quoteState').textContent='Waiting';$('coverage').textContent='Waiting for matching market data';$('instrument').textContent='Awaiting feed';$('lastPrice').textContent='Last —';clearTimeout(timer);const previous=ws;ws=null;previous?.close();delay=1000;connect();}
+function restartFeed(){historyPending=false;stale=true;state=null;frameStates.clear();frameWaiting.clear();lastVWAPState=null;vwapPoints=[];resetSelection();workspaceTools?.refreshReview();paperView?.invalidate();$('ticker').disabled=true;$('buyDraft').disabled=$('sellDraft').disabled=$('okDraft').disabled=true;for(const id of chartIds){panels[id]?.clear();$(id+'Tf').textContent=tfName(panelTf[id])+' · waiting';candleReadout(id,[]);$(id+'Readout').querySelector('.bar-info').textContent='Waiting for data';}rows('quoteRows',[]);rows('tape',[]);$('quoteState').textContent='Waiting';$('coverage').textContent='Waiting for matching market data';$('instrument').textContent='Awaiting feed';$('lastPrice').textContent='Last —';clearTimeout(timer);const previous=ws;ws=null;previous?.close();delay=1000;connect();}
 function historyButtons(){const states=chartIds.map(panelState).filter(Boolean),known=states.filter(s=>Number.isInteger(s.history_total));const more=known.some(s=>s.history_shown<s.history_total&&!s.history_byte_limited);$('loadHistory').disabled=historyPending||!more||historyLimit>=10000||!!draft||!!paperView?.busy;$('resetHistory').disabled=historyPending||historyLimit===500||!!draft||!!paperView?.busy;$('historyWindow').textContent=known.length?known.map(s=>tfName(s.timeframe)+': '+s.history_shown+'/'+s.history_total+(s.history_byte_limited?' (byte limit)':'')).filter((v,i,a)=>a.indexOf(v)===i).join(' · '):'Waiting for chart history';}
 function changeHistory(value){if(selecting||draft||paperView?.busy||historyPending)return;const next=Math.max(500,Math.min(10000,value));if(next===historyLimit)return;
  if(next<historyLimit){historyLimit=next;restartFeed();historyButtons();return;}
@@ -78,7 +78,26 @@ $('okDraft').onclick=async()=>{ASJRLogs.log('CLICK','OK');if(!draft||!canDraft()
 
 
 function syncTicker(){const sel=$('ticker'),symbols=Array.isArray(state.watchlist)?state.watchlist:[state.symbol];const key=JSON.stringify([symbols,state.enabled||{}]);if(sel.dataset.key!==key){sel.replaceChildren();for(const s of symbols){const opt=document.createElement('option');opt.value=s;opt.textContent=s+(state.enabled?.[s]===false?' (disabled)':'');sel.append(opt);}sel.dataset.key=key;}if(!selecting)sel.value=state.symbol;sel.disabled=selecting||!symbols.length;}
-function candleReadout(id,bars){const el=$(id+'Readout'),selected=bars.find(b=>b.time===picked[id]),b=selected||bars.at(-1);if(!selected)delete picked[id];el.querySelector('.bar-info').textContent=(selected?'Selected':'Latest')+' · '+(num(b?.time)?new Date((b.sourceTime??b.time)*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' UK':'—');el.querySelector('.ohlc').textContent=['open','high','low','close'].map((k,i)=>'OHLC'[i]+' '+fmt(b?.[k])).join('  ');const change=num(b?.open)&&num(b?.close)?b.close-b.open:null,sign=v=>num(v)?(v>0?'+':'')+v.toFixed(2):'—';el.querySelector('.flow-info').textContent='Chg '+sign(change)+' pts / '+(num(change)&&b.open!==0?sign(change/b.open*100)+'%':'—')+' · Vol '+count(b?.volume)+' · Δ '+sign(b?.delta)+' · Unknown '+count(b?.unknown)+(b?.reviewed_repair_minutes?' · reviewed repair':'');}
+function readoutPairs(el,fields){
+ const key=fields.map(f=>f[0]).join('|');
+ if(el.dataset.fields!==key){el.replaceChildren();for(const [label] of fields){const pair=document.createElement('span'),name=document.createElement('span'),value=document.createElement('span');pair.className='readout-pair';name.className='readout-label';name.textContent=label+' ';value.className='readout-value';pair.append(name,value);el.append(pair);}el.dataset.fields=key;}
+ fields.forEach((f,i)=>{const value=el.children[i].lastElementChild;if(value.textContent!==f[1])value.textContent=f[1];value.dataset.sign=f[2]||'neutral';});
+}
+function candleReadout(id,bars){
+ const el=$(id+'Readout'),selected=bars.find(b=>b.time===picked[id]),b=selected||bars.at(-1);if(!selected)delete picked[id];
+ const stamp=(selected?'Selected':'Latest')+' · '+(num(b?.time)?new Date((b.sourceTime??b.time)*1000).toLocaleString('en-GB',{timeZone:'Europe/London'})+' UK':'—'),info=el.querySelector('.bar-info');
+ if(info.textContent!==stamp)info.textContent=stamp;
+ const change=num(b?.open)&&num(b?.close)?b.close-b.open:null,sign=v=>num(v)?(v>0?'+':'')+v.toFixed(2):'—',tone=v=>num(v)&&v!==0?(v>0?'positive':'negative'):'neutral';
+ const ohlc=['open','high','low','close'].map((k,i)=>['OHLC'[i],fmt(b?.[k]),k==='close'?tone(change):'neutral']);
+ const flow=[['Chg',sign(change)+' pts / '+(num(change)&&b.open!==0?sign(change/b.open*100)+'%':'—'),tone(change)],['Vol',count(b?.volume)],['Δ',sign(b?.delta),tone(b?.delta)],['Unknown',count(b?.unknown)]];
+ if(id==='footprint'){
+ readoutPairs(el.querySelector('.ohlc'),ohlc);
+ readoutPairs(el.querySelector('.flow-info'),flow.concat(b?.reviewed_repair_minutes?[['Source','reviewed repair']]:[]));
+ }else{
+ el.querySelector('.ohlc').textContent=ohlc.map(f=>f[0]+' '+f[1]).join('  ');
+ el.querySelector('.flow-info').textContent=flow.map(f=>f[0]+' '+f[1]).join(' · ')+(b?.reviewed_repair_minutes?' · reviewed repair':'');
+ }
+}
 for(const b of document.querySelectorAll('[data-candle]'))b.onclick=()=>{const id=b.dataset.candle,p=panels[id],bars=p?.bars||[],step=Number(b.dataset.step);if(!bars.length)return;if(!step){p.select(null);return;}const ix=bars.findIndex(b=>b.time===picked[id]),i=ix<0?bars.length-1:ix;p.select(bars[Math.max(0,Math.min(bars.length-1,i+step))].time);};
 function connect(){
  if(closed)return;
