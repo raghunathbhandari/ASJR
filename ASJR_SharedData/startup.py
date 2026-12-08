@@ -15,6 +15,7 @@ from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD
 from .reviewed_repair import REVIEWED
 
 APPROVAL="shared_import_pilot_approval.json"
+RECOVERY_APPROVAL="shared_import_recovery_approval.json"
 LOCK="shared_import_owner.lock"
 REQUIRED=("old_bot_stopped","history_stopped","execution_reconciled","backup_verified",
           "release_ci_passed","coverage_reviewed","no_maintenance","watchdog_wiring_ready",
@@ -22,7 +23,7 @@ REQUIRED=("old_bot_stopped","history_stopped","execution_reconciled","backup_ver
 
 def legacy_fenced(runtime):
     root=Path(runtime)
-    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,REVIEWED))
+    return any((root/name).exists() for name in (ENABLE,APPROVAL,RECOVERY_APPROVAL,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,REVIEWED))
 
 @contextmanager
 def owner_lease(runtime):
@@ -43,6 +44,7 @@ def select(runtime,commit=None,now=None):
     root=Path(runtime)
     if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD)):
         raise RuntimeError("Import recovery hold; no automatic startup or rollback")
+    if (root/RECOVERY_APPROVAL).exists():raise RuntimeError('Recovery approval still present; archive after reviewed stop')
     if not (root/ENABLE).exists():
         if (root/APPROVAL).exists() or (root/REVIEWED).exists():raise RuntimeError("Shared approval or reviewed repair present; reviewed rollback required")
         return False

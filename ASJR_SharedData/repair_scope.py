@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from .engine import Flow,day_et
-from .health import COVERAGE_HOLD
+from .health import COVERAGE_HOLD,UNCLEAN
 from .futuresfeed import trade_day
 
 SCOPE="shared_import_repair_scope.json"
@@ -31,8 +31,18 @@ def load_scope(runtime,now):
     root=Path(runtime)
     path=root/SCOPE
     if not path.exists() and not path.is_symlink():return ()
-    hold=private_bytes(root/COVERAGE_HOLD)
-    return parse_scope(private_bytes(path),hold,now)
+    scope,hold=read_evidence(root,stopped=False)
+    return parse_scope(scope,hold,now)
+
+def read_evidence(runtime,stopped=False):
+    root=Path(runtime);scope=private_bytes(root/SCOPE)
+    data=json.loads(scope)
+    if not isinstance(data,dict):raise ValueError('Invalid repair scope')
+    source=data.get('hold_source','coverage')
+    if source=='coverage':marker=COVERAGE_HOLD
+    elif source=='unclean' and stopped:marker=UNCLEAN
+    else:raise ValueError('Unclean recovery requires stopped owner')
+    return scope,private_bytes(root/marker)
 
 def parse_scope(raw,hold,now):
     data=json.loads(raw)

@@ -54,7 +54,7 @@ def preflight(runtime,observed,now=None):
     now=time.time() if now is None else now
     blockers=[]
     if not root.is_dir() or not (root/"ticks.sqlite").is_file():blockers.append("Existing runtime/database not verified")
-    for name in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD,"shared_import_pilot_approval.json","enable_mckv2_paper_execution"):
+    for name in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD,"shared_import_pilot_approval.json","shared_import_recovery_approval.json","enable_mckv2_paper_execution"):
         if (root/name).exists():blockers.append("Runtime safety/activation marker present: "+name)
     if (root/ENABLE).exists():blockers.append("Shared importer activation marker already present")
     required={

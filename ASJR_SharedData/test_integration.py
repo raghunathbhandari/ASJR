@@ -59,7 +59,7 @@ class IntegrationTests(unittest.TestCase):
         result=preflight(self.runtime,evidence,now=700)
         self.assertEqual(result["status"],"REVIEW_READY")
         self.assertFalse(result["activation_supported"])
-        for name in ("shared_live_writer_unclean",COVERAGE_HOLD,"shared_import_pilot_approval.json"):
+        for name in ("shared_live_writer_unclean",COVERAGE_HOLD,"shared_import_pilot_approval.json","shared_import_recovery_approval.json"):
             marker=self.runtime/name
             marker.touch()
             result=preflight(self.runtime,evidence,now=700)

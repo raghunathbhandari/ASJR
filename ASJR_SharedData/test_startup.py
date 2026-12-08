@@ -3,7 +3,7 @@ import tempfile
 import unittest
 import json
 from pathlib import Path
-from .startup import APPROVAL,REQUIRED,owner_lease,select,legacy_fenced
+from .startup import APPROVAL,RECOVERY_APPROVAL,REQUIRED,owner_lease,select,legacy_fenced
 from .health import ENABLE,UNCLEAN,COVERAGE_HOLD
 from .december_ohlcv import HISTORY_LOCK
 from .reviewed_repair import REVIEWED
@@ -38,6 +38,10 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=1601)
         (self.live/"enable_mckv2_paper_execution").touch()
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+    def test_recovery_approval_blocks_normal_startup(self):
+        (self.live/RECOVERY_APPROVAL).touch()
+        self.assertTrue(legacy_fenced(self.live))
+        with self.assertRaises(RuntimeError):select(self.live)
     def test_reviewed_repair_blocks_unreviewed_legacy_fallback(self):
         (self.live/REVIEWED).touch()
         self.assertTrue(legacy_fenced(self.live))

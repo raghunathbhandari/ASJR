@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 from .health import COVERAGE_HOLD
-from .repair_scope import SCOPE,private_bytes,parse_scope
+from .repair_scope import SCOPE,private_bytes,parse_scope,read_evidence
 from .repair_projection import replacement
 
 REVIEWED="shared_import_reviewed_repairs.json"
@@ -31,7 +31,7 @@ def within(scopes,key,day,minute):
 
 def project_record(runtime,key,day,minute,bin_cents,big_size,now=None):
     root=Path(runtime);now=time.time() if now is None else now
-    hold=private_bytes(root/COVERAGE_HOLD);scope=private_bytes(root/SCOPE)
+    scope,hold=read_evidence(root,stopped=True)
     if not within(parse_scope(scope,hold,now),key,day,minute):
         raise ValueError("Minute not in reviewed scope")
     result=replacement(root,key,day,minute,bin_cents,big_size,now=now)
