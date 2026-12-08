@@ -79,3 +79,6 @@ Replace report modal with a full-width responsive standalone /static/transaction
 
 ## Dec 7, 21:58 UK — Fix blank Order Management page
 Confirmed root cause: an unescaped apostrophe in the single-quoted HTML string (Chart Orders title) causes a JavaScript SyntaxError before any UI can render. Removed the apostrophe; parsed repaired script successfully. Dedicated page now includes static headers, summary, tabs, table and disabled actions before JS initializes, avoiding a blank page and preventing action before a broker snapshot. Defaults to Running Positions; Working Orders, Filled Orders and all existing account-wide individual Close/Cancel, Cancel All, Close All and stale-request safeguards retained. Close is shown on current positions only, not historical fills. Filled history is broker-available, not guaranteed today-only; Transaction Report defaults to today's UK dates for historical closes/P&L. No backend or broker changes. Static asset cache-bust; no BOT/Gateway restart. Actual browser and broker acceptance pending.
+
+## Dec 8 — P1a offline validation
+Local `python -m unittest test_v2_state -v`: 7 passed; py_compile passed. Exact tested source blob hashes verified before commit. No runtime, browser, broker or full V1 regression tests performed; P0 baseline pending. See V2 plan.
