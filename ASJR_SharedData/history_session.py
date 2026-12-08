@@ -12,6 +12,7 @@ from collections import deque
 from pathlib import Path
 from .december_ohlcv import HISTORY_LOCK
 from .tickbackfill import history_error
+from .health import PORT_HOLD,latch_port
 
 class HistoryDeferred(RuntimeError):
     pass
@@ -30,6 +31,9 @@ class HistorySession:
         self.error=None
         self.pacing_path=self.runtime/'shared_history_pacing.json' if self.runtime is not None else None
         self.owner_token=os.urandom(16).hex()
+        self.epoch=0
+        self.upstream_lost=False
+        self.port_blocked=False
 
     def _save_pacing(self):
         # Durable conservative reservation BEFORE sending any request.
@@ -70,6 +74,22 @@ class HistorySession:
                     connections=self.connections,requests=self.calls,next_retry_s=round(self.delay(),2),
                     last_error=self.error,lease_held=self.lease is not None)
 
+    def on_error(self,req_id,code,msg,contract):
+        if code in (1100,1101,1300,10197):
+            self.epoch+=1
+            self.upstream_lost=True
+            self.error="connection"
+            self.next_due=max(self.next_due,self.clock()+60)
+            if code==1300:
+                self.port_blocked=True
+                latch_port(self.runtime)
+        elif code==1102 and not self.port_blocked:
+            # Keep the socket only if no loss was observed.
+            if not self.upstream_lost:self.error=None
+
+    def blocked(self):
+        return self.port_blocked or (self.runtime is not None and (self.runtime/PORT_HOLD).exists())
+
     def close(self):
         # Do not release ownership before disconnect succeeds.
         if self.ib is not None:
@@ -83,8 +103,8 @@ class HistorySession:
             self.close()
 
     async def ensure(self):
-        if not self.allowed() or self.delay()>0:return False
-        if self.ib is not None and self.ib.isConnected():return True
+        if self.blocked() or not self.allowed() or self.delay()>0:return False
+        if self.ib is not None and self.ib.isConnected() and not self.upstream_lost:return True
         self.close()
         if self.runtime is None:raise HistoryDeferred("Exclusive history runtime required")
         lease=(self.runtime/HISTORY_LOCK).open("a")
@@ -100,9 +120,11 @@ class HistorySession:
                 return False
             self.ib=self.factory()
             self.ib.RaiseRequestErrors=True
+            self.upstream_lost=False
+            if hasattr(self.ib,'errorEvent'):self.ib.errorEvent += self.on_error
             await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),int(os.getenv("OF_IB_PORT","4002")),
                                        clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),timeout=10,readonly=True)
-            if not self.ib.isConnected():raise ConnectionError("Historical connection not established")
+            if not self.ib.isConnected() or self.upstream_lost or self.blocked():raise ConnectionError("Historical connection not established")
             self.connections+=1
             self.last_use=self.clock()
             self.error=None
@@ -114,7 +136,7 @@ class HistorySession:
             raise
 
     async def _request(self,name,args,kwargs,weight=1):
-        if self.busy or not self.allowed() or self.delay(weight)>0 or self.ib is None or not self.ib.isConnected():
+        if self.busy or self.blocked() or self.upstream_lost or not self.allowed() or self.delay(weight)>0 or self.ib is None or not self.ib.isConnected():
             raise HistoryDeferred("Historical request deferred")
         self._save_pacing()
         self.busy=True
@@ -122,8 +144,12 @@ class HistorySession:
         self.next_due=now+self.spacing
         self.requests.append((now,weight))
         self.calls+=1
+        epoch=self.epoch
         try:
             result=await getattr(self.ib,name)(*args,**kwargs)
+            if epoch!=self.epoch or self.upstream_lost or self.blocked():
+                self.close()
+                raise ConnectionError('Historical response invalidated by connectivity event')
             self.error=None
             return result
         except asyncio.CancelledError:
@@ -136,7 +162,7 @@ class HistorySession:
             if reason=="pacing":
                 self.next_due=max(self.next_due,self.clock()+600)
                 self._save_pacing()
-            if reason in ("connection","timeout") or not self.ib.isConnected():
+            if reason in ("connection","timeout") or self.ib is None or not self.ib.isConnected():
                 self.next_due=max(self.next_due,self.clock()+60)
                 self.close()
             raise

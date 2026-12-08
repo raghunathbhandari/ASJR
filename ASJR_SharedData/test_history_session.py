@@ -84,6 +84,24 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(other.delay(),590)
         self.assertFalse(other.metrics()["lease_held"])
 
+    async def test_history_response_invalidated_on_loss(self):
+        await self.s.ensure()
+        async def lost(*a,**kw):
+            self.s.on_error(-1,1100,"fixture",None)
+            return [2]
+        self.clients[0].reqHistoricalDataAsync=lost
+        with self.assertRaises(ConnectionError):await self.s.reqHistoricalDataAsync()
+        self.assertFalse(self.s.metrics()["connected"])
+        self.assertGreaterEqual(self.s.delay(),60)
+
+    async def test_history_port_hold(self):
+        await self.s.ensure()
+        self.s.on_error(-1,1300,"fixture",None)
+        self.assertTrue(self.s.blocked())
+        self.assertFalse(await self.s.ensure())
+        self.assertTrue((self.root/"shared_import_port_hold").exists())
+        with self.assertRaises(HistoryDeferred):await self.s.reqHistoricalDataAsync()
+
     async def test_weighted_window(self):
         self.s.requests.extend((self.now-10,2) for _ in range(30))
         self.assertEqual(self.s.delay(),590)

@@ -184,7 +184,12 @@ class DecemberCandles:
         else:collector.future_fill.cache.pop(f"FUT:{s}:{c.conId}",None)
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
+def manual_allowed(runtime):
+    from .health import ENABLE,PORT_HOLD,UNCLEAN
+    return not any((Path(runtime)/name).exists() for name in (ENABLE,PORT_HOLD,UNCLEAN))
+
 async def manual_import():
+    if not manual_allowed(RUNTIME):raise SystemExit('Shared import ownership or safety hold: manual seed disabled')
     from ib_insync import IB
     from types import SimpleNamespace
     from .futuresfeed import FuturesFill
@@ -208,6 +213,7 @@ async def manual_import():
             ib.RaiseRequestErrors=True
             try:
                 while True:
+                    if not manual_allowed(RUNTIME):raise SystemExit('Shared import ownership or safety hold: stop manual seed')
                     if active() or GUARD.sample():
                         print("Historical import paused by maintenance/resource guard",flush=True)
                         await asyncio.sleep(30)
@@ -244,6 +250,7 @@ def cli():
         os.umask(0o077)
         raise SystemExit(asyncio.run(manual_import()))
     if sys.argv[1]=="start":
+        if not manual_allowed(RUNTIME):raise SystemExit("Shared import ownership or safety hold: manual seed disabled")
         if not (RUNTIME/"ticks.sqlite").is_file():raise SystemExit("Existing live runtime not found")
         (RUNTIME/MARKER).touch(mode=0o600,exist_ok=True)
         print("Request registered. Use december_ohlcv.py run in tmux to import.")
