@@ -13,3 +13,5 @@ Remaining: no production-tested cutover/rollback; unresolved B2b repair applicat
 G3: shared_import_coverage_hold.json is an additional safety hold. Capture may continue but charts and health are unverified. Never clear automatically or rollback around it; review affected stream/minute intervals. BOT retains watchdog_hold during read-only pilot. No cutover performed.
 
 G4: coverage hold also fences legacy/manual downloads, candidate manual seed, demo fixture and read-only preflight. Legacy downloader checks before each page but an in-flight request can still finish; require verified stop of all legacy owners and 600s historical handoff before pilot. G3 offline CI passed; G4 CI pending. No cutover authorization.
+
+G5: a private reviewed scope can request missing historical evidence through the existing candidate scheduler only while running; exact coverage-hold SHA, closed bounded interval and contract required. Projection requires matching official OHLCV. It cannot authorize startup, clear holds or replace published data. Never fabricate a scope or run a competing downloader. CI pending.

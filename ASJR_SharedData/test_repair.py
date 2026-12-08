@@ -1,5 +1,9 @@
 """Read-only repair projection and callback/SQLite contention fixtures."""
 import sqlite3
+import hashlib
+import json
+from datetime import datetime,timezone
+from types import SimpleNamespace
 import tempfile
 import threading
 import time
@@ -10,7 +14,8 @@ from .engine import day_et
 from .repair_projection import replacement
 from .live_writer import LiveTickWriter
 from .december_ohlcv import manual_allowed
-from .health import ENABLE
+from .health import ENABLE,COVERAGE_HOLD,atomic_json
+from .repair_scope import SCOPE,load_scope,next_repair
 
 class RepairTests(unittest.TestCase):
     def setUp(self):
@@ -44,6 +49,39 @@ class RepairTests(unittest.TestCase):
         self.fixture(5)
         out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500,now=self.t+120)
         self.assertEqual(out["status"],"BLOCKED")
+    def test_price_mismatch_blocks(self):
+        self.fixture(4)
+        self.c.db.execute("UPDATE candle_backfill SET high=101")
+        self.c.db.commit()
+        out=replacement(self.c.runtime,"COHR",self.day,self.t,10,500,now=self.t+120)
+        self.assertEqual(out["status"],"BLOCKED")
+        self.assertIn("prices",out["reason"])
+    def test_review_scope_schedules_partial_capture(self):
+        t=int(datetime(2026,12,4,15,30,tzinfo=timezone.utc).timestamp())
+        day=day_et(t);c=self.c
+        self.assertEqual(load_scope(c.runtime,t+600),())
+        atomic_json(c.runtime/COVERAGE_HOLD,{"format":1,"reason":1100})
+        payload={"format":1,"reviewed":True,"hold_sha256":hashlib.sha256((c.runtime/COVERAGE_HOLD).read_bytes()).hexdigest(),
+                 "ranges":[{"key":"COHR","day":day,"start":t,"stop":t+60}]}
+        atomic_json(c.runtime/SCOPE,payload)
+        scope=load_scope(c.runtime,t+600)
+        flow=c.flow("COHR");flow.add(t+1,100,1,"buy")
+        c.db.execute("INSERT INTO candle_backfill VALUES(?,?,?,?,?,?,?,?)",("COHR",day,t,100,100,100,100,4))
+        c.db.commit()
+        contract=SimpleNamespace(symbol="COHR",secType="STK",exchange="SMART")
+        item=("COHR",contract,flow,False,"COHR")
+        out=next_repair(c.gapfill.tickfill,[item],scope,t+600)
+        self.assertEqual(out[-1],("COHR",day,t,"BID_ASK",t))
+        self.assertEqual(flow.trades,1)
+        self.assertEqual(c.db.execute("SELECT count(*) FROM gap_tick_jobs").fetchone()[0],2)
+        self.assertTrue((c.runtime/COVERAGE_HOLD).exists())
+        payload["ranges"].append(payload["ranges"][0])
+        atomic_json(c.runtime/SCOPE,payload)
+        with self.assertRaises(ValueError):load_scope(c.runtime,t+600)
+        payload["ranges"].pop()
+        atomic_json(c.runtime/SCOPE,payload)
+        atomic_json(c.runtime/COVERAGE_HOLD,{"format":1,"reason":1300})
+        with self.assertRaises(ValueError):load_scope(c.runtime,t+600)
     def test_open_minute_rejected(self):
         with self.assertRaises(ValueError):replacement(self.c.runtime,'COHR',self.day,self.t,10,500,now=self.t+30)
     def test_manual_seed_hold(self):

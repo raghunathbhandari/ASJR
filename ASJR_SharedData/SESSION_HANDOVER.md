@@ -2,9 +2,9 @@
 
 **Last updated:** 8 December 2026 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** ae0e8c6d451fd4b249a26674d2f92d675be1e5eb  
+**Last verified implementation commit:** ed9c9755d6065b7f18e5644c9cacd6d260b5effa  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** G4 — remaining coverage fences and incident evidence coded; G3 integrated CI passed, G4 CI pending. No production approval.
+**Current phase:** G5 — reviewed partial-minute evidence scheduling and OHLC validation coded; G4a integrated CI passed, G5 CI pending. No production approval.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -45,11 +45,12 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | G1 | Actual ASGI demo integration and read-only cutover checklist | WebSocket fixture host mismatch correction pending CI |
 | G2 | Read-only startup selection, ownership lock, watchdog/legacy fencing and cutover guide | Startup fixtures passed; full CI blocked by ASGI test |
 | G3 | Coverage fail-closed hold, probe/recovery fences, cleanup and fixture correction | Integrated CI passed |
-| G4 | Remaining coverage fences, preflight and incident allowlist | Coded; CI pending |
+| G4 | Remaining coverage fences, preflight and incident allowlist | G4a integrated CI passed |
+| G5 | Reviewed partial-minute evidence acquisition and OHLC check | Coded; CI pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify G4 CI and fix failures. G3 integrated offline gate passed. Audit and resolve remaining V2 feature parity and coverage repair gaps. Coverage hold is fail-closed, not automatic repair; reviewed recovery still needed. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
+Verify G5 CI and fix failures. Implement safe reviewed replacement integration and recoverability; no automatic coverage certification or marker clearance. Audit remaining V2 feature parity. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -103,3 +104,6 @@ Verified G3 commit ae0e8c6 via [CI 48050644186](https://github.com/raghunathbhan
 
 ### G4a — regression fixture isolation and preflight approval fence (8 December 2026 UK)
 Static audit of G4 commit 76bc1a4 found that validate_candidate aliases december_ohlcv to the candidate module, so the newly added legacy-only test would import the wrong module. Moved it into test_incident_report.py, which is only in the legacy suite; candidate manual fence has its own separate fixture. Also reject a pre-existing pilot approval in read-only preflight, with regression assertion. G4 CI 48051439367 was still in progress at inspection; G4a full offline CI pending. No production action, schema changes, raw data edits or orders. Rollback: development revert only. Next verify both results; then B2b coverage recovery, without blindly treating a partial minute as complete.
+
+## Phase G5 — targeted partial-minute evidence recovery (8 December 2026 UK)
+G4 CI 48051439367 failed one candidate test alias ImportError, as identified by static review; G4a corrected it and full CI 48051731028 at ed9c975 succeeded. Added candidate-only repair_scope.py, optional private scope bound to SHA256 of exact existing coverage hold, reviewed flag, max 16 ranges/1440 total minutes, closed exact trading-date ranges, SMART equity 04–20 ET and exact MES/MNQ conId only. Scheduler uses existing serial tick owner and existing pacing after candle jobs, obtains both streams even for partially captured minutes via empty synthetic Flow for scheduling; official positive-volume minutes only, exact contract matching, no new client, no mutation of live Flow or raw capture. Strict replacement projection now requires matching official OHLC prices as well as volume; still review-required, not certified. Invalid/missing scope cannot clear hold; no scope created on VPS. Tests cover partial captured scheduling, hold binding, overlaps and OHLC mismatch. G5 CI pending. No automatic replacement in the published state, unsupported overnight/zero-volume evidence, stopped/unclean missing-history recovery and operator-approved reconciliation remain open. Actual VPS/broker/Discord/rollback gates not run. Development rollback: revert commit only. Next verify CI, then implement safe reviewed replacement integration, keep raw ticks and hold intact until separately verified.

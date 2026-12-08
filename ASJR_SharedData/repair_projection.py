@@ -31,10 +31,10 @@ def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
         ready=db.execute("SELECT 1 FROM gap_tick_minutes WHERE symbol=? AND day=? AND ts=? AND bin_cents=? AND big_size=?",(key,day,minute,bin_cents,big_size)).fetchone()
         if not built or not ready:return dict(status="BLOCKED",reason="Build evidence changed")
         if key.startswith("FUT:"):
-            official=db.execute("SELECT volume FROM future_bars WHERE storage_key=? AND ts=?",(key,minute)).fetchone()
+            official=db.execute("SELECT open,high,low,close,volume FROM future_bars WHERE storage_key=? AND ts=?",(key,minute)).fetchone()
         else:
-            official=db.execute("SELECT volume FROM reference_bars WHERE symbol=? AND day=? AND ts=?",(key,day,minute)).fetchone()
-            if official is None:official=db.execute("SELECT volume FROM candle_backfill WHERE symbol=? AND day=? AND ts=?",(key,day,minute)).fetchone()
+            official=db.execute("SELECT open,high,low,close,volume FROM reference_bars WHERE symbol=? AND day=? AND ts=?",(key,day,minute)).fetchone()
+            if official is None:official=db.execute("SELECT open,high,low,close,volume FROM candle_backfill WHERE symbol=? AND day=? AND ts=?",(key,day,minute)).fetchone()
         quotes=iter(db.execute("""SELECT ts,bid,ask FROM gap_ticks WHERE symbol=? AND day=? AND start=? AND kind='BID_ASK' AND ts<? ORDER BY ts,id""",(key,day,window,minute+60)))
         q=next(quotes,None);previous=None
         flow=Flow(bin_cents,big_size,day_fn=lambda _:day)
@@ -48,9 +48,14 @@ def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
                 side=classify(price,previous[1],previous[2],ts-previous[0])
             flow.add(ts,price,size,side);count+=1
         volume=sum(flow.volumes.values())
-        if not official or not count or not math.isclose(volume,official[0],rel_tol=0,abs_tol=1e-8):
-            return dict(status="BLOCKED",reason="Historical trade volume does not match official OHLCV",historical_volume=volume,official_volume=official[0] if official else None)
+        if not official or not count or not all(type(x) in (int,float) and math.isfinite(x) for x in official):
+            return dict(status="BLOCKED",reason="Missing or invalid official OHLCV")
+        if not math.isclose(volume,official[4],rel_tol=0,abs_tol=1e-8):
+            return dict(status="BLOCKED",reason="Historical trade volume does not match official OHLCV",historical_volume=volume,official_volume=official[4])
+        bar=flow.bars[minute]
+        if any(not math.isclose(bar[k],value,rel_tol=0,abs_tol=1e-8) for k,value in zip(("open","high","low","close"),official[:4])):
+            return dict(status="BLOCKED",reason="Historical trade prices do not match official OHLCV")
         return dict(status="REVIEW_REQUIRED",coverage_certified=False,raw_ticks_modified=False,marker_cleared=False,
                     minute=minute,historical_volume=volume,projection=flow.full_snapshot(1),
-                    reason="Matching volume is necessary, not sufficient; do not sum captured and recovered prints")
+                    reason="Matching OHLCV is necessary, not sufficient; do not sum captured and recovered prints")
     finally:db.close()

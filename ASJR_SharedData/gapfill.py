@@ -17,6 +17,7 @@ from .sessionprofiles import previous_profile, current_profile
 from .referencefill import smart_start, clock, overnight_bounds
 from .december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS
 from .history_session import HistorySession, HistoryDeferred
+from .repair_scope import load_scope,next_repair
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -89,6 +90,7 @@ class GapFill:
         self.running_symbol=None
         self.running_task=None
         self.history_session=None
+        self.repair_scope_invalid=False
         self.reference=ReferenceFill(db)
         self.archive=ChartArchive(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
@@ -250,6 +252,17 @@ class GapFill:
         if self.last_tick_symbol in [i[0] for i in active]:
             pos=next(i for i,v in enumerate(active) if v[0]==self.last_tick_symbol)+1
             active=active[pos:]+active[:pos]
+        if tick_due:
+            try:
+                scopes=load_scope(self.december.runtime,now)
+            except (OSError,ValueError,TypeError,OverflowError):
+                if not self.repair_scope_invalid:LOG.warning('SHARED IMPORT | reviewed repair scope invalid; coverage hold remains')
+                self.repair_scope_invalid=True
+            else:
+                self.repair_scope_invalid=False
+                if scopes:
+                    repair=next_repair(self.tickfill,active,scopes,now)
+                    if repair is not None:return repair
         for item in active:
             symbol,contract,flow,is_future,key=item
             floor=floor_for(symbol,self.december.runtime)
