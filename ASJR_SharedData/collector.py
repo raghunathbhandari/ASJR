@@ -17,7 +17,7 @@ from .december_ohlcv import floor_for
 from .futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from .maintenance import active as maintenance_active
 from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
-from .health import PORT_HOLD, latch_port, publish, heartbeat
+from .health import PORT_HOLD, COVERAGE_HOLD, latch_port, latch_coverage, publish, heartbeat
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -305,11 +305,23 @@ class Collector:
                     events=self.connection_events,reconnect_required=self.reconnect_required,
                     port_blocked=self.port_blocked,reconnect_attempts=self.reconnect_attempts)
 
+    def mark_capture_gap(self,reason):
+        if self.demo or not self.active:return
+        try:latch_coverage(self.runtime,reason)
+        except OSError:
+            LOG.error("SHARED IMPORT | unable to persist coverage hold")
+            if self.live_writer is not None:
+                with self.live_writer.cv:
+                    self.live_writer.error="coverage_hold_write_failed"
+                    self.live_writer.stopping=True
+                    self.live_writer.cv.notify_all()
+
     def on_error(self,req_id,code,msg,contract):
         LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
         if code in (2107,2108):
             return  # Normal inactive farm notifications.
         if code in (1100,1101,1102,1300):
+            if code in (1100,1101,1300):self.mark_capture_gap(code)
             self.last_connection_code=code
             self.connection_events+=1
             self.invalidate_freshness()
@@ -351,6 +363,7 @@ class Collector:
                 self.errors[contract.symbol]="%s: %s"%(code,msg)
                 self.failed[contract.symbol]=time.monotonic()
         elif code==10197:
+            self.mark_capture_gap(code)
             self.state="IBKR_ERROR"
             self.connection_error="Competing market data session"
             self.invalidate_freshness()
@@ -505,6 +518,7 @@ class Collector:
                     self.gap_task=gap_task
                 while self.ib.isConnected():
                     self._writer_check()
+                    if (self.runtime/PORT_HOLD).exists():self.port_blocked=True
                     if self.reconnect_required or self.port_blocked:break
                     self.reload()
                     if self.state=='CONNECTED' and not maintenance_active():
@@ -512,11 +526,13 @@ class Collector:
                     if self.state=='CONNECTED' and any(self.last_trade.values()):self.reconnect_attempts=0
                     self.db.commit()
                     await asyncio.sleep(.5)
+                self.mark_capture_gap("socket_interrupted")
                 if not self.port_blocked:self.state="DISCONNECTED"
                 LOG.info("Collector DISCONNECTED")
             except (asyncio.CancelledError, WriterFault):
                 raise
             except Exception as exc:
+                self.mark_capture_gap("collector_exception")
                 self.state="ERROR"
                 self.connection_error=f"{type(exc).__name__}: {exc}"[:400]
                 LOG.exception("Collector failed; retry in 20 seconds")
@@ -567,6 +583,8 @@ class Collector:
         persistence=self.import_metrics()
         if persistence.get('status')=='FAIL' or self.state=='IMPORT ERROR':
             status='IMPORT ERROR'
+        elif (self.runtime/COVERAGE_HOLD).exists():
+            status='COVERAGE UNVERIFIED'
         elif persistence.get('oldest_ms',0)>2000:
             status='WAITING / STALE'
         elif not self.enabled.get(s,False):
@@ -591,7 +609,7 @@ class Collector:
         asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
         return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,big_trade_min=flow.big_size,volume_unit="contracts" if is_future else "shares",selected=self.selected,active=active,
                     desired=self.desired(),status=status,connection=self.state,demo=self.demo,
-                    age=age,error=('Live persistence unconfirmed' if status=='IMPORT ERROR' else self.errors.get(s,"") or self.connection_error),watch_error=self.watch_error,
+                    age=age,error=('Live persistence unconfirmed' if status=='IMPORT ERROR' else 'Interrupted capture; coverage review required' if status=='COVERAGE UNVERIFIED' else self.errors.get(s,"") or self.connection_error),watch_error=self.watch_error,
                     **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None, floor_for(s,self.runtime) if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
     def close(self):

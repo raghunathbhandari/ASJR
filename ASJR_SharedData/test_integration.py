@@ -23,7 +23,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertFalse(app.state.visual.enabled)
             self.assertEqual(client.get("/api/state?symbol=COHR&minutes=5").status_code,200)
             self.assertEqual(client.get("/static/mckv2.html").status_code,200)
-            with client.websocket_connect("/api/v2/stream?frames=5",headers={"origin":"http://localhost"}) as ws:
+            with client.websocket_connect("ws://localhost/api/v2/stream?frames=5",headers={"origin":"http://localhost"}) as ws:
                 for _ in range(6):
                     message=ws.receive_json()
                     if message.get("type")=="snapshot":break

@@ -15,6 +15,7 @@ LOG=logging.getLogger("orderflow")
 ENABLE="enable_shared_import_v2"
 PORT_HOLD="shared_import_port_hold"
 UNCLEAN="shared_live_writer_unclean"
+COVERAGE_HOLD="shared_import_coverage_hold.json"
 HEALTH="shared_import_health.json"
 MAX_AGE=45
 NAME="Shared API Data Import"
@@ -26,6 +27,7 @@ EVIDENCE={
     "Historical worker stopped","IBKR port change requires operator verification",
     "Unclean live persistence; coverage unverified","Importer not connected",
     "Historical request failure","Importer stopped unexpectedly",
+    "Interrupted capture; coverage review required",
 }
 
 def atomic_json(path,data):
@@ -45,9 +47,14 @@ def atomic_json(path,data):
 def latch_port(runtime):
     atomic_json(Path(runtime)/PORT_HOLD,{"code":1300,"created":time.time()})
 
+def latch_coverage(runtime,code):
+    path=Path(runtime)/COVERAGE_HOLD
+    if not path.exists():
+        atomic_json(path,{"format":1,"detected":time.time(),"reason":code,"coverage":"unverified"})
+
 def startup_blocked(runtime):
     root=Path(runtime)
-    return (root/ENABLE).exists() and ((root/PORT_HOLD).exists() or (root/UNCLEAN).exists())
+    return (root/ENABLE).exists() and any((root/n).exists() for n in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD))
 
 def snapshot(owner,stopped=False,now=None):
     now=time.time() if now is None else now
@@ -62,6 +69,8 @@ def snapshot(owner,stopped=False,now=None):
         status,evidence="FAIL","IBKR port change requires operator verification"
     elif writer.get("status")=="FAIL" or state=="IMPORT ERROR":
         status,evidence="FAIL","Live persistence fault"
+    elif (runtime/COVERAGE_HOLD).exists():
+        status,evidence="FAIL","Interrupted capture; coverage review required"
     elif stopped:
         status,evidence=("FAIL","Unclean live persistence; coverage unverified") if (runtime/UNCLEAN).exists() else ("SKIP","Importer stopped intentionally")
     elif writer.get("oldest_ms",0)>=2000 or writer.get("pending",0)>=max(1,writer.get("capacity",10000)//2):
@@ -99,6 +108,7 @@ def row(runtime,held=False,now=None):
     def result(status,evidence):return dict(name=NAME,status=status,evidence=evidence,action=ACTION if status in ("WARN","FAIL","UNKNOWN") else "")
     if not (root/ENABLE).exists():return None
     if (root/PORT_HOLD).exists():return result("FAIL","IBKR port change requires operator verification")
+    if (root/COVERAGE_HOLD).exists():return result("FAIL","Interrupted capture; coverage review required")
     try:
         with (root/HEALTH).open() as f:raw=f.read(16385)
         if len(raw)>16384:raise ValueError("oversize")

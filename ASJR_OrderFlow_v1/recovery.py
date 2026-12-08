@@ -107,6 +107,9 @@ def resolve(allow_start=True):
         try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return {"actions":[result("RESOLVE","BUSY","Another recovery is running")],"after":None}
         before=report();items=[]
+        if any((RUNTIME/'live'/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean','shared_import_coverage_hold.json')):
+            allow_start=False
+            items.append(result('SHARED','MANUAL','Shared import pilot or coverage hold; automatic startup refused'))
         # Missing managed processes only; never restart or kill a running one.
         if bad(before,"Port 4002"):items.append(firewall_check())
         if bad(before,"Port 8765") and lookup(before,"Port 8765").get("evidence")!="Not listening":

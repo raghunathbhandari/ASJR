@@ -90,11 +90,14 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
             with suppress(asyncio.CancelledError):
                 await maintenance_task
             task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-            app.state.visual.close()
-            c.close()
-            logger.removeHandler(events)
+            try:
+                with suppress(asyncio.CancelledError):
+                    await task
+            finally:
+                try:app.state.visual.close()
+                finally:
+                    try:c.close()
+                    finally:logger.removeHandler(events)
 
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"]+([https_host] if https_host else []),www_redirect=False)

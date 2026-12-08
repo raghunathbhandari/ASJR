@@ -37,6 +37,13 @@ class HealthTests(unittest.TestCase):
         try:self.assertTrue(second.port_blocked)
         finally:second.close()
         self.assertEqual(row(self.runtime,now=100)["status"],"FAIL")
+    def test_coverage_hold_is_not_recovery(self):
+        from .health import latch_coverage,COVERAGE_HOLD
+        self.write()
+        latch_coverage(self.runtime,1100)
+        self.assertEqual(row(self.runtime,now=100)["status"],"FAIL")
+        self.assertTrue(startup_blocked(self.runtime))
+        self.assertTrue((self.runtime/COVERAGE_HOLD).exists())
     def test_invalid_evidence_redacted(self):
         self.write(evidence="private fixture")
         self.assertEqual(row(self.runtime,now=100)["evidence"],"Importer health evidence invalid")

@@ -11,7 +11,7 @@ import math
 import re
 import subprocess
 import time
-from .health import ENABLE,PORT_HOLD,UNCLEAN
+from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD
 
 APPROVAL="shared_import_pilot_approval.json"
 LOCK="shared_import_owner.lock"
@@ -21,7 +21,7 @@ REQUIRED=("old_bot_stopped","history_stopped","execution_reconciled","backup_ver
 
 def legacy_fenced(runtime):
     root=Path(runtime)
-    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN))
+    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN,COVERAGE_HOLD))
 
 @contextmanager
 def owner_lease(runtime):
@@ -40,7 +40,7 @@ def checked_commit():
 
 def select(runtime,commit=None,now=None):
     root=Path(runtime)
-    if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN)):
+    if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD)):
         raise RuntimeError("Import recovery hold; no automatic startup or rollback")
     if not (root/ENABLE).exists():
         if (root/APPROVAL).exists():raise RuntimeError("Shared approval still present; reviewed rollback required")

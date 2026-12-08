@@ -9,3 +9,5 @@ NOT approved to execute. No activation markers or approval files created.
 5. Rollback only after positive broker reconciliation, clean drain and verified stop, coverage reviewed, no safety holds. Preserve backup/raw data and archive approval privately; remove shared enable and approval only after reviewed rollback authorization. Wait 600 seconds after last candidate history activity before legacy imports. Start existing V1 with same runtime; verify data and execution state. If hold exists, rollback is blocked until reviewed reconciliation. No reset, migration, gateway or network change.
 
 Remaining: no production-tested cutover/rollback; unresolved B2b repair application, legacy probe fencing and live gates remain mandatory. All times UK in reports; manifest uses epoch seconds.
+
+G3: shared_import_coverage_hold.json is an additional safety hold. Capture may continue but charts and health are unverified. Never clear automatically or rollback around it; review affected stream/minute intervals. BOT retains watchdog_hold during read-only pilot. No cutover performed.

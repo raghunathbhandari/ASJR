@@ -1,6 +1,7 @@
 """COHR read-only tick probe. Only operational status, no raw market data."""
 import logging
 import sys
+from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from ib_insync import IB, Stock
@@ -13,6 +14,10 @@ def report(message):
           "PROBE |", message, flush=True)
 
 def main():
+    root=Path('/root/trading/ASJR_OrderFlow_runtime/live')
+    if any((root/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean','shared_import_coverage_hold.json')):
+        report('REFUSED | shared importer ownership or hold')
+        return 1
     ib = IB()
     seen = set()
     errors = set()

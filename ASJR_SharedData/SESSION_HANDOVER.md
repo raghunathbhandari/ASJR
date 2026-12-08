@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 11:24 UK.  
+**Last updated:** 8 December 2026, 11:29 UK.  
 **Development branch:** develop/orderflow-v2  
 **Last verified implementation commit:** b9a6b1ed997a824320df7480ffe0c3f995e8fb14  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** G2 — gated startup/watchdog wiring coded; G1 ASGI fixture error corrected, CI pending. No production approval.
+**Current phase:** G3 — fail-closed coverage and startup audit coded; integrated CI pending. No production approval.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -41,13 +41,14 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | D | IBKR error-specific reconnection, backoff, data freshness, durable pacing reservation | 95 shared tests passed |
 | E | Candidate heartbeat, persistent holds and existing watchdog adapter | 103 shared tests passed; actual wiring/delivery pending cutover |
 | F1 | Read-only partial-minute evidence, 8,000-row replay, five-frame exact parity | 107 shared tests passed |
-| F2 | Read-only replacement projection, candidate manual hold, history connectivity, callback contention fixture | Two fixture clock errors in CI; correction awaiting rerun |
-| G1 | Actual ASGI demo integration and read-only cutover checklist | ASGI fixture loop error corrected; rerun pending |
-| G2 | Read-only startup selection, ownership lock, watchdog/legacy fencing and cutover guide | Coded; five new tests pending CI |
+| F2 | Read-only replacement projection, candidate manual hold, history connectivity, callback contention fixture | All F2 cases passed in G2 run |
+| G1 | Actual ASGI demo integration and read-only cutover checklist | WebSocket fixture host mismatch correction pending CI |
+| G2 | Read-only startup selection, ownership lock, watchdog/legacy fencing and cutover guide | Startup fixtures passed; full CI blocked by ASGI test |
+| G3 | Coverage fail-closed hold, probe/recovery fences, cleanup and fixture correction | Coded; CI pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify G2 CI and actual logs; fix integration errors. Audit remaining legacy probe/direct recovery entrypoints and candidate health failure semantics; resolve B2b repair application or explicit fail-closed policy and V2 parity. Prepare final release candidate, then only with explicit approval controlled read-only pilot. Follow CUTOVER.md. Never create production approval or marker during development. Update docs and handover every commit.
+Verify G3 CI and fix failures. Extend new coverage fence to legacy manual/download and read-only preflight, add incident evidence allowlist. Confirm actual shared owner V1 HTTP and V2 WebSocket fixture, audit V2 parity. Coverage hold is fail-closed, not automatic repair; reviewed recovery still needed. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -92,3 +93,6 @@ F2 CI 48048635475 failed two repair tests because fixed fixture timestamp was la
 
 ## Phase G2 — gated read-only startup wiring (8 Dec 2026, 11:24 UK)
 G1 CI 48049200723: 118 candidate cases, one error in actual ASGI test due to eventkit import after isolated asyncio test cleared the main loop; both F2 repairs passed. Callback contention fixture p95 0.0058ms quote+trade, persistence p95 14.88ms, synthetic only. Fixed fixture loop initialization. Added startup.py and five offline tests: cooperative exclusive runtime lock held across uvicorn; default legacy path, candidate requires private READ_ONLY approval bound to clean exact deployed commit, fresh approval <=15 min, 600s historical handoff, existing stopped-state evidence, watchdog hold, history lease, no execution marker or persistent holds. Existing server.py entrypoint selects exactly one collector, disables paper owner in candidate pilot, exposes health row; watchdog.py installs existing adapter for same timer, automatic startup blocked during pilot/holds; legacy December seed and history download entrypoints fenced, incident allowlist extended. These are integration wiring changes in V1 directory on development branch, not changes to V1 import algorithm or operational runtime; no merge/deploy. The old deployed process does not yet participate in new lock: explicit verified stop remains essential. Separate legacy downloader already running must be stopped before cutover; no automatic kill. Read-only approval is operator evidence, not automatic proof of broker flatness or repair completion; no approval file created. No production startup authorized. G2 CI pending. Still open: actual ASGI retest, B2b repair application or explicit fail-closed policy, legacy probe fencing and direct recovery entrypoint audit, full V2 feature parity and live validation, rollback rehearsal, paper pilot. See CUTOVER.md. Next verify G2 CI and resolve open gates; no user release until approved. Development rollback: revert wiring commit; no production schema changes.
+
+## Phase G3 — safety audit / fail-closed coverage (8 Dec 2026, 11:29 UK)
+G2 CI 48049853198: 123 shared cases, one ASGI WebSocket denial; all repair/startup tests passed. Likely cause TestClient relative WebSocket URL using testserver host despite HTTP base_url localhost; fixture now uses absolute ws://localhost with matching Origin. No production origin relaxation. Synthetic callback p95 0.0048ms; persistence p95 9.56ms, 8,000 replay records exact five frames. Added persistent private coverage hold for active non-demo capture interruption. Capture may continue for review but snapshots explicitly COVERAGE UNVERIFIED, health FAIL, startup/rollback blocked, no automatic marker clearance. Conservative policy may flag maintenance interruptions; operator-reviewed replacement remains required, no automatic partial-minute repair. Existing legacy probe and direct recovery startup paths fenced; BOT preserves watchdog hold during shared pilot and refuses fresh startup with safety hold. Existing server cleanup closes owners even when task raises. Two additional hold tests, CI pending. V1 importer algorithm unchanged; integration wiring changes on development branch only. Remaining: extend coverage fence to legacy manual/download and read-only preflight, incident publisher evidence allowlist; verify CI and full V2 parity; actual VPS/broker/Discord/rollback and paper gates not run. No production deployment, marker change or orders. Development revert only.
