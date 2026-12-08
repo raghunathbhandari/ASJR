@@ -94,3 +94,6 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #mainChart .readout-value[data-sign=positive]{color:var(--pos)}
 #mainChart .readout-value[data-sign=negative]{color:var(--neg)}
 #mainChart .candle-nav{flex:0 0 auto;flex-wrap:nowrap;height:26px;align-items:center;white-space:nowrap}
+
+/* Minimal left inset for the two supporting plots; native chart and overlay stay aligned. */
+#left .native-chart{margin-left:8px}

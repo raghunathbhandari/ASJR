@@ -435,3 +435,6 @@ Operator requests UK-style thousands separators, e.g. 7,263.00. Grouped two-deci
 
 ## V2.0.21 — main chart unrestricted candle width (8 December 2026 UK)
 Operator reports candles clipped at right VP lane. Removed the profile exclusion width and vertical divider, allowing candles, footprint rows, balloons and bottom delta bars to render across the full plot up to the price scale. Both D0 and D-1 profile bars remain background graphics painted before candles; existing axis/price labels preserved. Fit no longer reserves extra space for the profile. Supporting charts remain profile-free and unchanged in purpose. UI only, no data or trading changes; CI paused and visual review pending.
+
+## V2.0.22 — supporting chart left inset (8 December 2026 UK)
+Operator requests a minimal gap from the left edge of both supporting charts. Added 8px left margin to the native plot container, so the chart, overlay, crosshair and time axis share the same inset. Main chart unchanged. CSS-only, CI paused, visual review pending. No data or broker changes.
