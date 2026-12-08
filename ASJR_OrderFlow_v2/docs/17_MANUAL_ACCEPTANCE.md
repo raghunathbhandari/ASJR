@@ -1,0 +1,54 @@
+# RC1 — manual acceptance and release sequence
+
+8 December 2026 UK. Single-user app. Exact verified code commit `9cab4ca5327a819880c12998853fc521cb2fbb17`. [CI 48059105838](https://github.com/raghunathbhandari/ASJR/actions/runs/48059105838): 324 Python cases plus JS/Chromium. Development only. No production promotion or startup authorized by this document.
+
+## R1 — existing V1 preflight (read-only; first action)
+From Discord: `!runSCommand orderflow-healthcheck`. Or SSH:
+```bash
+cd /root/trading/ASJR/ASJR_OrderFlow_v1 && bash bot.sh healthcheck
+```
+Check broker positively in IBKR paper account: flat positions, zero working orders, journal unresolved zero. Check actual installed commit, current selected contract, healthy receiving feed, RAM <85%, maintenance not active. If any missing or uncertain, stop and review; no resolve/restart just to make status green.
+
+Read-only baseline tool: docs/15. To run the exact reviewed baseline script without changing deployed code, use temporary files and existing vendor. Close other chart/probe tabs and use a healthy selected ticker.
+```bash
+(
+set -euo pipefail
+cd /root/trading/ASJR
+git fetch origin develop/orderflow-v2
+git rev-parse HEAD
+git cat-file -e 9cab4ca5327a819880c12998853fc521cb2fbb17^{commit}
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+mkdir -p "$tmp/ASJR_OrderFlow_v2" "$tmp/ASJR_OrderFlow_v1/web/vendor"
+git show 9cab4ca5327a819880c12998853fc521cb2fbb17:ASJR_OrderFlow_v2/live_validate.py > "$tmp/ASJR_OrderFlow_v2/live_validate.py"
+ln -s /root/trading/ASJR/ASJR_OrderFlow_v1/web/vendor/lightweight-charts.standalone.production.js "$tmp/ASJR_OrderFlow_v1/web/vendor/lightweight-charts.standalone.production.js"
+mapfile -t pids < <(ss -H -ltnp 'sport = :8765' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+[[ ${#pids[@]} -eq 1 ]] || { echo 'BLOCKED: confirm unique server PID'; exit 1; }
+/root/trading/venv_new/bin/python "$tmp/ASJR_OrderFlow_v2/live_validate.py" baseline --pid "${pids[0]}" --frames 5,15,60 --seconds 60
+)
+```
+This makes GET requests only, not a broker subscription or deployment. Do not run under resource pressure. Keep aggregate results private.
+
+## R2 — approved read-only app preview, legacy importer remains
+After R1 reviewed and explicit promotion/restart approval, use docs/15 safe promotion process. Confirm exact promoted commit CI, backup, broker reconciliation, no maintenance. Keep shared-import enable/approval absent and V2 paper-execution marker absent. Preview marker enables existing same-origin /static/mckv2.html. One BOT only, no Gateway restart. Existing V1 remains reference. Do not deploy from a dirty tree.
+
+Manual checklist (record PASS/FAIL/BLOCKED, ticker/timeframe, UK time, issue; do not share private raw ticks):
+- [ ] V1 and V2 load, existing selected ticker and contract match.
+- [ ] MES, MNQ, COHR; 1/5/15/60/240m; independent frames; ticker change and reconnect.
+- [ ] OHLCV, VP, footprint and delta compare against stable V1 bars; source/coverage labels, missing not zero.
+- [ ] VWAP/bands and 15m opening range: verify source and accept or adjust proposed duration. New candidate-only analytics need R3 for full verification.
+- [ ] Seven palettes, desktop and mobile, resize/maximize, hide panel, older bars and optional linked crosshair.
+- [ ] Draft BUY and SELL: drag ENTRY/TP/SL, cancel and Test OK; no broker order. MES quantity fixed one.
+- [ ] L1/tape, blotter and separate reports, LogsView/health; connection failure visibly disables entry.
+- [ ] Resource/latency baseline and candidate comparable frames; opening burst and 60-minute soak. Actual targets in docs/15.
+
+## R3 — separate approved shared importer cutover, read-only
+Follow SharedData/CUTOVER.md. Verify stops, backup, watchdog hold and pacing cooldown. Never run duplicate data owners. No paper execution. Compare full shared source including repair provenance, coverage and VWAP/ORH/ORL; watchdog and Discord delivery, recovery, rollback. Unsupported coverage stays blocked. No automatic approval or hold clearing.
+
+## R4 — separate paper acceptance
+Only after R2/R3 pass and separate reviewed execution-enable design/approval: verify actual paper owner, one MES entry, acknowledgement/journal, edit/cancel/close, no unresolved resend. Existing shared read-only startup intentionally disables visual execution. No live orders or real money.
+
+## R5 — release
+Explicit operator approval after all gates, documented results, actual resources/rollback. No partial user release or automatic promotion.
+
+Current status: R1 awaiting operator evidence; R2–R5 not executed. No code changes in this RC1 documentation update.

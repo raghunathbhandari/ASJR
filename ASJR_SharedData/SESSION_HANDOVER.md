@@ -2,9 +2,9 @@
 
 **Last updated:** 8 December 2026 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** 78e455620cd551c50ef9b61a4eb2db3367925886  
+**Last verified implementation commit:** 9cab4ca5327a819880c12998853fc521cb2fbb17  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** APP-B2a — final historical cache fixture correction, combined CI pending. G8 and APP-A/B1/C1/C2/D/E passed integrated offline checks (C2 superseded by D). No production approval.
+**Current phase:** RC1 — integrated offline regression passed, operator manual acceptance preparation. No production approval; first collect V1 health/baseline and broker reconciliation evidence.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -136,3 +136,6 @@ Historical-only OHLCV and recovered footprint bucket summaries now reuse existin
 
 ## APP-B2a — final fixture correction (8 December 2026 UK)
 APP-D combined C2/D CI 48058312891 at 78e4556 succeeded: 67 V2 + 110 V1 + 5 engine + 141 shared = 323 Python cases, JS/Chromium gate passed. Synthetic captured-flow median 36.317ms full vs 5.170ms cached; 98.06% smaller patch bytes, not VPS evidence. B2 CI 48058714385 passed V2/V1/browser and failed exactly one new shared fixture because fake Flow day 'fixture' is not a valid ISO date required by existing session_start; corrected date and strengthen memo-hit assertion for pure historical 1m/5m buckets. No production algorithm/test relaxation. Combined rerun pending. No deploy or broker orders.
+
+## RC1 — manual acceptance preparation (8 December 2026 UK)
+Exact code candidate 9cab4ca5327a819880c12998853fc521cb2fbb17, CI [48059105838](https://github.com/raghunathbhandari/ASJR/actions/runs/48059105838) completed success: 67 V2 +110 V1 +5 engine +142 shared =324 Python tests, JS and real Chromium fixture passed. Synthetic captured aggregate median 35.183ms vs 4.736ms; 98.06% incremental wire reduction; 8,000-record replay exact five frames, persistence p95 57.24ms, callback p95 0.0132ms and contention persistence p95 25.51ms. Not actual VPS measurements. Production main remains 7e71f4e; no deploy, restart, markers, orders or data changes. Operator intends manual testing. First gather current health and positive flat/no working orders/zero unresolved evidence; baseline before promotion; read-only V2 with legacy importer first, shared importer read-only cutover separately after explicit approval and verified stopped owners/backup/600s handoff. Shared read-only pilot disables existing visual execution owner, so a separate reviewed paper enable design is still needed. See [manual acceptance checklist](../ASJR_OrderFlow_v2/docs/17_MANUAL_ACCEPTANCE.md) from SharedData, or docs/17 from V2. This is a documentation-only follow-up; exact code candidate above remains the verified build. Recheck exact promoted commit CI before promotion. No automatic hold clearance or production authorization.
