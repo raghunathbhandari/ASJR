@@ -61,7 +61,7 @@ class PreviewHub:
         self.full_messages = 0
         self.patch_messages = 0
 
-    def sample(self, collector, now=None):
+    def sample(self, collector, now=None, shared_tape=None):
         now = time.monotonic() if now is None else now
         if now - self.last_attempt < self.next_interval and (self.error or not self.latest or self.latest['data']['symbol'] == collector.selected):
             return self.latest
@@ -72,7 +72,7 @@ class PreviewHub:
             if symbol not in collector.watchlist:
                 raise ValueError('No selected ticker')
             state = collector.snapshot(symbol, self.minutes)
-            tape = self.tape(collector, symbol, limit=40)
+            tape = (shared_tape or self.tape)(collector, symbol, limit=40)
             packet, size = build_packet(state, tape, symbol, self.minutes)
             self.revision += 1
             current = dict(type='snapshot', revision=self.revision, data=packet)
@@ -99,8 +99,23 @@ class PreviewHub:
         return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error, sent_bytes=self.sent_bytes, full_messages=self.full_messages, patch_messages=self.patch_messages)
 
 
+def requested_frames(params):
+    """Legacy single minutes or up to three distinct workspace timeframes."""
+    raw = params.get('frames')
+    if raw is not None and 'minutes' in params:
+        raise ValueError('Ambiguous timeframe selection')
+    values = raw.split(',') if raw is not None else [params.get('minutes', '5')]
+    if not 1 <= len(values) <= 3 or any(v not in {str(m) for m in TIMEFRAMES} for v in values):
+        raise ValueError('Invalid timeframe selection')
+    result = tuple(map(int, values))
+    if len(set(result)) != len(result):
+        raise ValueError('Duplicate timeframe selection')
+    return result
+
+
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
+    connections = 0
     app.state.v2_health_row = lambda: _health.health_row([h.health() for h in hubs.values()], time.time())
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
 
@@ -112,7 +127,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     async def health():
         active = [h.health() for h in hubs.values() if h.clients]
         return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
-                    clients=sum(h.clients for h in hubs.values()),
+                    clients=connections, timeframe_subscriptions=sum(h.clients for h in hubs.values()),
                     timeframes={str(m): h.health() for m,h in hubs.items()})
 
     def paper_enabled():
@@ -145,32 +160,46 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
 
     @app.websocket('/api/v2/stream')
     async def stream(ws: WebSocket):
-        requested = ws.query_params.get('minutes', '5')
-        if requested not in {str(m) for m in TIMEFRAMES} or not origin_allowed(ws.headers, https_host) or sum(h.clients for h in hubs.values()) >= 4:
+        nonlocal connections
+        try:
+            frames = requested_frames(ws.query_params)
+        except ValueError:
             await ws.close(code=1008)
             return
-        hub = hubs[int(requested)]
-        hub.clients += 1
-        last = None
+        if not origin_allowed(ws.headers, https_host) or connections >= 4:
+            await ws.close(code=1008)
+            return
+        connections += 1
+        active = [hubs[m] for m in frames]
+        for hub in active:
+            hub.clients += 1
+        last = {}
         try:
             await ws.accept()
             while True:
-                packet = hub.sample(app.state.collector)
-                if hub.error or not packet:
-                    msg = dict(type='waiting', health=hub.health())
-                else:
-                    msg = dict(_delta.select_message(packet, hub.patch, last), health=hub.health())
-                    last = packet['revision']
-                encoded = _delta.encode(msg)
-                await asyncio.wait_for(ws.send_text(encoded.decode()), timeout=3)
-                hub.sent_bytes += len(encoded)
-                hub.full_messages += int(msg['type'] == 'snapshot')
-                hub.patch_messages += int(msg['type'] == 'patch')
+                # One captured tape read per ticker per workspace sampling round.
+                tapes = {}
+                def shared(c, symbol, limit=40):
+                    if symbol not in tapes:
+                        tapes[symbol] = tape(c, symbol, limit=limit)
+                    return tapes[symbol]
+                for hub in active:
+                    packet = hub.sample(app.state.collector, shared_tape=shared)
+                    if hub.error or not packet:
+                        msg = dict(type='waiting', health=hub.health())
+                    else:
+                        msg = dict(_delta.select_message(packet, hub.patch, last.get(hub.minutes)), health=hub.health())
+                        last[hub.minutes] = packet['revision']
+                    msg['timeframe'] = hub.minutes
+                    encoded = _delta.encode(msg)
+                    await asyncio.wait_for(ws.send_text(encoded.decode()), timeout=3)
+                    hub.sent_bytes += len(encoded)
+                    hub.full_messages += int(msg['type'] == 'snapshot')
+                    hub.patch_messages += int(msg['type'] == 'patch')
                 try:
                     event = await asyncio.wait_for(ws.receive(), timeout=2)
                     if event['type'] == 'websocket.disconnect':
                         break
-                    # No commands are accepted over this read-only stream.
                     await ws.close(code=1008)
                     break
                 except asyncio.TimeoutError:
@@ -178,8 +207,10 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         except (WebSocketDisconnect, asyncio.TimeoutError, RuntimeError):
             pass
         finally:
-            hub.clients -= 1
-            if not hub.clients:
-                hub.latest = hub.patch = None
-                hub.payload_bytes = 0
-                hub.last_attempt = float('-inf')
+            connections -= 1
+            for hub in active:
+                hub.clients -= 1
+                if not hub.clients:
+                    hub.latest = hub.patch = None
+                    hub.payload_bytes = 0
+                    hub.last_attempt = float('-inf')
