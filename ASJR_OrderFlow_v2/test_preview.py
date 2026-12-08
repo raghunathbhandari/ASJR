@@ -14,11 +14,11 @@ class FakeCollector:
         self.calls+=1
         self.last_minutes=minutes
         if self.fail: raise RuntimeError('test')
-        return dict(symbol=symbol,contract='MESZ6',status='RECEIVING',bars=[dict(time=1700000000+i*300,open=100,high=102,low=99,close=101,volume=4,delta=2,footprint=[]) for i in range(310)])
+        return dict(symbol=symbol,watchlist=list(self.watchlist),contract=symbol+'Z6',status='RECEIVING',bars=[dict(time=1700000000+i*300,open=100,high=102,low=99,close=101,volume=4,delta=2,footprint=[]) for i in range(310)])
 
 
 def tape(c,symbol,limit):
-    return dict(symbol=symbol,quote=None,trades=[])
+    return dict(symbol=symbol,contract=symbol+'Z6',quote=None,trades=[])
 
 
 class Tests(unittest.TestCase):
@@ -31,12 +31,25 @@ class Tests(unittest.TestCase):
         c=FakeCollector();h=PreviewHub(tape)
         a=h.sample(c,0);b=h.sample(c,1)
         self.assertIs(a,b);self.assertEqual(c.calls,1)
-        self.assertEqual(len(a['data']['bars']),300)
-        self.assertEqual(sum('footprint' in bar for bar in a['data']['bars']),30)
+        self.assertEqual(len(a['data']['bars']),310)
+        self.assertEqual(sum('footprint' in bar for bar in a['data']['bars']),310)
+        self.assertGreater(h.health()['payload_bytes'],0)
     def test_failure_recovery(self):
         c=FakeCollector();h=PreviewHub(tape);first=h.sample(c,0)
         c.fail=True;self.assertIs(h.sample(c,2),first);self.assertEqual(h.health()['status'],'DEGRADED')
         c.fail=False;self.assertEqual(h.sample(c,4)['revision'],2);self.assertEqual(h.health()['status'],'READY')
+    def test_upstream_error_not_ready(self):
+        c=FakeCollector(); original=c.snapshot
+        def stale(symbol, minutes):
+            return dict(original(symbol,minutes),status='ERROR',error='IBKR 10189')
+        c.snapshot=stale
+        h=PreviewHub(tape);p=h.sample(c,0)
+        self.assertEqual(p['data']['source_error_code'],'10189')
+        self.assertEqual(h.health()['status'],'DEGRADED')
+    def test_symbol_switch_bypasses_cache(self):
+        c=FakeCollector();c.watchlist=['MES','MNQ'];h=PreviewHub(tape)
+        h.sample(c,0);c.selected='MNQ'
+        self.assertEqual(h.sample(c,.5)['data']['symbol'],'MNQ')
     def test_timeframes(self):
         c=FakeCollector()
         for m in (1, 5, 15, 60, 240):

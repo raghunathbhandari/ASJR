@@ -1,7 +1,7 @@
 """MckV2 preview: bounded read-only stream over existing private ASGI service."""
 import asyncio
 import logging
-import json
+from importlib.util import spec_from_file_location, module_from_spec
 import time
 from pathlib import Path
 from fastapi import WebSocket
@@ -12,6 +12,11 @@ from starlette.websockets import WebSocketDisconnect
 LOG = logging.getLogger('orderflow.v2')
 ROOT = Path(__file__).resolve().parent
 TIMEFRAMES = (1, 5, 15, 60, 240)
+# V1 loads preview by file path; avoid global sys.path changes.
+_payload_spec = spec_from_file_location('asjr_v2_payload', ROOT/'payload.py')
+_payload = module_from_spec(_payload_spec)
+_payload_spec.loader.exec_module(_payload)
+build_packet, source_health = _payload.build_packet, _payload.source_health
 
 
 def origin_allowed(headers, https_host):
@@ -41,10 +46,11 @@ class PreviewHub:
         self.error = None
         self.elapsed_ms = None
         self.next_interval = interval
+        self.payload_bytes = 0
 
     def sample(self, collector, now=None):
         now = time.monotonic() if now is None else now
-        if now - self.last_attempt < self.next_interval:
+        if now - self.last_attempt < self.next_interval and (self.error or not self.latest or self.latest['data']['symbol'] == collector.selected):
             return self.latest
         self.last_attempt = now
         start = time.monotonic()
@@ -53,26 +59,11 @@ class PreviewHub:
             if symbol not in collector.watchlist:
                 raise ValueError('No selected ticker')
             state = collector.snapshot(symbol, self.minutes)
-            tape = self.tape(collector, symbol, limit=20)
-            # Limit visible history and footprint, preserving actual profile data.
-            bars = []
-            raw = state.get('bars') or []
-            for i, bar in enumerate(raw[-300:]):
-                b = {k: bar.get(k) for k in ('time','open','high','low','close','volume','delta','unknown','source')}
-                if i >= min(len(raw), 300) - 30:
-                    b['footprint'] = bar.get('footprint') or []
-                bars.append(b)
-            keys = ('symbol','contract','day','status','connection','age','demo','volume_unit','reference_levels','levels','previous_session_profile','current_session_profile','reference_status','tick_pending_minutes')
-            packet = {k: state.get(k) for k in keys}
-            packet.update(bars=bars, tape=tape, timeframe=self.minutes,
-                          watchlist=list(collector.watchlist),
-                          enabled=state.get('enabled') or {})
-            # Reject invalid/oversized data before replacing the last good snapshot.
-            encoded = json.dumps(packet, allow_nan=False, separators=(',', ':')).encode()
-            if len(encoded) > 2 * 1024 * 1024:
-                raise ValueError('Snapshot exceeds preview payload limit')
+            tape = self.tape(collector, symbol, limit=40)
+            packet, size = build_packet(state, tape, symbol, self.minutes)
             self.revision += 1
-            self.latest = dict(type='snapshot', revision=self.revision, data=json.loads(encoded))
+            self.latest = dict(type='snapshot', revision=self.revision, data=packet)
+            self.payload_bytes = size
             self.last_success = time.time()
             if self.error:
                 LOG.info('V2 preview | recovered')
@@ -89,7 +80,8 @@ class PreviewHub:
         return self.latest
 
     def health(self):
-        return dict(status='DEGRADED' if self.error else 'READY' if self.last_success else 'IDLE', clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=(self.latest or {}).get('data', {}).get('status'))
+        source = (self.latest or {}).get('data', {}).get('status')
+        return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error)
 
 
 def register_preview(app, https_host, tape):
@@ -103,7 +95,7 @@ def register_preview(app, https_host, tape):
     @app.get('/api/v2/health')
     async def health():
         active = [h.health() for h in hubs.values() if h.clients]
-        return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'IDLE',
+        return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
                     clients=sum(h.clients for h in hubs.values()),
                     timeframes={str(m): h.health() for m,h in hubs.items()})
 
