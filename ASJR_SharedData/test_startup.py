@@ -1,0 +1,46 @@
+"""Pure startup selection and ownership fixtures; never starts a broker."""
+import tempfile
+import unittest
+import json
+from pathlib import Path
+from .startup import APPROVAL,REQUIRED,owner_lease,select,legacy_fenced
+from .health import ENABLE,UNCLEAN
+from .december_ohlcv import HISTORY_LOCK
+
+class StartupTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name);self.live=self.root/"live";self.live.mkdir()
+    def approve(self):
+        (self.live/ENABLE).touch()
+        (self.root/"watchdog_hold").touch()
+        (self.live/"ticks.sqlite").touch()
+        (self.live/HISTORY_LOCK).touch()
+        data=dict.fromkeys(REQUIRED,True)
+        data.update(mode="READ_ONLY",commit="a"*40,last_history_stopped_epoch=100,approved_epoch=700)
+        path=self.live/APPROVAL;path.write_text(json.dumps(data));path.chmod(0o600)
+    def test_legacy_default(self):
+        self.assertFalse(select(self.live))
+        self.assertFalse(legacy_fenced(self.live))
+    def test_owner_lock(self):
+        with owner_lease(self.live):
+            with self.assertRaises(RuntimeError):
+                with owner_lease(self.live):pass
+        with owner_lease(self.live):pass
+    def test_marker_without_approval(self):
+        (self.live/ENABLE).touch()
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+    def test_read_only_approval(self):
+        self.approve()
+        self.assertTrue(select(self.live,commit="a"*40,now=700))
+        with self.assertRaises(RuntimeError):select(self.live,commit="b"*40,now=700)
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=1601)
+        (self.live/"enable_mckv2_paper_execution").touch()
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+    def test_hold_cannot_bypass_by_removing_marker(self):
+        self.approve();(self.live/ENABLE).unlink()
+        with self.assertRaises(RuntimeError):select(self.live)
+        (self.live/APPROVAL).unlink();(self.live/UNCLEAN).touch()
+        with self.assertRaises(RuntimeError):select(self.live)
+
+if __name__=="__main__":unittest.main()

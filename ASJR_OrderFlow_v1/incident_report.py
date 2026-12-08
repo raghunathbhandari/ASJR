@@ -55,6 +55,8 @@ FIXED=set([
 "Recovery disabled or demo","Historical worker not running","Execution disabled","Existing paper connection ready","Paper connection not confirmed","Journal read unavailable","Last request OK","Last request ERROR","Not yet checked","No running dashboard client available for probe","Collector/DB/backfill/order state not tested",
 "Code 2172: controlled upgrade required",
 "V2 idle; no active viewer","V2 active stream sampling failed","V2 upstream feed unavailable","V2 demo; no broker data","V2 active stream not verified","V2 active streams receiving","V2 monitor unavailable"])
+NAMES.add('Shared API Data Import')
+FIXED.update({'Importer ready','Importer idle or paused','Importer stopped intentionally','Importer heartbeat missing or stale','Importer health evidence invalid','Live persistence fault','Live persistence backlog exceeds threshold','Historical worker stopped','IBKR port change requires operator verification','Unclean live persistence; coverage unverified','Importer not connected','Historical request failure','Importer stopped unexpectedly'})
 def allowed_name(n):
     return isinstance(n,str) and (n in NAMES or n in EXTRA or re.fullmatch(r"Stream [A-Z0-9.]{1,10}",n))
 def evidence(v):

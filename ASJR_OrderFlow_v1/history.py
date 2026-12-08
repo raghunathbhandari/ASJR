@@ -53,6 +53,9 @@ def setup(db):
     db.commit()
 
 def download():
+    live=RUNTIME.parent/'live'
+    if any((live/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean')):
+        raise SystemExit('Shared importer ownership or hold; legacy history download refused')
     from ib_insync import IB, Stock
     logging.disable(logging.CRITICAL)
     db = connect_db()

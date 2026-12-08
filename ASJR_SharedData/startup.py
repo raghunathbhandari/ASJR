@@ -1,0 +1,74 @@
+"""Opt-in shared importer selection; no automatic activation or marker changes.
+
+Production main calls this before starting uvicorn. The lock is held across
+the whole runtime; the pre-existing unmodified deployment must first stop.
+"""
+from contextlib import contextmanager
+from pathlib import Path
+import fcntl
+import json
+import math
+import re
+import subprocess
+import time
+from .health import ENABLE,PORT_HOLD,UNCLEAN
+
+APPROVAL="shared_import_pilot_approval.json"
+LOCK="shared_import_owner.lock"
+REQUIRED=("old_bot_stopped","history_stopped","execution_reconciled","backup_verified",
+          "release_ci_passed","coverage_reviewed","no_maintenance","watchdog_wiring_ready",
+          "operator_approval")
+
+def legacy_fenced(runtime):
+    root=Path(runtime)
+    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN))
+
+@contextmanager
+def owner_lease(runtime):
+    with (Path(runtime)/LOCK).open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:raise RuntimeError("OrderFlow importer already owns runtime") from exc
+        yield
+
+def checked_commit():
+    root=Path(__file__).resolve().parent.parent
+    commit=subprocess.run(["git","rev-parse","HEAD"],cwd=root,check=True,capture_output=True,text=True,timeout=5).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}",commit):raise RuntimeError("Deployment commit not verified")
+    dirty=subprocess.run(["git","status","--porcelain","--untracked-files=no"],cwd=root,check=True,capture_output=True,text=True,timeout=5).stdout
+    if dirty.strip():raise RuntimeError("Deployment source modified")
+    return commit
+
+def select(runtime,commit=None,now=None):
+    root=Path(runtime)
+    if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN)):
+        raise RuntimeError("Import recovery hold; no automatic startup or rollback")
+    if not (root/ENABLE).exists():
+        if (root/APPROVAL).exists():raise RuntimeError("Shared approval still present; reviewed rollback required")
+        return False
+    if not (root.parent/"watchdog_hold").is_file():raise RuntimeError("Hold existing watchdog before manual pilot start")
+    if (root/"enable_mckv2_paper_execution").exists():raise RuntimeError("Remove paper execution marker before read-only pilot")
+    if not (root/"ticks.sqlite").is_file():raise RuntimeError("Existing database required")
+    approval=root/APPROVAL
+    if approval.is_symlink() or not approval.is_file() or approval.stat().st_mode&0o077:
+        raise RuntimeError("Private reviewed pilot approval required")
+    with approval.open() as f:raw=f.read(16385)
+    if len(raw)>16384:raise RuntimeError("Pilot approval invalid")
+    data=json.loads(raw)
+    if not isinstance(data,dict) or data.get("mode")!="READ_ONLY" or any(data.get(k) is not True for k in REQUIRED):
+        raise RuntimeError("Pilot evidence missing")
+    actual=checked_commit() if commit is None else commit
+    if data.get("commit")!=actual or not re.fullmatch(r"[0-9a-f]{40}",actual):
+        raise RuntimeError("Pilot approval does not match deployment")
+    now=time.time() if now is None else now
+    stopped=data.get("last_history_stopped_epoch")
+    approved=data.get("approved_epoch")
+    if any(type(x) not in (int,float) or not math.isfinite(x) for x in (stopped,approved)) or not 600<=now-stopped or not 0<=now-approved<=900:
+        raise RuntimeError("Historical cooldown or fresh approval not verified")
+    # A cooperative legacy manual worker must check the fence under this lease.
+    from .december_ohlcv import HISTORY_LOCK
+    lease=root/HISTORY_LOCK
+    if not lease.is_file():raise RuntimeError("Historical lease not verified")
+    with lease.open("a") as f:
+        try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError as exc:raise RuntimeError("Historical owner still active") from exc
+    return True

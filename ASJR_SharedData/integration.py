@@ -5,6 +5,7 @@ No live activation entrypoint in this phase. Existing V1 service remains intact.
 from importlib.util import spec_from_file_location,module_from_spec
 from pathlib import Path
 import fcntl
+import asyncio
 import sys
 import time
 from .collector import Collector
@@ -26,6 +27,12 @@ def make_fixture_app(watchlist,runtime):
     if str(V1) not in sys.path:sys.path.insert(0,str(V1))
     spec=spec_from_file_location("_asjr_shared_fixture_server",V1/"server.py")
     module=module_from_spec(spec)
+    # IsolatedAsyncioTestCase clears the main-thread loop; eventkit's first
+    # import requires one. Keep the fixture loop alive until app construction.
+    try:loop=asyncio.get_event_loop()
+    except RuntimeError:
+        loop=asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
     spec.loader.exec_module(module)
     module.Collector=Collector
     original=module.runtime_checks

@@ -177,4 +177,11 @@ def main():
         print("Watchdog startup retry budget reset; no service started")
         return 0
     cycle();return 0
-if __name__=="__main__":raise SystemExit(main())
+if __name__=="__main__":
+    # Same installed timer, same state/Discord delivery. No auto-start in pilot.
+    import sys
+    sys.path.insert(0,str(ROOT.parent))
+    import incident_report
+    from ASJR_SharedData.watchdog_adapter import install
+    install(sys.modules[__name__],incident_report,RUNTIME/"live")
+    raise SystemExit(main())

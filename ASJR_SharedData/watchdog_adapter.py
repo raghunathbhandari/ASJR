@@ -5,6 +5,7 @@ owns fault/recovery delivery, retry/deduplication and incident publication.
 """
 from pathlib import Path
 from .health import NAME,EVIDENCE,row,startup_blocked
+from .startup import legacy_fenced
 
 def augment_report(data,runtime,held=False):
     check=row(runtime,held)
@@ -26,10 +27,10 @@ def install(watchdog,incident,runtime):
     incident.FIXED.update(EVIDENCE)
     def report():return augment_report(original_report(),root,watchdog.HOLD.exists())
     def candidate(data,held=False,maintenance=False):
-        if startup_blocked(root):return None
+        if startup_blocked(root) or legacy_fenced(root):return None
         return original_candidate(data,held,maintenance)
     def start(which):
-        if startup_blocked(root):return False
+        if startup_blocked(root) or legacy_fenced(root):return False
         return original_start(which)
     def faults(data,held=False,maintenance=False):
         result=original_faults(data,held,maintenance)

@@ -184,7 +184,11 @@ class DecemberCandles:
         else:collector.future_fill.cache.pop(f"FUT:{s}:{c.conId}",None)
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
+def shared_fenced(runtime):
+    return any((Path(runtime)/n).exists() for n in ('enable_shared_import_v2','shared_import_pilot_approval.json','shared_import_port_hold','shared_live_writer_unclean'))
+
 async def manual_import():
+    if shared_fenced(RUNTIME):raise SystemExit('Shared importer ownership or hold; legacy seed refused')
     from ib_insync import IB
     from types import SimpleNamespace
     from futuresfeed import FuturesFill
@@ -195,6 +199,7 @@ async def manual_import():
     with (RUNTIME/HISTORY_LOCK).open("a") as lease:
         try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit("History request currently active; rerun after it releases the lease")
+        if shared_fenced(RUNTIME):raise SystemExit("Shared importer ownership or hold; legacy seed refused")
         with closing(sqlite3.connect(RUNTIME/"ticks.sqlite",timeout=10)) as db:
             reference=ReferenceFill(db)
             collector=SimpleNamespace(active={},enabled=dict.fromkeys(SYMBOLS,True),
@@ -208,6 +213,7 @@ async def manual_import():
             ib.RaiseRequestErrors=True
             try:
                 while True:
+                    if shared_fenced(RUNTIME):raise SystemExit('Shared importer ownership or hold; legacy seed stopped')
                     if active() or GUARD.sample():
                         print("Historical import paused by maintenance/resource guard",flush=True)
                         await asyncio.sleep(30)
