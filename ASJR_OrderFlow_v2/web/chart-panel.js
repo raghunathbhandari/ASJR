@@ -42,7 +42,7 @@ function create(host,overlay,options={}){
  const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
  const candleColors=up=>{const fill=up?palette.up:palette.down;return {fill,outline:theme==="light"&&fill==="#f2f4f5"?"#59666f":theme==="light"&&fill==="#e8c64d"?"#94721b":fill};};
  function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
- function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=chartMode==="footprint"?Math.max(1.4,(Math.min(126,Math.max(50,w*.18))+spacing/2+12)/spacing):1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
+ function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  let linked=false;
  function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
@@ -101,15 +101,15 @@ function create(host,overlay,options={}){
  if(!pix)return;
  const group=Math.max(1,Math.ceil(13/pix)),step=base*group;
  const rowH=Math.min(18,Math.max(12,pix*group*.9));
- const lane=showProfile?core.profiles.lane(right):0,edge=showProfile?right-lane-5:right;
+ // Profiles are background bars, never a reserved candle exclusion lane.
+ const edge=right;
  const spacing=chart.timeScale().options().barSpacing;
  const half=Math.min(73,Math.max(0,spacing/2-2));
  legend.row=chartMode==="footprint"?"Sell | OHLC | Buy | Δ · row $"+(step/100).toFixed(2)+(group>1?" (grouped)":"")+" · inferred":chartMode==="renko"?"Renko · "+money(renkoBrick)+" points · completed "+latest.timeframe+"m closes":chartMode==="balloon"?"Balloon · captured large trades":chartMode==="line"?"Line · real bar closes":"Normal · real OHLC candles";
  legend.mode=chartMode==="footprint"?"Grey dot = unknown side · outline = bar POC":chartMode==="renko"?"Synthetic bricks · 2-brick reversal · real market levels":chartMode==="balloon"?"Circle size = trade size · colour = inferred side":"Gold dot = restored historical OHLC";
  legend.delta=!showDeltaStrip?"":chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
- if(showProfile){core.profiles.profiles(ctx,series,latest,right,floor,palette);
- ctx.strokeStyle=palette.border;ctx.beginPath();ctx.moveTo(edge+2,0);ctx.lineTo(edge+2,floor);ctx.stroke();}
+ if(showProfile)core.profiles.profiles(ctx,series,latest,right,floor,palette);
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
  const short=n=>Math.abs(n)>=10000?(n/1000).toFixed(1)+"k":fmt(n);
  ctx.save();ctx.beginPath();ctx.rect(0,0,edge,floor);ctx.clip();

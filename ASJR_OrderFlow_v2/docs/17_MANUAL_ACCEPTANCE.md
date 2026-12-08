@@ -151,3 +151,6 @@ Operator reports main chart flicker from OHLC detail row wrapping/resizing and r
 
 ## V2.0.20 — comma-separated display prices (8 December 2026 UK)
 Operator requests UK-style thousands separators, e.g. 7,263.00. Grouped two-decimal display formatting for OHLC, last price, DOM/tape, reference labels, native price axis, draft and broker order labels, VP review and dollar amounts. Numeric editable order inputs, tick rounding, payloads and existing V1 separate management/report pages unchanged to avoid changing execution semantics. CI remains paused, visual acceptance pending; no server, importer or broker logic changes.
+
+## V2.0.21 — main chart unrestricted candle width (8 December 2026 UK)
+Operator reports candles clipped at right VP lane. Removed the profile exclusion width and vertical divider, allowing candles, footprint rows, balloons and bottom delta bars to render across the full plot up to the price scale. Both D0 and D-1 profile bars remain background graphics painted before candles; existing axis/price labels preserved. Fit no longer reserves extra space for the profile. Supporting charts remain profile-free and unchanged in purpose. UI only, no data or trading changes; CI paused and visual review pending.
