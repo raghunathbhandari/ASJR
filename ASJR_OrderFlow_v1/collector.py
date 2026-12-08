@@ -11,7 +11,7 @@ import time
 from datetime import datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from engine import Flow, classify, day_et
+from engine import Flow, FlowSnapshotCache, classify, day_et
 from gapfill import GapFill
 from december_ohlcv import floor_for
 from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
@@ -410,6 +410,22 @@ class Collector:
                     self.ib.disconnect()
                 self.db.commit()
             await asyncio.sleep(20)
+
+    def snapshot_v2(self,s,minutes):
+        # Called synchronously by optional V2 hub on the existing collector owner.
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        if cache is None:
+            cache=self._v2_aggregate_cache=FlowSnapshotCache()
+        with cache.activate(self.flow(s)):
+            return self.snapshot(s,minutes)
+
+    def clear_v2_cache(self):
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        if cache is not None:cache.clear()
+
+    def v2_cache_metrics(self):
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        return cache.metrics() if cache is not None else {}
 
     def snapshot(self,s,minutes):
         if s not in self.watchlist:

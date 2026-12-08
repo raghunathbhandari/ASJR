@@ -71,7 +71,7 @@ class PreviewHub:
             symbol = collector.selected
             if symbol not in collector.watchlist:
                 raise ValueError('No selected ticker')
-            state = collector.snapshot(symbol, self.minutes)
+            state = getattr(collector, 'snapshot_v2', collector.snapshot)(symbol, self.minutes)
             tape = (shared_tape or self.tape)(collector, symbol, limit=40)
             packet, size = build_packet(state, tape, symbol, self.minutes)
             self.revision += 1
@@ -128,6 +128,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         active = [h.health() for h in hubs.values() if h.clients]
         return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
                     clients=connections, timeframe_subscriptions=sum(h.clients for h in hubs.values()),
+                    aggregation=getattr(app.state.collector,'v2_cache_metrics',lambda:{})(),
                     timeframes={str(m): h.health() for m,h in hubs.items()})
 
     def paper_enabled():
@@ -214,3 +215,5 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     hub.latest = hub.patch = None
                     hub.payload_bytes = 0
                     hub.last_attempt = float('-inf')
+            if not connections:
+                getattr(app.state.collector,'clear_v2_cache',lambda:None)()
