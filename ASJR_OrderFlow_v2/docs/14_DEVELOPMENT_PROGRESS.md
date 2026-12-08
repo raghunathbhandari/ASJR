@@ -198,3 +198,28 @@ User requested complete feature comparison and an update script at the end of ev
 
 ## V2.0.8 — preserve unrelated VPS working files (8 December 2026 UK)
 V2.0.7 CI 48117835265 passed. Operator VPS deployment blocked by unrelated research/backtest/runtime files. Source guard now requires no staged changes anywhere and clean OrderFlow V1/V2/SharedData/.github paths; checks exact target diff contains only those paths, repeats checks before stop/merge, and uses fast-forward with --no-overwrite-ignore. Unrelated unstaged files are preserved, not stashed, deleted or committed. Research cleanup is an explicit operator action scoped to generated research folders, not a release prerequisite or automatic broad deletion. Three isolated temporary Git tests cover allowed dirty unrelated files, disallowed app/staged changes, target scope and actual safe fast-forward. Version bumped to 2.0.8. Existing health, backup, broker-flat, explicit main promotion and paper/collector gates unchanged. CI pending; no deployment.
+
+## Latest operator handover — 8 December 2026, 17:30 GMT (supersedes earlier status)
+- Verified application candidate **V2.0.8**, exact SHA `ef5975a49c7202d426492b23af0141cf8ef23850`, [CI 48118742299](https://github.com/raghunathbhandari/ASJR/actions/runs/48118742299) completed SUCCESS. V2.0.7 CI also passed. This handover-only commit is not a new application release.
+- Remote main last checked `7e71f4ef7411039d54d81e42d96465dde498b367`; operator VPS HEAD reported `300695523d202181d2ace0867772ea10e39c458c` (not the same as remote main). Verified candidate is a descendant of both; VPS-to-candidate diff restricted to application/release paths. Recheck both immediately before promotion; never reset/force.
+- Operator ran exact V2.0.8 release script --check successfully at 17:29 GMT: current health and active stream freshness PASS; Port 4002 non-loopback binding REVIEW remains. No deployment yet. Earlier 17:01 health confirmed MES/COHR fresh trades and quotes, paper connection ready, journal zero unresolved; earlier bounded backfill warning no longer blocked the latest precheck. Journal zero is not proof of flat positions or zero working orders.
+- Pending: positively verify flat IBKR PAPER account and zero working orders, verified private backup/checkpoint, V1 baseline, reviewed firewall/private binding and safe maintenance-free window. Obtain explicit approval for main fast-forward promotion of the exact tested candidate. Do not promote this documentation-only follow-up in place of the tested application SHA without checking its own evidence.
+- After approval/promotion, operator executes guarded --apply command below; BOT restart only, keep Gateway and existing collector. Confirm header V2.0.8 and /api/v2/version exact SHA, health and browser acceptance. No shared-import or paper execution marker. Actual VPS render/drag to Dec 1, data coverage, footprint, profile, V1 visual parity and performance/soak still pending; do not claim validated on live data. Paper execution and exclusive shared importer cutover separate gates.
+- User wants short replies, exact update script at end of each release response, unique incremented application version, docs and handover updated each task. Research cleanup explicitly scoped to generated research files; never delete unrelated state/backtests/locks. Source guard allows unrelated unstaged files; staged changes or dirty OrderFlow source block.
+
+### VPS operator commands
+```bash
+cd /root/trading/ASJR &&
+git fetch origin develop/orderflow-v2 &&
+git show ef5975a49c7202d426492b23af0141cf8ef23850:ASJR_OrderFlow_v2/release_preview.sh > /tmp/asjr-release-preview.sh &&
+bash /tmp/asjr-release-preview.sh --check
+```
+Only after verified prerequisites and approved exact SHA is origin/main:
+```bash
+bash /tmp/asjr-release-preview.sh --apply ef5975a49c7202d426492b23af0141cf8ef23850
+```
+Then verify `curl -fsS http://127.0.0.1:8765/api/v2/version` and Ctrl+F5 at `http://localhost:8765/static/mckv2.html`. Do not rerun blindly if blocked.
+
+### New AI session prompt
+Continue ASJR OrderFlow V2 and ASJR Shared API Data Import in private GitHub raghunathbhandari/ASJR, branch develop/orderflow-v2. Read this latest handover section and V2 docs/17_MANUAL_ACCEPTANCE.md, docs/16_FEATURE_PARITY.md, SharedData CUTOVER.md, and existing V1 handoff. Reverify branch/main/CI. Candidate V2.0.8 ef5975a49c7202d426492b23af0141cf8ef23850 CI passed; VPS precheck passed 17:29 GMT; still not deployed. Next: collect missing broker-flat/zero-orders, backup, baseline and firewall review evidence, confirm explicit main promotion approval, then provide guarded exact deployment script. Preserve V1 importer, single SQLite, existing broker clients and fixed MES 1 contract. Do not enable V2 paper or shared importer without separate acceptance/approval. Institutional V1 is visual/functional reference; validate live chart lines/modes/timeframes/history through Dec 1 if covered, DOM and trade controls. Keep responses short; end every release update with script, version, commit and CI. Update Git docs and session handover after each task.
+
