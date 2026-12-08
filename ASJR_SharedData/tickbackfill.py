@@ -83,15 +83,18 @@ class TickBackfill:
 
     def schedule(self,symbol,flow,recovered,now=None,futures=False,historical=False):
         starts=sorted({ts//WINDOW*WINDOW for ts in self.candidates(flow,recovered,now,futures,historical)})
-        for start in starts:
-            for kind in ("BID_ASK","TRADES"):
-                self.db.execute("INSERT OR IGNORE INTO gap_tick_jobs VALUES(?,?,?,?,?,0)",
-                    (symbol,flow.day,start,kind,start))
-        self.db.commit()
+        if starts:
+            existing=set(self.db.execute("SELECT start,kind FROM gap_tick_jobs WHERE symbol=? AND day=?",(symbol,flow.day)))
+            missing=[(symbol,flow.day,start,kind,start) for start in starts
+                     for kind in ("BID_ASK","TRADES") if (start,kind) not in existing]
+            if missing:
+                with self.db:
+                    self.db.executemany("INSERT OR IGNORE INTO gap_tick_jobs VALUES(?,?,?,?,?,0)",missing)
         return starts
 
-    def next_job(self,symbol,flow,recovered,futures=False,newest_first=False,historical=False):
-        starts=set(self.schedule(symbol,flow,recovered,futures=futures,historical=historical))
+    def next_job(self,symbol,flow,recovered,futures=False,newest_first=False,historical=False,scheduled_starts=None):
+        starts=set(self.schedule(symbol,flow,recovered,futures=futures,historical=historical)
+                   if scheduled_starts is None else scheduled_starts)
         now=time.monotonic()
         if now<self.route_retry.get(symbol,0):return None
         direction="DESC" if newest_first else "ASC"
@@ -130,12 +133,14 @@ class TickBackfill:
         # Cursor and page are one atomic transaction; identical genuine prints
         # within a second are preserved rather than deduplicated by price/size.
         with self.db:
+            changed=self.db.execute("""UPDATE gap_tick_jobs SET cursor=?,done=?
+                WHERE symbol=? AND day=? AND start=? AND kind=? AND cursor=? AND done=0""",
+                (nxt,int(nxt>=end),symbol,day,start,kind,cursor)).rowcount
+            if changed!=1:
+                return False
             self.db.executemany("""INSERT INTO gap_ticks
                 (symbol,day,start,kind,ts,price,size,bid,ask,bid_size,ask_size,exchange,conditions)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rows)
-            self.db.execute("""UPDATE gap_tick_jobs SET cursor=?,done=?
-                WHERE symbol=? AND day=? AND start=? AND kind=? AND cursor=?""",
-                (nxt,int(nxt>=end),symbol,day,start,kind,cursor))
         return True
 
     def build(self,symbol,flow,starts):

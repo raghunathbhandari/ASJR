@@ -20,11 +20,14 @@ def main():
     for name in MODULES:
         sys.modules[name]=importlib.import_module("ASJR_SharedData."+name)
     loader=unittest.TestLoader()
-    suite=loader.loadTestsFromNames(SUITES+["ASJR_SharedData.test_candidate","ASJR_SharedData.test_live_writer"])
+    suite=loader.loadTestsFromNames(SUITES+["ASJR_SharedData.test_candidate","ASJR_SharedData.test_live_writer","ASJR_SharedData.test_coordination"])
     suite.addTests(loader.discover(str(root/"ASJR_OrderFlow_v1"/"tests"),pattern="test_engine.py"))
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     print("SHARED IMPORT CANDIDATE | cases=%d | failures=%d | errors=%d" %
           (result.testsRun,len(result.failures),len(result.errors)))
+    if result.wasSuccessful():
+        from .benchmark_import import main as benchmark
+        benchmark()
     return 0 if result.wasSuccessful() else 1
 
 if __name__=="__main__":raise SystemExit(main())

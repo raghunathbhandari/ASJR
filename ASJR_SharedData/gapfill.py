@@ -4,6 +4,7 @@ import fcntl
 import logging
 import math
 import os
+import sqlite3
 import time
 from datetime import datetime, timezone,timedelta
 from copy import copy
@@ -82,6 +83,8 @@ class GapFill:
         self.december=DecemberCandles(db,runtime)
         self.last_tick_symbol=None
         self.db_version=self.db.execute('PRAGMA data_version').fetchone()[0]
+        self.version_source=None
+        self.cache_invalidations=0
         self.running_symbol=None
         self.running_task=None
         self.reference=ReferenceFill(db)
@@ -89,15 +92,43 @@ class GapFill:
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
 
     def refresh_external(self,collector=None):
-        version=self.db.execute('PRAGMA data_version').fetchone()[0]
-        if version!=self.db_version:
+        writer=getattr(collector,"live_writer",None)
+        m=writer.metrics() if writer is not None else {}
+        # Use the writer's observation only while healthy and recent. Its own
+        # live commits do not change its data_version. Main-loop history writes
+        # and other connections still invalidate. On stale/missing observation
+        # conservatively revert to this connection's data_version.
+        if (m.get("status")=="READY" and m.get("external_version") is not None
+                and m.get("external_observation_age_ms") is not None
+                and m["external_observation_age_ms"]<=500):
+            source=writer
+            version=m["external_version"]
+        else:
+            source=None
+            version=self.db.execute('PRAGMA data_version').fetchone()[0]
+        if source is not self.version_source or version!=self.db_version:
+            self.version_source=source
             self.db_version=version
+            self.cache_invalidations+=1
             self.cache.clear()
             self.reference.cache.clear();self.reference.chart_cache.clear();self.reference.swing_cache.clear()
             self.archive.cache.clear()
+            if self.tickfill:self.tickfill.cache.clear()
             if collector is not None:
                 collector.future_fill.cache.clear()
                 collector.future_fill.archive.cache.clear()
+
+    @staticmethod
+    def live_pressure(collector):
+        writer=getattr(collector,"live_writer",None)
+        if writer is None:return False
+        m=writer.metrics()
+        return (m["status"]!="READY" or m["pending"]>=max(1,m["capacity"]//4)
+                or m["oldest_ms"]>=250)
+
+    @staticmethod
+    def is_busy(exc):
+        return getattr(exc,"sqlite_errorcode",0)&255 in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
 
     def rows(self,symbol,day):
         key=(symbol,day)
@@ -227,7 +258,7 @@ class GapFill:
                     starts=self.tickfill.schedule(key,base,rows,futures=True)
                     self.tickfill.build(key,base,starts)
                     if selected is None and tick_due:
-                        job=self.tickfill.next_job(key,base,rows,futures=True,newest_first=True)
+                        job=self.tickfill.next_job(key,base,rows,futures=True,newest_first=True,scheduled_starts=starts)
                         if job is not None:selected=item+("tick",job)
             else:
                 days=self.stock_tick_days(symbol,now)
@@ -237,7 +268,7 @@ class GapFill:
                     starts=self.tickfill.schedule(storage,base,positive,historical=True)
                     self.tickfill.build(storage,base,starts)
                     if selected is None and tick_due:
-                        job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True)
+                        job=self.tickfill.next_job(storage,base,positive,newest_first=True,historical=True,scheduled_starts=starts)
                         if job is not None:selected=item+("tick",job)
         return selected
 
@@ -250,7 +281,17 @@ class GapFill:
             if maintenance_active() or GUARD.sample():
                 await asyncio.sleep(15)
                 continue
-            work=self.next_work(collector)
+            if self.live_pressure(collector):
+                await asyncio.sleep(1)
+                continue
+            try:
+                work=self.next_work(collector)
+            except sqlite3.OperationalError as exc:
+                if self.db.in_transaction:self.db.rollback()
+                if not self.is_busy(exc):raise
+                LOG.warning('SHARED IMPORT | history scheduler deferred: SQLite busy')
+                await asyncio.sleep(1)
+                continue
             if work is None:
                 await asyncio.sleep(5)
                 continue
@@ -259,7 +300,7 @@ class GapFill:
             if kind=="gap":
                 self.last_attempt[symbol]=time.monotonic()
             async def recover_one():
-                if maintenance_active() or GUARD.sample():return
+                if maintenance_active() or GUARD.sample() or self.live_pressure(collector):return
                 lease=None
                 if self.december.runtime is not None:
                     lease=(self.december.runtime/HISTORY_LOCK).open("a")
@@ -277,7 +318,7 @@ class GapFill:
                         int(os.getenv("OF_IB_PORT","4002")),
                         clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
                         timeout=10,readonly=True)
-                    if maintenance_active() or GUARD.sample() or not collector.enabled.get(symbol,False):return
+                    if maintenance_active() or GUARD.sample() or self.live_pressure(collector) or not collector.enabled.get(symbol,False):return
                     if not (symbol in collector.active and symbol in collector.desired()) and not (
                             history_allowed(collector,symbol) and self.december.runtime is not None):
                         return
@@ -313,6 +354,7 @@ class GapFill:
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    if isinstance(exc,sqlite3.Error) and self.db.in_transaction:self.db.rollback()
                     delay=0
                     if operation in ("connect","qualify_history"):
                         delay=60

@@ -364,8 +364,11 @@ class Collector:
     async def run(self):
         # Candidate only. Production V1 still owns the runtime until approved cutover.
         self.db.commit()
-        self.live_writer=LiveTickWriter(self.runtime/"ticks.sqlite")
+        self.live_writer=LiveTickWriter(self.runtime/"ticks.sqlite",run_id=self.run_id)
         try:
+            # Main-loop historical writes may contend with the short live batch.
+            # Bound lock waits; no cross-thread sharing of this connection.
+            self.db.execute('PRAGMA busy_timeout=100')
             self.live_writer.start()
             await self._run_import()
         except WriterFault:
