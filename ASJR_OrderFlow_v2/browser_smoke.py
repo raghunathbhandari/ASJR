@@ -13,7 +13,7 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1920,'height':700})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.set_content((ROOT/'web/index.html').read_text().replace('<link rel="stylesheet" href="/mckv2-assets/style.css">','').replace('<script src="/mckv2-assets/app.js" defer></script>',''))
+    page.set_content((ROOT/'web/index.html').read_text().replace('<link rel="stylesheet" href="/mckv2-assets/style.css?v=2">','').replace('<script src="/mckv2-assets/app.js?v=2" defer></script>',''))
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{window.mockPacket=packet;window.WebSocket=class {constructor(){window.mockSocket=this;setTimeout(()=>this.onmessage?.({data:JSON.stringify(window.mockPacket)}),20)} close(){this.onclose?.()}}}''',packet)
     page.add_script_tag(content=(ROOT/'web/app.js').read_text())
@@ -29,15 +29,23 @@ with sync_playwright() as p:
     assert page.locator('#tp').input_value()!='116'
     page.click('#okDraft');assert 'No order sent' in page.locator('#draftStatus').text_content()
     page.click('#sellDraft');page.click('#cancelDraft');assert page.locator('#draftFields').is_hidden()
+    assert page.locator('#ticker').input_value()=='MES'
+    assert 'Latest' in page.locator('#footprintReadout .bar-info').text_content()
+    page.click('[data-candle=footprint][data-step="-1"]');page.wait_for_function("document.querySelector('#footprintReadout .bar-info').textContent.startsWith('Selected')")
+    page.click('[data-candle=footprint][data-step="0"]')
+    page.locator('#mainMenu summary').click()
     page.select_option('#theme','light')
     assert page.locator('body').get_attribute('data-theme')=='light'
     page.select_option('#scheme','purple-green')
     assert page.locator('body').evaluate("e=>e.style.getPropertyValue('--pos')")=='#38b978'
+    page.locator('#mainMenu summary').click()
     box=page.locator('[data-split=trade]').bounding_box()
     page.mouse.move(box['x']+2,box['y']+50);page.mouse.down();page.mouse.move(box['x']+60,box['y']+50);page.mouse.up()
+    page.locator('#mainMenu summary').click()
     page.click('#toggleTrade');assert page.locator('#trade').evaluate('e=>e.getBoundingClientRect().width')==0
     page.click('#resetLayout');assert page.locator('#trade').evaluate('e=>e.getBoundingClientRect().width')>0
-    page.locator('header summary').click();assert page.get_by_text('Order Management',exact=True).first.is_visible()
+    assert page.get_by_text('Order Management',exact=True).first.is_visible()
+    page.locator('#mainMenu summary').click()
     page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting'})})")
     assert 'waiting' in page.locator('#status').text_content()
     page.evaluate("window.mockSocket.onmessage({data:JSON.stringify(window.mockPacket)})")

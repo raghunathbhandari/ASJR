@@ -11,6 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 
 LOG = logging.getLogger('orderflow.v2')
 ROOT = Path(__file__).resolve().parent
+TIMEFRAMES = (1, 5, 15, 60, 240)
 
 
 def origin_allowed(headers, https_host):
@@ -27,8 +28,10 @@ class PreviewHub:
     No broker calls, independent subscriptions, or tasks when nobody is viewing.
     Full snapshots are temporary compatibility path, not incremental P1b.
     """
-    def __init__(self, tape, interval=2):
-        self.tape, self.interval = tape, interval
+    def __init__(self, tape, interval=2, minutes=5):
+        if minutes not in TIMEFRAMES:
+            raise ValueError('Invalid timeframe')
+        self.tape, self.interval, self.minutes = tape, interval, minutes
         self.last_attempt = float('-inf')
         self.latest = None
         self.revision = 0
@@ -49,7 +52,7 @@ class PreviewHub:
             symbol = collector.selected
             if symbol not in collector.watchlist:
                 raise ValueError('No selected ticker')
-            state = collector.snapshot(symbol, 5)
+            state = collector.snapshot(symbol, self.minutes)
             tape = self.tape(collector, symbol, limit=20)
             # Limit visible history and footprint, preserving actual profile data.
             bars = []
@@ -61,7 +64,9 @@ class PreviewHub:
                 bars.append(b)
             keys = ('symbol','contract','day','status','connection','age','demo','volume_unit','reference_levels','levels','previous_session_profile','current_session_profile','reference_status','tick_pending_minutes')
             packet = {k: state.get(k) for k in keys}
-            packet.update(bars=bars, tape=tape, timeframe=5)
+            packet.update(bars=bars, tape=tape, timeframe=self.minutes,
+                          watchlist=list(collector.watchlist),
+                          enabled=state.get('enabled') or {})
             # Reject invalid/oversized data before replacing the last good snapshot.
             encoded = json.dumps(packet, allow_nan=False, separators=(',', ':')).encode()
             if len(encoded) > 2 * 1024 * 1024:
@@ -88,7 +93,7 @@ class PreviewHub:
 
 
 def register_preview(app, https_host, tape):
-    hub = PreviewHub(tape)
+    hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
 
     @app.get('/static/mckv2.html')
@@ -97,13 +102,18 @@ def register_preview(app, https_host, tape):
 
     @app.get('/api/v2/health')
     async def health():
-        return hub.health()
+        active = [h.health() for h in hubs.values() if h.clients]
+        return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'IDLE',
+                    clients=sum(h.clients for h in hubs.values()),
+                    timeframes={str(m): h.health() for m,h in hubs.items()})
 
     @app.websocket('/api/v2/stream')
     async def stream(ws: WebSocket):
-        if not origin_allowed(ws.headers, https_host) or hub.clients >= 4:
+        requested = ws.query_params.get('minutes', '5')
+        if requested not in {str(m) for m in TIMEFRAMES} or not origin_allowed(ws.headers, https_host) or sum(h.clients for h in hubs.values()) >= 4:
             await ws.close(code=1008)
             return
+        hub = hubs[int(requested)]
         hub.clients += 1
         last = None
         try:

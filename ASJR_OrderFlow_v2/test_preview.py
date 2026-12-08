@@ -12,6 +12,7 @@ class FakeCollector:
     fail=False
     def snapshot(self,symbol,minutes):
         self.calls+=1
+        self.last_minutes=minutes
         if self.fail: raise RuntimeError('test')
         return dict(symbol=symbol,contract='MESZ6',status='RECEIVING',bars=[dict(time=1700000000+i*300,open=100,high=102,low=99,close=101,volume=4,delta=2,footprint=[]) for i in range(310)])
 
@@ -36,6 +37,14 @@ class Tests(unittest.TestCase):
         c=FakeCollector();h=PreviewHub(tape);first=h.sample(c,0)
         c.fail=True;self.assertIs(h.sample(c,2),first);self.assertEqual(h.health()['status'],'DEGRADED')
         c.fail=False;self.assertEqual(h.sample(c,4)['revision'],2);self.assertEqual(h.health()['status'],'READY')
+    def test_timeframes(self):
+        c=FakeCollector()
+        for m in (1, 5, 15, 60, 240):
+            packet=PreviewHub(tape, minutes=m).sample(c,0)
+            self.assertEqual(packet['data']['timeframe'],m)
+            self.assertEqual(c.last_minutes,m)
+            self.assertEqual(packet['data']['watchlist'],['MES'])
+        with self.assertRaises(ValueError): PreviewHub(tape,minutes=2)
     def test_routes(self):
         app=FastAPI();app.state.collector=FakeCollector();register_preview(app,None,tape)
         with TestClient(app,base_url='http://localhost:8765') as c:
@@ -44,8 +53,12 @@ class Tests(unittest.TestCase):
             self.assertEqual(c.get('/api/v2/health').json()['status'],'IDLE')
             with self.assertRaises(WebSocketDisconnect):
                 with c.websocket_connect('ws://localhost:8765/api/v2/stream',headers={'origin':'https://evil.example'}): pass
-            with c.websocket_connect('ws://localhost:8765/api/v2/stream',headers={'origin':'http://localhost:8765'}) as ws:
-                self.assertEqual(ws.receive_json()['data']['contract'],'MESZ6')
+            with self.assertRaises(WebSocketDisconnect):
+                with c.websocket_connect('ws://localhost:8765/api/v2/stream?minutes=2',headers={'origin':'http://localhost:8765'}): pass
+            with c.websocket_connect('ws://localhost:8765/api/v2/stream?minutes=15',headers={'origin':'http://localhost:8765'}) as ws:
+                packet=ws.receive_json()['data']
+                self.assertEqual(packet['contract'],'MESZ6')
+                self.assertEqual(packet['timeframe'],15)
                 ws.send_text('submit')
                 with self.assertRaises(WebSocketDisconnect):ws.receive_json()
 
