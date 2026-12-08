@@ -69,6 +69,7 @@ def levels(side,entry,tp,sl,symbol="MES"):
 def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES"):
     entry,tp,sl=levels(side,entry,tp,sl,symbol)
     qty(n)
+    if symbol=='MES' and n!=1:raise ValueError('MES opening quantity is fixed at 1 contract')
     if kind not in ("LIMIT","MARKET"):raise ValueError("Choose LIMIT or MARKET")
     a,b,c=ids
     opposite="SELL" if side=="BUY" else "BUY"
@@ -615,6 +616,8 @@ class VisualTrading:
         a,rid=d.get("action"),d.get("request_id")
         symbol=d.get("symbol","MES")
         instrument(symbol)
+        if a=="open" and symbol=="MES" and (type(d.get("quantity")) is not int or d["quantity"]!=1):
+            raise ValueError("MES opening quantity is fixed at 1 contract")
         async with self.lock:
             from maintenance import active,blocked_message
             if active() and a=="open":

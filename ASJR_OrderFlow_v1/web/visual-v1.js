@@ -163,7 +163,8 @@ const ASJRTradeAmounts=(()=>{
   by("sellTrade").setAttribute("aria-pressed",String(side==="SELL"));
   by("buyTrade").textContent=side==="BUY"?"✓ BUY":"BUY";
   by("sellTrade").textContent=side==="SELL"?"✓ SELL":"SELL";
-  by("tradeQty").disabled=busy||selecting||!!drag;
+  if(symbol==="MES")by("tradeQty").value="1";
+  by("tradeQty").disabled=busy||selecting||!!drag||symbol==="MES";
   picker.disabled=busy||!!drag||selecting;
   by("limitType").disabled=by("marketType").disabled=locked||!side||!draftAllowed();
   by("limitType").setAttribute("aria-pressed",String(kind==="LIMIT"));
@@ -320,7 +321,7 @@ const ASJRTradeAmounts=(()=>{
  function start(nextSide,nextKind){
   if(!["BUY","SELL"].includes(nextSide)||!["LIMIT","MARKET"].includes(nextKind)){reportError("Select BUY or SELL, then LIMIT or MARKET");return;}
   log("CLICK",nextKind+" / "+nextSide);
-  const m=mark(),n=Number(by("tradeQty").value);
+  const m=mark(),n=symbol==="MES"?1:Number(by("tradeQty").value);
   if(busy||selecting||drag||!draftAllowed()||!Number.isFinite(m)||!Number.isInteger(n)||n<1||n>100){reportError("Draft requires a chart price and quantity 1–100");return;}
   const entry=draft?.entry??snap(m),sign=nextSide==="BUY"?1:-1,offset=isFuture?10:Math.max(step,snap(entry*0.01));
   const old=draft,changedSide=old&&old.side!==nextSide;
@@ -348,7 +349,7 @@ const ASJRTradeAmounts=(()=>{
  by("confirmTrade").onclick=()=>{
   log("CLICK",draft?.preview?"Test OK":"OK");
   if(!draft||busy||selecting||drag)return;
-  const d=draft,n=Number(by("tradeQty").value);
+  const d=draft,n=symbol==="MES"?1:Number(by("tradeQty").value);
   if(!Number.isInteger(n)||n<1||n>100){reportError("Quantity must be 1–100");return;}
   d.quantity=n;
   if(!chartReady()||(isFuture&&d.contract!==latest.contract)){reportError("Draft chart contract changed or unavailable; discard and create again");return;}

@@ -6,11 +6,19 @@ from visual_trading import bracket, levels, tick, qty, owned, CLIENT, connect_pa
 
 class VisualTest(unittest.TestCase):
     def test_buy_limit_bracket(self):
-        a,b,c=bracket([1,2,3],"DU123","ASJRVT:test","BUY","LIMIT",2,7300,7310,7290)
+        a,b,c=bracket([1,2,3],"DU123","ASJRVT:test","BUY","LIMIT",1,7300,7310,7290)
         self.assertEqual((a.action,a.orderType,a.tif,a.transmit),("BUY","LMT","GTC",False))
         self.assertEqual((b.action,b.parentId,b.lmtPrice,b.transmit),("SELL",1,7310,False))
         self.assertEqual((c.action,c.parentId,c.auxPrice,c.transmit),("SELL",1,7290,True))
-        self.assertTrue(all(o.totalQuantity==2 for o in (a,b,c)))
+        self.assertTrue(all(o.totalQuantity==1 for o in (a,b,c)))
+        with self.assertRaises(ValueError):bracket([1,2,3],'DU123','ASJRVT:test','BUY','LIMIT',2,7300,7310,7290,'MES')
+        other=bracket([1,2,3],'DU123','ASJRVT:test','BUY','LIMIT',2,7300,7310,7290,'MNQ')
+        self.assertTrue(all(o.totalQuantity==2 for o in other))
+    def test_mes_direct_owner_blocks_before_broker(self):
+        v=VisualTrading.__new__(VisualTrading)
+        for n in (2,0,True,1.0,'1',None):
+            with self.assertRaisesRegex(ValueError,'fixed at 1'):
+                asyncio.run(v.command(dict(action='open',symbol='MES',quantity=n)))
     def test_sell_market_bracket(self):
         a,b,c=bracket([4,5,6],"DU123","ASJRVT:test","SELL","MARKET",1,7300,7290,7310)
         self.assertEqual((a.action,a.orderType,a.tif),("SELL","MKT","DAY"))
