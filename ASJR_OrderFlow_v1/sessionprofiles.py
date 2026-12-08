@@ -1,5 +1,5 @@
 """Separate previous OHLCV session and current observed tick profile for chart display."""
-from engine import value_area
+from engine import value_area, active_profile_cache
 from swingprofile import full_swing_profile
 
 def previous_profile(day,bars,tick,scope,complete=False):
@@ -10,6 +10,36 @@ def previous_profile(day,bars,tick,scope,complete=False):
     return p
 
 def current_profile(day,flow,ready,in_session):
+    cache=active_profile_cache()
+    if cache is None:
+        return _current_profile(day,flow,ready,in_session)
+    # Freeze included inputs in original summation order.
+    live=[]
+    recovered=[]
+    weight=0
+    for ts,fp in flow.footprint.items():
+        if not in_session(ts):continue
+        cells=tuple((cents,data.get('buy',0),data.get('sell',0),data.get('unknown',0))
+                    for cents,data in fp.items())
+        weight+=1+len(cells)
+        if weight>12000:
+            cache.memo_bypasses+=1
+            return _current_profile(day,flow,ready,in_session)
+        live.append((ts,cells))
+    for ts,data in ready.items():
+        if ts in flow.bars or not in_session(ts):continue
+        cells=tuple((r['price'],r.get('buy',0),r.get('sell',0),r.get('unknown',0))
+                    for r in data['profile'])
+        weight+=1+len(cells)
+        if weight>12000:
+            cache.memo_bypasses+=1
+            return _current_profile(day,flow,ready,in_session)
+        recovered.append((ts,cells))
+    key=('current',day,flow.bin_cents,tuple(live),tuple(recovered))
+    return cache.memo_profile(key,weight,lambda:_current_profile(day,flow,ready,in_session))
+
+
+def _current_profile(day,flow,ready,in_session):
     rows={}
     def add(cents,data):
         r=rows.setdefault(cents,dict(price=cents/100,buy=0.,sell=0.,unknown=0.))

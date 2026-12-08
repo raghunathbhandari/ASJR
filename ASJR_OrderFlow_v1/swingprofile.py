@@ -1,7 +1,17 @@
 """TradingView ASJR OF v1.7 total-volume profile parity, using minute OHLCV."""
 import math
+from engine import active_profile_cache
 
 def full_swing_profile(samples,count=100,va=.70,tick=.01):
+    cache = active_profile_cache()
+    if cache is None:
+        return _full_swing_profile(samples,count,va,tick)
+    rows = tuple(tuple(row) for row in samples)
+    return cache.memo_profile(('swing',count,va,tick,rows),len(rows),
+                              lambda: _full_swing_profile(rows,count,va,tick))
+
+
+def _full_swing_profile(samples,count=100,va=.70,tick=.01):
     # Pine v1.7: positive-volume samples only; adaptive rows rounded to mintick.
     samples=[(float(h),float(l),float(v)) for h,l,v in samples
              if all(math.isfinite(float(x)) for x in (h,l,v)) and h>=l>0 and v>0]

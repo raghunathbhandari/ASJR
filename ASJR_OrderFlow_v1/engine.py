@@ -5,6 +5,7 @@ from math import isfinite
 from collections import defaultdict, deque, OrderedDict
 from contextvars import ContextVar
 from contextlib import contextmanager
+from copy import deepcopy
 from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
@@ -50,6 +51,10 @@ def value_area(rows):
     return {"poc": rows[poc]["price"], "val": rows[lo]["price"], "vah": rows[hi]["price"]}
 
 _v2_snapshot_cache = ContextVar('v2_snapshot_cache', default=None)
+
+
+def active_profile_cache():
+    return _v2_snapshot_cache.get()
 
 def aggregate_bars(minute_bars, footprint, minutes):
     bars = {}
@@ -168,6 +173,9 @@ class FlowSnapshotCache:
         self.reused_buckets = 0
         self.profile_builds = 0
         self.fallbacks = 0
+        self.profile_memo = OrderedDict()
+        self.memo_weight = 0
+        self.memo_hits = self.memo_misses = self.memo_bypasses = 0
 
     def clear(self):
         if self.flow is not None and getattr(self.flow, '_v2_observer', None) is self:
@@ -175,6 +183,8 @@ class FlowSnapshotCache:
         self.flow = None
         self.day = None
         self.frames.clear()
+        self.profile_memo.clear()
+        self.memo_weight = 0
         self.profile = self.profile_levels = self.trade_revision = None
 
     @contextmanager
@@ -195,6 +205,8 @@ class FlowSnapshotCache:
         if self.day != flow.day:
             self.day = flow.day
             self.frames.clear()
+            self.profile_memo.clear()
+            self.memo_weight = 0
         for minutes, frame in self.frames.items():
             frame['dirty'].add(minute//(minutes*60)*(minutes*60))
         self.profile = self.profile_levels = self.trade_revision = None
@@ -247,7 +259,27 @@ class FlowSnapshotCache:
                     levels=dict(self.profile_levels) if self.profile_levels is not None else None,
                     bubbles=[dict(b) for b in flow.bubbles], gaps=flow.gaps, bin_cents=flow.bin_cents)
 
+    def memo_profile(self, key, weight, compute):
+        """Exact immutable input keys; bounded entries and retained row count."""
+        if weight > 12000:
+            self.memo_bypasses += 1
+            return compute()
+        if key in self.profile_memo:
+            self.memo_hits += 1
+            self.profile_memo.move_to_end(key)
+            return deepcopy(self.profile_memo[key][1])
+        self.memo_misses += 1
+        result = compute()
+        while self.profile_memo and (len(self.profile_memo) >= 6 or self.memo_weight + weight > 24000):
+            _, (old_weight, _) = self.profile_memo.popitem(last=False)
+            self.memo_weight -= old_weight
+        self.profile_memo[key] = (weight, deepcopy(result))
+        self.memo_weight += weight
+        return result
+
     def metrics(self):
         return dict(frames=len(self.frames), rebuilt_buckets=self.rebuilt_buckets,
                     reused_buckets=self.reused_buckets, profile_builds=self.profile_builds,
-                    fallbacks=self.fallbacks)
+                    fallbacks=self.fallbacks, profile_memo_entries=len(self.profile_memo),
+                    profile_memo_rows=self.memo_weight, profile_memo_hits=self.memo_hits,
+                    profile_memo_misses=self.memo_misses, profile_memo_bypasses=self.memo_bypasses)
