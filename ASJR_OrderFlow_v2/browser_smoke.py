@@ -123,8 +123,12 @@ with sync_playwright() as p:
     for field in ['entry','sl','tp']:expect(draft_handle(field)).to_be_visible()
     def drag_draft(field,delta):
         before=float(page.locator('#'+field).input_value())
-        box=draft_handle(field).bounding_box()
+        handle=draft_handle(field)
+        expect(handle).to_be_enabled()
+        handle.hover()
+        box=handle.bounding_box()
         x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        assert page.evaluate('p=>document.elementFromPoint(p.x,p.y)?.closest("[data-field]")?.dataset.field',{'x':x,'y':y})==field
         page.mouse.move(x,y);page.mouse.down()
         expect(page.locator('#okDraft')).to_be_disabled()
         page.mouse.move(x,y+delta,steps=5);page.mouse.up()

@@ -52,3 +52,10 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 .draft-order-line button{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:11px;font-weight:600;line-height:1.2;padding:2px 5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:var(--bg);color:var(--draft-line);border:1px solid var(--draft-line);border-radius:0;pointer-events:auto;touch-action:none;cursor:ns-resize}
 .draft-order-line[data-fixed=true],.draft-order-line[data-fixed=true] button{cursor:default;pointer-events:none}
 .draft-order-line[data-active=true]{z-index:10}
+
+/* Keep label hit targets above line hit strips even when bracket prices are close. */
+.draft-order-line{transform:none;margin-top:-6px;pointer-events:none}
+.draft-order-line::before{top:0;height:12px;border:0;background:linear-gradient(to bottom,transparent 5px,var(--draft-line) 5px,var(--draft-line) 7px,transparent 7px);pointer-events:auto;z-index:1}
+.draft-order-line button{z-index:2}
+.draft-order-line[data-fixed=true]::before{pointer-events:none}
+.draft-order-line[data-active=true]{z-index:10}

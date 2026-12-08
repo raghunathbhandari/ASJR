@@ -76,7 +76,11 @@ const ASJROrderHandles=(()=>{
     }
     const y=scale.y(draft[field]),fixed=!canEdit()||(field==="entry"&&draft.kind==="MARKET");
     node.line.style.display=Number.isFinite(y)&&y>=0&&y<=scale.floor?"block":"none";
-    node.line.style.top=y+"px";node.line.style.width=scale.axis+"px";node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.handle.disabled=fixed;
+    node.line.style.top=y+"px";node.line.style.width=scale.axis+"px";
+    // Use separate label lanes only when nearby price levels would overlap.
+    const crowded=fields.some(other=>other!==field&&Number.isFinite(scale.y(draft[other]))&&Math.abs(scale.y(draft[other])-y)<24);
+    node.handle.style.left=crowded?({entry:"50%",tp:"18%",sl:"82%"}[field]):"50%";
+    node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.handle.disabled=fixed;
     const a=amounts?.amount(draft.side,draft.entry,field==="entry"?getMark():draft[field],draft.quantity,multiplier);
     node.handle.textContent=(field==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":"")+": "+draft.quantity+" - ":field.toUpperCase()+": ")+draft[field].toFixed(2)+(Number.isFinite(a)?" | "+(field==="entry"?"Est. ":"")+amounts.text(a):"");
    }
