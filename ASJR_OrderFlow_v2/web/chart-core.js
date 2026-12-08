@@ -1,0 +1,272 @@
+"use strict";
+// Stateless chart primitives extracted from Institutional V1 at 7e71f4ef7411039d54d81e42d96465dde498b367.
+// Browser and Node compatible; no network, DOM state, chart timers or broker actions.
+const ASJRChartCore=(()=>{
+const PALETTES={
+ dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",tagText:"#111315"},
+ light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",tagText:"#ffffff"}
+};
+const CANDLE_SCHEMES={
+ "green-red":null, // Original theme-aware green/red.
+ "white-blue":["#f2f4f5","#4289e8"],
+ "purple-green":["#38b978","#a97be9"], // Legacy saved key; green bullish, purple bearish.
+ "grey-white":["#8a969f","#f2f4f5"],
+ "monk":["#e8c64d","#db4b51"],
+ "teal-red":["#26a69a","#ef5350"],
+ "orange-blue":["#f39b38","#4389db"]
+};
+function mixColor(a,b,t){
+ const ch=(s,i)=>parseInt(s.slice(i,i+2),16);
+ const hex=n=>Math.round(n).toString(16).padStart(2,"0");
+ return "#"+[1,3,5].map(i=>hex(ch(a,i)*(1-t)+ch(b,i)*t)).join("");
+}
+function luminance(hex){
+ const channels=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ return .2126*channels[0]+.7152*channels[1]+.0722*channels[2];
+}
+function contrast(a,b){const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
+function readable(color,bg,min=4.5){
+ const target=luminance(bg)>.35?"#000000":"#ffffff";
+ let result=color;
+ for(let i=1;i<=20&&contrast(result,bg)<min;i++)result=mixColor(color,target,i/20);
+ return result;
+}
+function directionalColors(mode,candleScheme){
+ const p={...PALETTES[mode]},pair=CANDLE_SCHEMES[candleScheme];
+ if(pair){
+  const [up,down]=pair;
+  const cell=base=>mixColor(p.bg,base,mode==="dark"?.20:.16);
+  const buyCell=cell(up),sellCell=cell(down);
+  const buy=readable(up,buyCell),sell=readable(down,sellCell);
+  const bar=base=>readable(base,p.bg,2.5);
+  Object.assign(p,{up,down,buyCell,sellCell,buyText:buy,sellText:sell,
+   pos:readable(up,p.bg),neg:readable(down,p.bg),posBar:bar(up),negBar:bar(down),
+   profileBuy:bar(up),profileSell:bar(down),pdh:bar(down),rth:bar(up)});
+ }
+ // Signed labels must be legible on solid delta bars (including white/yellow).
+ p.stripPos=pair?p.posBar:"#27894b";p.stripNeg=pair?p.negBar:"#a82d3d";
+ const foreground=bg=>contrast("#ffffff",bg)>=contrast("#111315",bg)?"#ffffff":"#111315";
+ p.stripPosText=foreground(p.stripPos);p.stripNegText=foreground(p.stripNeg);
+ return p;
+}
+
+function fullLevelStyle(k,palette){
+ if(["pdh","pdl"].includes(k))return {color:palette.pdh,lineWidth:2,lineStyle:0};
+ if(["ovh","ovl"].includes(k))return {color:palette.ov,lineWidth:1,lineStyle:2};
+ if(["vah","val"].includes(k))return {color:palette.va,lineWidth:1,lineStyle:2};
+ if(k==="poc")return {color:palette.poc,lineWidth:1,lineStyle:2};
+ return {color:palette.rth,lineWidth:1,lineStyle:2};
+}
+
+const nyDay=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
+function sessionKey(t,future){
+ const parts=Object.fromEntries(nyDay.formatToParts(new Date(t*1000)).map(p=>[p.type,p.value]));
+ const d=new Date(Date.UTC(+parts.year,+parts.month-1,+parts.day+(future&&+parts.hour>=18?1:0)));
+ return d.toISOString().slice(0,10);
+}
+
+const ASJRSessionProfiles=(()=>{
+ function lane(right){return Math.min(150,Math.max(34,right*.16));}
+ function profiles(ctx,series,s,right,floor,colors={}){
+  if(right<100||floor<40)return;
+  const width=lane(right),previous=s.previous_session_profile,current=s.current_session_profile;
+  const neutral=colors.profile||"#84949a";
+  ctx.save();ctx.beginPath();ctx.rect(0,0,right,floor);ctx.clip();
+  if(previous?.rows?.length&&previous.step>0){
+   const max=previous.rows.reduce((a,v)=>Math.max(a,v),1);
+   for(let i=0;i<previous.rows.length;i++){
+    const v=previous.rows[i];if(!(v>0))continue;
+    const lo=previous.bottom+i*previous.step,hi=lo+previous.step;
+    const y0=series.priceToCoordinate(lo),y1=series.priceToCoordinate(hi);
+    if(y0==null||y1==null)continue;
+    const h=Math.abs(y0-y1),w=(width-6)*v/max;
+    ctx.globalAlpha=.66;ctx.fillStyle=neutral;ctx.fillRect(2,Math.min(y0,y1),w,Math.max(1,h-.5));
+   }
+  }
+  const rows=current?.rows||[],bins=new Map();
+  // Merge screen-neighbouring price rows when zoomed out; preserve observed volume.
+  for(const r of rows){
+   const y=series.priceToCoordinate(r.price);
+   if(y==null||!Number.isFinite(y))continue;
+   const k=Math.floor(y/5),b=bins.get(k)||{volume:0,delta:0};
+   b.volume+=Number(r.volume)||0;b.delta+=Number(r.delta)||0;bins.set(k,b);
+  }
+  const peak=[...bins.values()].reduce((m,r)=>Math.max(m,r.volume),1);
+  for(const [k,r] of bins){
+   if(r.volume<=0)continue;
+   const w=(width-6)*r.volume/peak;
+   ctx.globalAlpha=.82;ctx.fillStyle=neutral;ctx.fillRect(right-2-w,k*5,w,4.5);
+   if(r.delta){ctx.globalAlpha=1;ctx.fillStyle=r.delta>0?(colors.profileBuy||"#52b88c"):(colors.profileSell||"#d16a7a");ctx.fillRect(right-3,k*5,2,4.5);}
+  }
+  // Bars only: session dates and provenance belong in coverage, not the plot.
+  ctx.restore();
+ }
+ function delta(ctx,chart,bars,right,bottom,colors={}){
+  if(bottom<40||right<40)return;
+  const h=24,y=bottom-h,spacing=chart.timeScale().options().barSpacing||12;
+  ctx.save();ctx.beginPath();ctx.rect(0,y,right,h);ctx.clip();ctx.fillStyle=colors.strip||"#20262a";ctx.fillRect(0,y,right,h);
+  const visible=[];
+  for(const b of bars||[]){const x=chart.timeScale().timeToCoordinate(b.time);if(x!=null&&x>=0&&x<=right)visible.push({x,b});}
+  const max=visible.reduce((m,v)=>Math.max(m,Math.abs(v.b.delta||0)),1),w=Math.max(1,Math.min(70,spacing-2));
+  for(const {x,b} of visible){
+   const v=b.delta;
+   if(v==null){ctx.fillStyle=colors.missing||"#353e44";ctx.fillRect(x-w/2,y+3,w,18);continue;}
+   const bh=Math.max(1,Math.abs(v)/max*10);
+   ctx.fillStyle=v>=0?(colors.posBar||"#35a678"):(colors.negBar||"#bb526e");
+   ctx.fillRect(x-w/2,y+12-(v>=0?bh:0),w,bh);
+   if(w>=34){ctx.font="9px system-ui";ctx.textAlign="center";ctx.textBaseline="top";ctx.fillStyle=colors.text||"#c8d0d7";ctx.fillText((v>0?"+":"")+Math.round(v),x,y+2,w-2);}
+  }
+  ctx.restore();
+ }
+ return {lane,profiles,delta};
+})();
+
+const ASJRLabels=(()=>{
+ function pack(items,top,bottom,gap=18){
+  const a=items.slice().sort((a,b)=>a.y-b.y).map(v=>({...v,cy:v.y}));
+  if(!a.length)return a;
+  gap=Math.min(gap,(bottom-top)/Math.max(1,a.length-1));
+  a[0].cy=Math.max(top,a[0].y);
+  for(let i=1;i<a.length;i++)a[i].cy=Math.max(a[i].y,a[i-1].cy+gap);
+  a[a.length-1].cy=Math.min(bottom,a[a.length-1].cy);
+  for(let i=a.length-2;i>=0;i--)a[i].cy=Math.min(a[i].cy,a[i+1].cy-gap);
+  return a;
+ }
+ function remaining(s,tf,now){
+  const b=s.bars?.at(-1);
+  if(!b||!["RECEIVING","WAITING / STALE","DEMO"].includes(s.status)||!Number.isFinite(s.age)||s.age>30||!s.last_ts)return null;
+  const start=Math.floor(now/tf)*tf;
+  if(b.time!==start||s.last_ts<start||s.last_ts>now+5)return null;
+  const sec=Math.max(0,Math.ceil(start+tf-now));
+  return String(Math.floor(sec/60)).padStart(2,"0")+":"+String(sec%60).padStart(2,"0");
+ }
+ function draw(ctx,chart,series,s,refs,right,bottom,tf){
+  if(bottom<40||right<120)return;
+  const b=s.bars?.at(-1),timer=remaining(s,tf,Date.now()/1000);
+  const items=refs.map(r=>({...r,y:series.priceToCoordinate(r.price)}));
+  const py=b?series.priceToCoordinate(b.close):null;
+  if(py!=null&&py>=0&&py<=bottom)items.push({name:timer||"LAST",price:b.close,y:py,color:"#c4c8cc",current:true});
+  const labels=pack(items.filter(r=>r.y!=null&&r.y>=0&&r.y<=bottom),10,bottom-10,19);
+  ctx.save();ctx.globalAlpha=1;ctx.font="11px system-ui";ctx.textBaseline="middle";
+  const edge=right-5;
+  for(const r of labels){
+   const text=r.name+"  "+r.price.toFixed(2);
+   const width=ctx.measureText(text).width+10;
+   const left=edge-width;
+   ctx.strokeStyle=r.color;ctx.globalAlpha=.7;ctx.lineWidth=1;ctx.beginPath();
+   ctx.moveTo(edge-4,r.y);ctx.lineTo(left-9,r.y);ctx.lineTo(left-3,r.cy);ctx.lineTo(left,r.cy);ctx.stroke();
+   ctx.globalAlpha=1;ctx.fillStyle="#181b1e";ctx.fillRect(left,r.cy-8,width,16);
+   ctx.fillStyle=r.color;ctx.textAlign="right";ctx.fillText(text,edge-5,r.cy);
+  }
+  ctx.restore();
+ }
+ return {pack,remaining,draw};
+})();
+
+const ASJRChartModes=(()=>{
+ const modes=["normal","footprint","balloon","line","renko"];
+ const defaultBrick=s=>s==="MES"?2:s==="MNQ"?10:.5;
+ function brickTicks(value,tick){
+  const n=Number(value);
+  return Number.isFinite(n)&&n>=tick&&n<=10000?Math.max(1,Math.round(n/tick)):Math.round(2/tick);
+ }
+ // Traditional two-box reversal, derived ONLY from completed source closes.
+ // Display indices are deliberately separate from exchange timestamps.
+ function renko(bars,tf,brick,tick,now){
+  const size=brickTicks(brick,tick),out=[];
+  let level=null,direction=0,sequence=0;
+  const push=(o,c,sourceTime)=>{
+   out.push({time:1000000000+sequence++,sourceTime,open:o*tick,close:c*tick,high:Math.max(o,c)*tick,low:Math.min(o,c)*tick});
+   if(out.length>8000)out.splice(0,4000);
+  };
+  for(const b of bars||[]){
+   if(!Number.isFinite(b.time)||!Number.isFinite(b.close)||b.time+tf>now)continue;
+   const p=Math.round(b.close/tick);
+   if(level===null){level=Math.floor(p/size)*size;continue;}
+   // Limit pathological data or extremely small brick settings.
+   if(Math.abs(p-level)>size*4000){level=Math.floor(p/size)*size;direction=0;out.length=0;continue;}
+   if(direction<=0&&p>=level+(direction<0?2:1)*size){
+    const o=level+(direction<0?size:0);
+    push(o,o+size,b.time+tf);level=o+size;direction=1;
+   }else if(direction>=0&&p<=level-(direction>0?2:1)*size){
+    const o=level-(direction>0?size:0);
+    push(o,o-size,b.time+tf);level=o-size;direction=-1;
+   }
+   while(direction>0&&p>=level+size){push(level,level+size,b.time+tf);level+=size;}
+   while(direction<0&&p<=level-size){push(level,level-size,b.time+tf);level-=size;}
+  }
+  return out.slice(-4000);
+ }
+ return {modes,defaultBrick,brickTicks,renko};
+})();
+
+const ASJRVP=(()=>{
+ const qty=n=>Number.isFinite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:2}):"—";
+ const price=n=>Number.isFinite(n)?n.toFixed(2):"—";
+ const signed=n=>Number.isFinite(n)?(n>0?"+":"")+qty(n):"—";
+ const utc=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",timeZoneName:"short"});
+ function totals(b){
+  const rows=(b?.footprint||[]).filter(r=>Number.isFinite(r.cents)&&["buy","sell","unknown"].every(k=>Number.isFinite(r[k])&&r[k]>=0));
+  if(!rows.length)return null;
+  const t=rows.reduce((a,r)=>{for(const k of ["buy","sell","unknown"])a[k]+=r[k];return a;},{buy:0,sell:0,unknown:0});
+  return {...t,delta:t.buy-t.sell,volume:t.buy+t.sell+t.unknown,rows};
+ }
+ function ranges(levels){
+  const groups=new Map();
+  for(const [name,p] of Object.entries(levels||{}))if(Number.isFinite(p)){
+   const k=Math.round(p*1e6)/1e6;
+   if(!groups.has(k))groups.set(k,[]);
+   groups.get(k).push(name.replace(/_est$/," ~").replace(/^rthh$/i,"RTH H").replace(/^rthl$/i,"RTH L").toUpperCase());
+  }
+  const g=[...groups].sort((a,b)=>b[0]-a[0]);
+  return g.slice(1).map(([lo,l],i)=>({hi:g[i][0],lo,upper:g[i][1].join(" / "),lower:l.join(" / "),distance:g[i][0]-lo}));
+ }
+ function nodes(profile,bin){
+  if(!Number.isInteger(bin)||bin<=0)return [];
+  const by=new Map((profile||[]).filter(r=>Number.isFinite(r.price)&&Number.isFinite(r.volume)&&r.volume>0).map(r=>[Math.round(r.price*100),r.volume]));
+  const out=[];
+  for(const [p,v] of by){
+   const neighbors=[-2,-1,1,2].map(i=>by.get(p+i*bin));
+   if(neighbors.some(x=>!Number.isFinite(x)))continue;
+   const mean=neighbors.reduce((a,b)=>a+b,0)/4;
+   const kind=v>Math.max(...neighbors)&&v>=1.5*mean?"HVN":v<Math.min(...neighbors)&&v<=.5*mean?"LVN":null;
+   if(kind)out.push({kind,price:p/100,volume:v,ratio:v/mean});
+  }
+  return out.sort((a,b)=>b.price-a.price);
+ }
+ return {totals,ranges,nodes};
+})();
+
+ function paletteFor(theme,scheme){
+  return directionalColors(Object.hasOwn(PALETTES,theme)?theme:"dark",Object.hasOwn(CANDLE_SCHEMES,scheme)?scheme:"green-red");
+ }
+ function levels(s){
+  const refs=s.reference_levels||{},fixed=Number.isFinite(refs.poc_est);
+  const result=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:{...(s.levels||{})};
+  for(const k of ["pdh","pdl","ovh","ovl","orh","orl","rthh","rthl"])if(Number.isFinite(refs[k]))result[k]=refs[k];
+  return Object.fromEntries(Object.entries(result).filter(([,v])=>Number.isFinite(v)));
+ }
+ function referenceLabels(s,palette){
+  return Object.entries(levels(s)).map(([label,price])=>{
+   const key=label.replace("_est",""),name=key==="rthh"?"RTH H":key==="rthl"?"RTH L":label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
+   return {price,name,...fullLevelStyle(key,palette)};
+  });
+ }
+ function capturedVWAP(s){
+  let day=null,pv=0,vol=0;
+  return (s.bars||[]).filter(b=>Number.isFinite(b.time)).map(b=>{
+   const key=sessionKey(b.time,s.volume_unit==="contracts");
+   if(key!==day){day=key;pv=0;vol=0;}
+   for(const r of b.footprint||[]){const size=(Number(r.buy)||0)+(Number(r.sell)||0)+(Number(r.unknown)||0);if(size>0&&Number.isFinite(r.cents)){vol+=size;pv+=r.cents/100*size;}}
+   return {time:b.time,close:b.close,vwap:vol?pv/vol:null,day};
+  });
+ }
+ function mark(s,now=Date.now()/1000){
+  const price=s.bars?.at(-1)?.close;
+  if(!Number.isFinite(price))return null;
+  const fresh=s.status==="RECEIVING"&&!s.demo&&Number.isFinite(s.age)&&s.age<=30&&Number.isFinite(s.last_ts)&&now-s.last_ts<=30&&s.last_ts<=now+5;
+  return {price,fresh,label:fresh?ASJRLabels.remaining(s,Number(s.timeframe||s.chart_tf||5)*60,now)||"LAST":"STALE"};
+ }
+ return {paletteFor,levels,referenceLabels,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP};
+})();
+if(typeof module!=="undefined")module.exports=ASJRChartCore;
