@@ -27,7 +27,7 @@ function seriesChange(before,after){
 }
 function create(host,overlay,options={}){
  const L=options.library||globalThis.LightweightCharts;if(!L)throw Error("Existing V1 chart library unavailable");
- let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={};
+ let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={},brokerLines=[];
  const legend={row:"",mode:"",delta:"",bubbles:""};
  const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:.18}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:t=>num(t)?new Date((chartMode==="renko"?(displayBars.find(b=>b.time===t)?.sourceTime??t):t)*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"}):null}});
  const series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:original=>{const info=original(),mark=latest?.bars?.at(-1)?.close;if(!info?.priceRange)return info;const prices=[mark,...(draft?[draft.entry,draft.tp,draft.sl]:[])].filter(num);if(!prices.length)return info;return {...info,priceRange:{minValue:Math.min(info.priceRange.minValue,...prices),maxValue:Math.max(info.priceRange.maxValue,...prices)}};}});
@@ -42,9 +42,9 @@ function create(host,overlay,options={}){
  const ro=new ResizeObserver(schedule);ro.observe(host);
  function setMode(mode,brick){if(!core.modes.modes.includes(mode))return;chartMode=mode;renkoBrick=brick||2;identity="";if(latest)update(latest,lastSettings);}
  function setPalette(t,s){if(theme===t&&scheme===s)return;theme=t;scheme=s;palette=core.paletteFor(t,s);refKey="";chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});vw?.applyOptions({color:palette.vwap});if(latest)update(latest,lastSettings);}
- function clear(){latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);schedule();}
+ function clear(){latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;brokerLines=[];for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);schedule();}
  function update(s,settings={}){
-  const previous=latest;latest=s;lastSettings=settings;transportStale=!!settings.stale;draft=settings.draft||null;labelsVisible=settings.labelsVisible!==false;
+  const previous=latest;latest=s;lastSettings=settings;transportStale=!!settings.stale;draft=settings.draft||null;brokerLines=settings.brokerLines||[];labelsVisible=settings.labelsVisible!==false;
   const key=[s.symbol,s.contract,s.day,s.timeframe,chartMode,renkoBrick].join("/"),changed=key!==identity;
   if(previous!==s||changed){
    const real=validBars(s.bars);displayBars=chartMode==="renko"?core.modes.renko(real,s.timeframe*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):real;
@@ -162,6 +162,7 @@ function create(host,overlay,options={}){
 
   const refs=labelsVisible?core.referenceLabels(latest,palette):[];
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
+  if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:'#619bf1';ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(r.role+' '+r.quantity+' · '+money(r.price)+' · '+r.status,8,y-3);}ctx.restore();}
   if(draft){ctx.save();for(const k of ["entry","tp","sl"]){const y=series.priceToCoordinate(draft[k]);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=k==="sl"?palette.neg:k==="tp"?palette.pos:"#619bf1";ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(k.toUpperCase()+" "+money(draft[k])+" DRAFT",Math.max(0,right-145),y-3);}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
