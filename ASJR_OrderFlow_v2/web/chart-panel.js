@@ -192,13 +192,6 @@ function create(host,overlay,options={}){
   const refs=labelsVisible?core.referenceLabels(latest,palette):[];
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
   if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:'#619bf1';ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(r.role+' '+r.quantity+' · '+money(r.price)+' · '+r.status,8,y-3);}ctx.restore();}
-  if(draft){ctx.save();ctx.font="600 11px system-ui";ctx.textAlign="left";ctx.textBaseline="middle";const multiplier={MES:5,MNQ:2,COHR:1}[draft.symbol],amounts=globalThis.ASJRTradeAmounts||((typeof ASJRTradeAmounts!=="undefined")?ASJRTradeAmounts:null);
-   for(const k of ["entry","tp","sl"]){const y=series.priceToCoordinate(draft[k]);if(!num(y)||y<0||y>floor)continue;const color=k==="sl"?palette.neg:k==="tp"?palette.pos:"#619bf1";
-    const a=amounts?.amount(draft.side,draft.entry,k==="entry"?core.mark(latest)?.price:draft[k],draft.quantity,multiplier);
-    const label=(k==="entry"?draft.side+" "+draft.kind+": "+draft.quantity+" - ":k.toUpperCase()+": ")+money(draft[k])+(num(a)?" | "+(k==="entry"?"Est. ":"")+amounts.text(a):"");
-    ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.setLineDash([]);const width=Math.min(right-8,ctx.measureText(label).width+12),left=Math.max(4,(right-width)/2),top=Math.max(0,y-20);
-    ctx.fillStyle=palette.bg;ctx.fillRect(left,top,width,18);ctx.strokeRect(left,top,width,18);ctx.fillStyle=color;ctx.fillText(label,left+6,top+9,width-12);
-   }ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
  return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};

@@ -34,6 +34,55 @@ const ASJROrderHandles=(()=>{
   }
   return {paint,cancel};
  }
- return {create,snap,same};
+ // Local draft controls follow Institutional V1: direct DOM handles, pointer capture,
+ // live field sync, tick snapping, cancel restores the original price. No broker adapter.
+ function createDraft(layer,getDraft,canEdit,getMark,onChange,onDrag){
+  const nodes=new Map(),fields=["entry","tp","sl"];let scale=null,active=null;
+  function finish(e,commit){
+   if(!active||(e&&e.pointerId!==active.pointer))return;
+   const d=active;active=null;
+   if((!commit||!canEdit())&&getDraft()===d.draft)d.draft[d.field]=d.original;
+   if(d.node.line.hasPointerCapture?.(d.pointer))d.node.line.releasePointerCapture(d.pointer);
+   onDrag(false);onChange();
+  }
+  function cancel(){finish(null,false);}
+  function paint(nextScale){
+   scale=nextScale;const draft=getDraft();
+   if(active&&(!scale||draft!==active.draft||!canEdit()))cancel();
+   if(!draft||!scale){for(const n of nodes.values())n.line.remove();nodes.clear();return;}
+   const step=draft.symbol==="COHR"?.01:.25,multiplier={MES:5,MNQ:2,COHR:1}[draft.symbol];
+   const amounts=typeof ASJRTradeAmounts!=="undefined"?ASJRTradeAmounts:null;
+   for(const field of fields){
+    let node=nodes.get(field);
+    if(!node){
+     const line=document.createElement("div"),handle=document.createElement("button");
+     line.className="draft-order-line";line.dataset.field=field;handle.type="button";handle.setAttribute("aria-label","Drag draft "+field.toUpperCase());line.append(handle);layer.append(line);node={line,handle};nodes.set(field,node);
+     line.onpointerdown=e=>{
+      const current=getDraft();
+      if(e.button!==0||active||!current||!scale||!canEdit()||(field==="entry"&&current.kind==="MARKET"))return;
+      const y=scale.y(current[field]);if(!Number.isFinite(y))return;
+      e.preventDefault();e.stopPropagation();
+      active={draft:current,field,original:current[field],pointer:e.pointerId,node,offset:e.clientY-layer.getBoundingClientRect().top-y};
+      line.setPointerCapture(e.pointerId);onDrag(true);paint(scale);
+     };
+     line.onpointermove=e=>{
+      if(!active||active.node!==node||active.pointer!==e.pointerId)return;
+      if(getDraft()!==active.draft||!canEdit()||!scale){cancel();return;}
+      const yy=Math.max(5,Math.min(scale.floor-5,e.clientY-layer.getBoundingClientRect().top-active.offset));
+      const value=snap(scale.price(yy),getDraft().symbol==="COHR"?.01:.25);
+      if(value!==null&&value!==active.draft[field]){active.draft[field]=value;onChange();paint(scale);}
+     };
+     line.onpointerup=e=>finish(e,true);line.onpointercancel=e=>finish(e,false);line.onlostpointercapture=e=>finish(e,false);
+    }
+    const y=scale.y(draft[field]),fixed=!canEdit()||(field==="entry"&&draft.kind==="MARKET");
+    node.line.style.display=Number.isFinite(y)&&y>=0&&y<=scale.floor?"block":"none";
+    node.line.style.top=y+"px";node.line.style.width=scale.axis+"px";node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.handle.disabled=fixed;
+    const a=amounts?.amount(draft.side,draft.entry,field==="entry"?getMark():draft[field],draft.quantity,multiplier);
+    node.handle.textContent=(field==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":"")+": "+draft.quantity+" - ":field.toUpperCase()+": ")+draft[field].toFixed(2)+(Number.isFinite(a)?" | "+(field==="entry"?"Est. ":"")+amounts.text(a):"");
+   }
+  }
+  return {paint,cancel};
+ }
+ return {create,createDraft,snap,same};
 })();
 if(typeof module!=="undefined")module.exports=ASJROrderHandles;

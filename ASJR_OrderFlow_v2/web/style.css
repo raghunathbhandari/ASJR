@@ -35,3 +35,20 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #trade{padding:0;background:var(--dom-bg);font-size:11px}.ticket-section{padding:6px;border-bottom:1px solid var(--border)}.ticket-step{font-size:10px;font-weight:600;opacity:.85}.ticket-heading span{color:var(--pos);font-weight:bold}#trade .trade-buttons{margin:5px 0;gap:4px}#trade .trade-buttons button{padding:6px 2px;font-size:11px}#trade button[aria-pressed=true]{outline:1px solid var(--pos);border-color:var(--pos)}#trade #sellDraft[aria-pressed=true]{outline-color:var(--neg);border-color:var(--neg)}#trade .ticket-field{display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:4px;margin:4px 0}#trade .ticket-field input{font-variant-numeric:tabular-nums;text-align:right}#trade .ticket-arm{font-size:10px;line-height:1.4}#trade .risk-summary{display:grid;gap:2px}#trade .risk-summary span{display:flex;justify-content:space-between;gap:3px}#trade p{margin:5px 0;line-height:1.4}#trade small{display:block;font-size:10px}#trade button:disabled{opacity:.5;cursor:default}@media(max-width:800px){#quote{max-height:680px}.dom-scroll{max-height:510px}#trade{max-height:none}}
 
 .release-version{white-space:nowrap;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--pos);text-decoration:none;border:1px solid var(--border);border-radius:3px;padding:3px 6px}.release-version:hover{text-decoration:underline}
+
+/* V2.0.9: chart controls use the header, never overlay the plot. */
+.chart-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 4px;background:var(--panel);flex:0 0 auto;min-width:0;padding:3px 5px}
+.chart-heading h2{padding:2px 0;flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.chart-heading .panel-tools{flex:0 1 auto;max-width:100%;padding:0;gap:3px;align-items:center;flex-wrap:wrap}
+.chart-heading .panel-tools select,.chart-heading .panel-tools button{padding:2px 4px;font-size:10px;max-width:100%}
+.chart-heading .panel-tools [data-mode]{max-width:min(130px,100%)}
+.chart-detail{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;flex:0 0 auto;min-width:0}
+.chart-detail .candle-readout{flex:1 1 180px;padding:3px 6px;min-width:0;gap:2px 8px}
+.chart-detail .candle-nav{flex:0 0 auto;padding:1px 5px;margin-left:auto}
+#draftOrderLayer{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
+.draft-order-line{position:absolute;left:0;height:12px;transform:translateY(-50%);pointer-events:auto;touch-action:none;cursor:ns-resize}
+.draft-order-line::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed var(--draft-line);pointer-events:none}
+.draft-order-line[data-field=entry]{--draft-line:#619bf1}.draft-order-line[data-field=tp]{--draft-line:var(--pos)}.draft-order-line[data-field=sl]{--draft-line:var(--neg)}
+.draft-order-line button{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:11px;font-weight:600;line-height:1.2;padding:2px 5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:var(--bg);color:var(--draft-line);border:1px solid var(--draft-line);border-radius:0;pointer-events:auto;touch-action:none;cursor:ns-resize}
+.draft-order-line[data-fixed=true],.draft-order-line[data-fixed=true] button{cursor:default;pointer-events:none}
+.draft-order-line[data-active=true]{z-index:10}

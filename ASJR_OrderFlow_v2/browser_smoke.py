@@ -95,6 +95,10 @@ with sync_playwright() as p:
         expect(page.locator('[data-mode='+k+'] option')).to_have_count(5)
         # An actual painted overlay is required, not just a visible empty canvas.
         page.wait_for_function("""id=>{const c=document.getElementById(id),ctx=c.getContext('2d');if(!c.width||!c.height)return false;const d=ctx.getImageData(0,0,c.width,c.height).data;let opaque=0;for(let i=3;i<d.length;i+=4)if(d[i]>200&&++opaque>1000)return getComputedStyle(c).zIndex==='2';return false;}""",arg=k)
+    def assert_chart_headers():
+        for k in ['candle','vwap','footprint']:
+            assert page.evaluate("""id=>{const section=document.getElementById(id+'Host').closest('.chart'),heading=section.querySelector('.chart-heading'),tools=section.querySelector('.panel-tools'),plot=document.getElementById(id+'Host');const a=heading.getBoundingClientRect(),b=tools.getBoundingClientRect(),c=plot.getBoundingClientRect();return heading.contains(tools)&&b.top>=a.top-1&&b.bottom<=a.bottom+1&&a.bottom<=c.top+1&&b.right<=section.getBoundingClientRect().right+1}""",k)
+    assert_chart_headers()
     expect(page.locator('#quoteRows tr')).to_have_count(25)
     expect(page.locator('#quoteRows .bid-live')).to_have_count(0)
     expect(page.locator('#quoteRows .ask-live')).to_have_count(0)
@@ -111,12 +115,42 @@ with sync_playwright() as p:
     expect(page.locator('#entry')).to_have_value('101')
     expect(page.locator('#tp')).to_have_value('116')
     expect(page.locator('#draftRisk')).to_contain_text('50.00')
-    page.locator('#tp').fill('117');page.locator('#tp').press('Tab')
+    # Put all three prices within the fixture's visible scale, then drag real DOM handles.
+    for field,value in [('sl','100'),('tp','102')]:
+        page.locator('#'+field).fill(value);page.locator('#'+field).press('Tab')
+    def draft_handle(field):
+        return page.locator('#draftOrderLayer [data-field='+field+'] button')
+    for field in ['entry','sl','tp']:expect(draft_handle(field)).to_be_visible()
+    def drag_draft(field,delta):
+        before=float(page.locator('#'+field).input_value())
+        box=draft_handle(field).bounding_box()
+        x=box['x']+box['width']/2;y=box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        expect(page.locator('#okDraft')).to_be_disabled()
+        page.mouse.move(x,y+delta,steps=5);page.mouse.up()
+        after=float(page.locator('#'+field).input_value())
+        assert after!=before,(field,before,after,delta)
+        assert abs(after*4-round(after*4))<1e-6
+    # Move each by one tick using chart-coordinate distance between known levels.
+    tp_y=draft_handle('tp').bounding_box()['y'];sl_y=draft_handle('sl').bounding_box()['y']
+    tick_px=(sl_y-tp_y)/8
+    assert tick_px>0
+    drag_draft('entry',-tick_px)
+    drag_draft('tp',-tick_px)
+    drag_draft('sl',tick_px)
+    # Pointer cancellation restores the pre-drag value; no order request.
+    original=page.locator('#entry').input_value()
+    box=draft_handle('entry').bounding_box();x=box['x']+box['width']/2;y=box['y']+box['height']/2
+    page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y+tick_px,steps=4)
+    page.locator('#draftOrderLayer [data-field=entry]').dispatch_event('pointercancel',{'pointerId':1})
+    page.mouse.up()
+    expect(page.locator('#entry')).to_have_value(original)
     capture(page,'02-desktop-trade-draft')
     page.click('#okDraft')
     expect(page.locator('#draftStatus')).to_contain_text('No order sent')
     page.click('#sellDraft');page.click('#marketDraft')
     expect(page.locator('#entry')).to_be_disabled()
+    expect(draft_handle('entry')).to_be_disabled()
     page.click('#cancelDraft')
     expect(page.locator('#entry')).to_have_value('')
     expect(page.locator('#okDraft')).to_be_disabled()
@@ -197,12 +231,14 @@ with sync_playwright() as p:
             const r=document.getElementById(id).getBoundingClientRect();
             return r.width>60&&r.height>40&&r.left>=0&&r.right<=innerWidth+1;
         })""")
+        assert_chart_headers()
         if width==3840:capture(page,'03-ultrawide-light')
         page.click('[data-maximize=footprint]')
         expect(page.locator('#left')).to_be_hidden()
         page.click('[data-maximize=footprint]')
         expect(page.locator('#left')).to_be_visible()
     page.set_viewport_size({'width':390,'height':844})
+    assert_chart_headers()
     page.click('[data-maximize=footprint]')
     expect(page.locator('#left')).to_be_hidden()
     page.click('[data-maximize=footprint]')
