@@ -88,3 +88,17 @@ Verified CI 48041748212 at 0e5c858 passed 170 Python tests, JS and actual Chromi
 ## Shared API Data Import V2 — Phase A
 
 Operator explicitly directed keeping V1 importer unchanged until approved replacement cutover. Created separate ASJR_SharedData package containing the existing import baseline with package-relative imports; no V1 files or production startup changed, no candidate activation. Candidate suite exercises existing import fixtures in a separate offline interpreter and adds identity/SQLite tests. Existing regression retained, CI scope includes new package. See ASJR_SharedData/README.md for phased design and cutover rules. Prior run 48042282863 passed 174 Python cases and browser/JS; synthetic aggregate 27.347ms full vs 3.911ms cached; wire reduction 98.06%. New candidate CI pending. No VPS measurements or migration performed.
+
+## Documentation and session handover — mandatory per task
+
+Operator instruction 8 Dec 2026 10:54 UK: each code change and completed task must update project documentation and session handover, including completed work, verified tests, pending work, blockers and exact next step. Added ASJR_SharedData/SESSION_HANDOVER.md and per-task completion protocol in shared README, linked from V2 README. Existing V1 handover intentionally unchanged to preserve V1 baseline. Candidate CI run 48044291375 is completed (success).
+
+Verified log excerpts:
+- Ran 61 tests in 6.312s
+- Ran 108 tests in 4.367s
+- Ran 5 tests in 0.016s
+- Ran 66 tests in 4.309s
+- SHARED IMPORT CANDIDATE | cases=66 | failures=0 | errors=0
+- OFFLINE GATE PASSED; real-feed, resource and paper-pilot gates still mandatory.
+
+No production action or importer changes in this documentation step.

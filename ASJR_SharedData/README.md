@@ -22,3 +22,18 @@ From repository root: `python -m ASJR_SharedData.validate_candidate` (offline fi
 
 ## Verified preceding V2 baseline
 CI run 48042282863: 174 Python cases, JS/Chromium passed. Synthetic captured-flow benchmark median 27.347ms full vs 3.911ms cached; incremental transport 98.06% smaller. These measure only synthetic aggregation/transport, not IBKR import throughput or VPS performance.
+
+[Session handover](SESSION_HANDOVER.md)
+
+## Mandatory completion protocol — every code change and task
+
+Operator direction, 8 December 2026 UK: every implementation step, bug fix, optimization, test task and operational task must update the project documentation AND session handover before reporting the step complete. Record a failed or blocked task too; distinguish coded, tested, verified, deployed and runtime-observed status. No undocumented changes and no false PASS.
+
+1. Before starting: read the latest handover and progress log, check branch HEAD and the preceding CI result; preserve completed decisions and identify the next unfinished task.
+2. Implement the scoped change and regression tests. Record affected files, purpose, dependencies, decisions/assumptions, safety impact and rollback. Preserve V1 import implementation and existing production startup while the isolated shared V2 candidate is under development.
+3. Run applicable tests; record exact commands, counts, outcome, CI run URL and tested commit. If CI is pending, say pending; follow up with actual evidence at the next step. Never label an unverified feature complete.
+4. In the same implementation commit, update relevant README/architecture/data/UI/test/operations docs as appropriate, append progress entry and update the session handover with completed work, current status, blockers, remaining tasks in order and exact next action. Record final commit/run identifiers in a follow-up entry when known (a commit cannot contain its own SHA).
+5. Before reporting completion, verify docs and handover are committed on the correct branch. Report code status, test evidence, commit/run, and remaining next step. Record any incomplete documentation or test blocker explicitly.
+6. No partial production releases, new competing import owners, live broker orders, restart or deployment without explicit approval. Keep runtime secrets, raw private logs and data out of Git.
+
+Minimum per-step record: UK date/time; task/phase; status; changed files; reason and constraints; tests/CI evidence; production impact; unresolved issues; remaining work; next action; rollback/recovery instructions where applicable. Documentation-only and test-only tasks follow the same rule.

@@ -1,3 +1,7 @@
+# Current development handover (8 Dec 2026)
+
+For the active shared-import development phase, read [ASJR Shared API Data Import — session handover](../ASJR_SharedData/SESSION_HANDOVER.md) and [development progress](docs/14_DEVELOPMENT_PROGRESS.md) first. The historical notes below describe earlier stages and are not current release status. Mandatory: update relevant documentation, progress and session handover for **every code change and task**; never report pending tests as passed. Keep V1 importer unchanged until an explicitly approved exclusive cutover.
+
 # ASJR OrderFlow V2 — MckV2.0
 
 Separate development project. Existing ASJR_OrderFlow_v1 stays operational and remains our reference; no runtime integration yet. Paper only. Do not start a second IBKR collector, historical worker or execution owner. Do not copy private databases, runtime logs or credentials.
