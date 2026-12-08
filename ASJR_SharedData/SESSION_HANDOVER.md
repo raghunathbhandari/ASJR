@@ -2,9 +2,9 @@
 
 **Last updated:** 8 December 2026 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** 6660838dc5a8851d0b52efbfe77f4b698d26f084  
+**Last verified implementation commit:** 7b3db1f7aa8d0c2c027869afd5ffe8d06d51270a  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** G7 — stopped-owner recovery evidence acquisition coded; G6 integrated CI passed, G7 CI pending. No production approval.
+**Current phase:** G8 — final interruption evidence and runtime measurement instrumentation coded; G7 integrated CI passed, G8 CI pending. No production approval.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -48,11 +48,12 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | G4 | Remaining coverage fences, preflight and incident allowlist | G4a integrated CI passed |
 | G5 | Reviewed partial-minute evidence acquisition and OHLC check | Integrated CI passed |
 | G6 | Reviewed replacement overlay and restore | Integrated CI passed |
-| G7 | Stopped-owner recovery-only historical evidence | Coded; CI pending |
+| G7 | Stopped-owner recovery-only historical evidence | Integrated CI passed |
+| G8 | Multi-incident evidence and historical timing metrics | Coded; CI pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify G7 CI and fix failures. Audit final shared importer engineering/safety gates; no automatic coverage certification or marker clearance. Runtime validation and V2 parity remain mandatory. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
+Verify G8 CI and fix failures, update exact evidence. Review known coverage-policy limitations; actual VPS performance, watchdog/Discord, rollback, paper and V2 parity gates remain mandatory. No production activation without explicit approval. No production activation until explicit approval and all prerequisites verified. Update docs and handover every task.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -115,3 +116,6 @@ G5 full CI 48052234855 at 7041e6f passed: 61 V2 +109 V1 +5 engine +128 shared =3
 
 ## Phase G7 — stopped-owner recovery-only evidence acquisition (8 December 2026 UK)
 G6 integrated CI 48053217596 at 6660838 completed success. Added recovery_mode.py, explicit private HISTORY_RECOVERY_ONLY approval bound to exact commit, reviewed scope/hold hashes, fresh <=15m approval, 600s handoff, positive stopped/flat/reconciled/backup evidence, watchdog hold, no execution/port hold, existing runtime, exact instrument conId/settings and 1–20 request budget. Supplemental local process/port checks; existing runtime owner lock plus HistorySession historical lease/client 184 and persistent pacing; paper loopback 4002 only. No new daemon, no live/execution connection, no automatic activation or approval creation. Scope may bind unclean marker only in stopped mode. Recovery requests missing official OHLCV only for scoped closed minutes, inserts only missing historical rows without claiming schedule coverage, obtains exact two-stream history using existing checkpoint tables, stops on empty/non-advancing or changed evidence/guard/budget. Returns REVIEW_REQUIRED, never certified, raw ticks and markers untouched. Normal startup and preflight fenced while recovery approval remains. Three offline fixtures (gate, budget/exact contract, missing evidence and synthetic full recovery) and startup fence test; CI pending. Zero-volume/overnight unsupported evidence remains explicit review/block, no silent clearance. Actual stopped-state check, IBKR qualification/feed, watchdog/Discord, restore performance and rollback require approved VPS validation. Development rollback: revert commit only. No production deployment, broker calls or orders. Next verify G7 CI and final importer engineering audit.
+
+## Phase G8 — interruption evidence and final importer engineering audit (8 December 2026 UK)
+G7 CI 48054063522 at 7b3db1f passed: 61 V2 +109 V1 +5 engine +134 shared =309 Python cases; JS/Chromium gate passed. Synthetic 8,000-record exact five-frame replay persistence p95 368.23ms, callback quote+trade p95 0.0077ms, contention persistence p95 21.83ms; fixture variation is substantial, not VPS evidence. G8 adds private bounded multi-incident coverage hold (distinct incidents invalidate prior scope hash; corrupt original preserved, overflow explicit), exact affected storage keys and last accepted trade/quote timestamps, contract-specific live subscription failure holds, coverage-only read-only report, bounded historical scheduler/tick page-commit/build timings and coarse health wake-lag sample. Accepted timestamps are not durable commit proof. Only sanitized numeric metrics are in heartbeat; no raw data in Git. Tests cover incident dedup/changed scope/corrupt evidence, per-contract hold, metric sanitation and write timing. No production change. Remaining mandatory gates: final CI, actual VPS baseline/feed/opening burst/soak, historical SQL and callback latency under real load, verified watchdog/Discord, reviewed stop/recovery/rollback and paper gates. Deliberate unresolved policy limitations: no automatic exchange completeness certification or hold clearance, unsupported overnight/zero-volume cases stay blocked/reviewed, intentional subscription start/stop boundary coverage is not automatically proven; no full history SQL offload absent measured need. Do not represent these as fully resolved. Next verify G8 CI and document actual result, then obtain explicit operator approval for controlled validation; no production cutover.

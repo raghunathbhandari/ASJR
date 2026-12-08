@@ -8,6 +8,7 @@ import sqlite3
 import time
 from datetime import datetime, timezone,timedelta
 from copy import copy
+from collections import deque
 from zoneinfo import ZoneInfo
 from .engine import Flow,day_et, session_start
 from .tickbackfill import TickBackfill, merge_tick_data, log_history_error
@@ -91,6 +92,7 @@ class GapFill:
         self.running_task=None
         self.history_session=None
         self.repair_scope_invalid=False
+        self.scheduler_samples=deque(maxlen=256)
         self.reference=ReferenceFill(db)
         self.archive=ChartArchive(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
@@ -121,6 +123,14 @@ class GapFill:
             if collector is not None:
                 collector.future_fill.cache.clear()
                 collector.future_fill.archive.cache.clear()
+
+    def processing_metrics(self):
+        out={"scheduler_samples":len(self.scheduler_samples)}
+        if self.scheduler_samples:
+            values=sorted(self.scheduler_samples)
+            out.update(scheduler_p95_ms=round(values[(95*len(values)+99)//100-1],2),scheduler_max_ms=round(values[-1],2))
+        if self.tickfill:out.update(self.tickfill.processing_metrics())
+        return out
 
     @staticmethod
     def live_pressure(collector):
@@ -312,8 +322,10 @@ class GapFill:
             if self.live_pressure(collector) or session.delay()>0:
                 await asyncio.sleep(1)
                 continue
+            started=time.perf_counter()
             try:
-                work=self.next_work(collector)
+                try:work=self.next_work(collector)
+                finally:self.scheduler_samples.append((time.perf_counter()-started)*1000)
             except sqlite3.OperationalError as exc:
                 if self.db.in_transaction:self.db.rollback()
                 if not self.is_busy(exc):raise

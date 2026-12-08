@@ -44,6 +44,29 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(row(self.runtime,now=100)["status"],"FAIL")
         self.assertTrue(startup_blocked(self.runtime))
         self.assertTrue((self.runtime/COVERAGE_HOLD).exists())
+    def test_coverage_distinct_events_invalidate_prior_scope(self):
+        import json
+        from .health import latch_coverage,COVERAGE_HOLD
+        from .recovery_report import report
+        affected=[{"storage_key":"COHR","last_accepted_quote":60,"last_accepted_trade":61}]
+        latch_coverage(self.runtime,1100,affected,now=100)
+        path=self.runtime/COVERAGE_HOLD;first=path.read_bytes()
+        latch_coverage(self.runtime,1100,affected,now=100.5)
+        self.assertEqual(path.read_bytes(),first)
+        latch_coverage(self.runtime,1101,affected,now=101)
+        self.assertNotEqual(path.read_bytes(),first)
+        self.assertEqual(len(json.loads(path.read_bytes())["events"]),2)
+        self.assertEqual(report(self.runtime)["status"],"BLOCKED")
+        self.assertEqual(report(self.runtime)["coverage_hold"]["events"][0]["affected"],affected)
+        path.write_text("corrupt original")
+        with self.assertRaises(OSError):latch_coverage(self.runtime,1100)
+        self.assertEqual(path.read_text(),"corrupt original")
+    def test_history_processing_metrics_sanitized(self):
+        owner=NS(state="STARTING",runtime=self.runtime,port_blocked=False,
+                 gapfill=NS(processing_metrics=lambda:dict(scheduler_p95_ms=3.5,secret="private")),
+                 import_metrics=lambda:dict(status="READY"),health_wake_lag_ms=2)
+        data=snapshot(owner,now=100)
+        self.assertEqual(data["history_processing"],{"scheduler_p95_ms":3.5,"health_wake_lag_ms":2})
     def test_invalid_evidence_redacted(self):
         self.write(evidence="private fixture")
         self.assertEqual(row(self.runtime,now=100)["evidence"],"Importer health evidence invalid")

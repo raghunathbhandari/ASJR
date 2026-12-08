@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import time
+from collections import deque
 from datetime import datetime, timezone
 from .engine import Flow, classify, day_et, value_area, session_start
 from .maintenance import active as maintenance_active
@@ -69,6 +70,17 @@ class TickBackfill:
         self.failures={}
         self.route_retry={}
         self.next_request=0.
+        self.save_samples=deque(maxlen=256)
+        self.build_samples=deque(maxlen=256)
+
+    def processing_metrics(self):
+        out={}
+        for name,samples in (("save",self.save_samples),("build",self.build_samples)):
+            out[f"tick_{name}_samples"]=len(samples)
+            if samples:
+                values=sorted(samples)
+                out[f"tick_{name}_p95_ms"]=round(values[(95*len(values)+99)//100-1],2)
+        return out
 
     def candidates(self,flow,recovered,now=None, futures=False,historical=False):
         now=int(time.time()) if now is None else now
@@ -132,15 +144,18 @@ class TickBackfill:
         nxt=min(end,last+1)
         # Cursor and page are one atomic transaction; identical genuine prints
         # within a second are preserved rather than deduplicated by price/size.
-        with self.db:
-            changed=self.db.execute("""UPDATE gap_tick_jobs SET cursor=?,done=?
-                WHERE symbol=? AND day=? AND start=? AND kind=? AND cursor=? AND done=0""",
-                (nxt,int(nxt>=end),symbol,day,start,kind,cursor)).rowcount
-            if changed!=1:
-                return False
-            self.db.executemany("""INSERT INTO gap_ticks
-                (symbol,day,start,kind,ts,price,size,bid,ask,bid_size,ask_size,exchange,conditions)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rows)
+        started=time.perf_counter()
+        try:
+            with self.db:
+                changed=self.db.execute("""UPDATE gap_tick_jobs SET cursor=?,done=?
+                    WHERE symbol=? AND day=? AND start=? AND kind=? AND cursor=? AND done=0""",
+                    (nxt,int(nxt>=end),symbol,day,start,kind,cursor)).rowcount
+                if changed!=1:
+                    return False
+                self.db.executemany("""INSERT INTO gap_ticks
+                    (symbol,day,start,kind,ts,price,size,bid,ask,bid_size,ask_size,exchange,conditions)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rows)
+        finally:self.save_samples.append((time.perf_counter()-started)*1000)
         return True
 
     def build(self,symbol,flow,starts):
@@ -151,6 +166,7 @@ class TickBackfill:
                 continue
             if self.db.execute("SELECT count(*) FROM gap_tick_jobs WHERE symbol=? AND day=? AND start=? AND done=1",key[:3]).fetchone()[0]!=2:
                 continue
+            started=time.perf_counter()
             qs=iter(self.db.execute("""SELECT ts,bid,ask FROM gap_ticks
                 WHERE symbol=? AND day=? AND start=? AND kind='BID_ASK' ORDER BY ts,id""",key[:3]))
             q=next(qs,None)
@@ -177,6 +193,7 @@ class TickBackfill:
                     self.db.execute("INSERT OR REPLACE INTO gap_tick_minutes VALUES(?,?,?,?,?,?)",
                         (symbol,flow.day,ts,flow.bin_cents,flow.big_size,json.dumps(payload,separators=(",",":"))))
                 self.db.execute("INSERT INTO gap_tick_built VALUES(?,?,?,?,?)",key)
+            self.build_samples.append((time.perf_counter()-started)*1000)
             self.cache.pop((symbol,flow.day,flow.bin_cents,flow.big_size),None)
             LOG.info("TICKFILL | %s | window complete, recovered_minutes=%d, day=%s, start=%d",symbol,len(mins),flow.day,start)
 

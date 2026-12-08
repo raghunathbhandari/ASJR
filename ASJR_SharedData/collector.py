@@ -79,6 +79,7 @@ class Collector:
 
         self.quotes = {}
         self.last_trade = {}
+        self.last_capture = {}
         self.active = {}
         self.requested = {}
         self.failed = {}
@@ -134,7 +135,7 @@ class Collector:
                     (key,start,stop,self.run_id))
                 try:rows,repaired=restore_rows(rows,self.reviewed_repairs,key,start,stop,flow)
                 except ValueError:
-                    self.mark_capture_gap("reviewed_repair_settings_mismatch",force=True)
+                    self.mark_capture_gap("reviewed_repair_settings_mismatch",force=True,symbol=s)
                     raise
                 for run, ts, price, size, side in rows:
                     flow.add(ts,price,size,side if side in ("buy","sell","unknown") else "unknown")
@@ -182,6 +183,7 @@ class Collector:
         self.futures=types
         self.enabled=dict(settings)
         self.watchlist=list(settings)
+        self.last_capture={s:v for s,v in self.last_capture.items() if s in settings}
         if self.selected not in settings:
             self.selected=next((s for s in settings if settings[s]),self.watchlist[0])
         for s in before:
@@ -263,11 +265,20 @@ class Collector:
     def _writer_check(self):
         if self.live_writer is not None:self.live_writer.check()
 
+    def note_capture(self,s,kind,ts):
+        key=self.storage_key(s)
+        entry=self.last_capture.get(s)
+        if entry is None or entry['storage_key']!=key:
+            entry=self.last_capture[s]={'storage_key':key,'quote':None,'trade':None}
+        previous=entry[kind]
+        entry[kind]=ts if previous is None else max(previous,ts)
+
     def quote(self,s,ts,bid,ask,bs,az):
         if not all(math.isfinite(x) for x in (bid,ask,bs,az)):
             return
         now = time.time()
         self.raw(s,"quote",ts,now,bid=bid,ask=ask,bid_size=bs,ask_size=az)
+        self.note_capture(s,"quote",ts)
         self.quotes[s] = (ts,bid,ask,time.monotonic())
 
     def trade(self,s,ts,price,size,exchange="",conditions=""):
@@ -278,8 +289,9 @@ class Collector:
         if q and 0 <= ts-q[0] <= 2:
             side = classify(price,q[1],q[2],time.monotonic()-q[3])
         self.raw(s,"trade",ts,time.time(),price,size,side=side,exchange=exchange,conditions=conditions)
+        self.note_capture(s,"trade",ts)
         if (self.storage_key(s),ts//60*60) in self.reviewed_repairs:
-            self.mark_capture_gap("late_print_after_reviewed_repair",force=True)
+            self.mark_capture_gap("late_print_after_reviewed_repair",force=True,symbol=s)
             return  # Preserve raw print; never silently add it to a replaced minute.
         self.flow(s).add(ts,price,size,side)
         self.last_trade[s] = time.monotonic()
@@ -321,9 +333,17 @@ class Collector:
                     events=self.connection_events,reconnect_required=self.reconnect_required,
                     port_blocked=self.port_blocked,reconnect_attempts=self.reconnect_attempts)
 
-    def mark_capture_gap(self,reason,force=False):
+    def mark_capture_gap(self,reason,force=False,symbol=None):
         if self.demo or (not force and not self.active):return
-        try:latch_coverage(self.runtime,reason)
+        names=[symbol] if symbol is not None else sorted(self.active)
+        affected=[]
+        for s in names:
+            key=self.storage_key(s)
+            entry=self.last_capture.get(s,{})
+            affected.append(dict(storage_key=key,
+                last_accepted_quote=entry.get("quote") if entry.get("storage_key")==key else None,
+                last_accepted_trade=entry.get("trade") if entry.get("storage_key")==key else None))
+        try:latch_coverage(self.runtime,reason,affected)
         except OSError:
             LOG.error("SHARED IMPORT | unable to persist coverage hold")
             if self.live_writer is not None:
@@ -376,6 +396,9 @@ class Collector:
             return
         if contract and getattr(contract,"symbol",None) in self.watchlist:
             if code in (101,162,200,354,420,10089,10167,10186,10189,10197):
+                record=self.active.get(contract.symbol)
+                if record and getattr(record[0],"conId",None)==getattr(contract,"conId",None):
+                    self.mark_capture_gap(code,symbol=contract.symbol)
                 self.errors[contract.symbol]="%s: %s"%(code,msg)
                 self.failed[contract.symbol]=time.monotonic()
         elif code==10197:

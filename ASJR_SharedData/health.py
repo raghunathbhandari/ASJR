@@ -47,10 +47,40 @@ def atomic_json(path,data):
 def latch_port(runtime):
     atomic_json(Path(runtime)/PORT_HOLD,{"code":1300,"created":time.time()})
 
-def latch_coverage(runtime,code):
+def latch_coverage(runtime,code,affected=(),now=None):
+    # Private bounded incident history. A distinct incident invalidates any
+    # prior scope/approval hash; never replace corrupt evidence or clear holds.
     path=Path(runtime)/COVERAGE_HOLD
-    if not path.exists():
-        atomic_json(path,{"format":1,"detected":time.time(),"reason":code,"coverage":"unverified"})
+    now=time.time() if now is None else now
+    event=dict(detected=now,reason=code,affected=list(affected))
+    if path.exists():
+        try:
+            with path.open() as stream:raw=stream.read(16385)
+            data=json.loads(raw)
+            if len(raw)>16384 or not isinstance(data,dict) or data.get("format")!=1:
+                raise ValueError("Invalid coverage hold")
+            events=data.get("events",[])
+            if not isinstance(events,list) or len(events)>32 or any(not isinstance(x,dict) for x in events):
+                raise ValueError("Invalid coverage events")
+        except (OSError,ValueError,TypeError) as exc:
+            raise OSError("Existing coverage hold cannot be safely extended") from exc
+        if events:
+            last=events[-1]
+            if (last.get("reason")==code and last.get("affected")==event["affected"]
+                    and type(last.get("detected")) in (int,float) and 0<=now-last["detected"]<=1):
+                return
+        else:data["legacy_scope_unknown"]=True
+        if len(events)>=32:
+            # Invalidate the scope again on each distinct overflow event. Do
+            # not silently discard the fact that further incidents occurred.
+            data["event_overflow"]=True
+            data["last_overflow_epoch"]=now
+            data["last_overflow_event"]=event
+        else:
+            events.append(event)
+            data["events"]=events
+    else:data={"format":1,"detected":now,"reason":code,"coverage":"unverified","events":[event]}
+    atomic_json(path,data)
 
 def startup_blocked(runtime):
     root=Path(runtime)
@@ -91,15 +121,23 @@ def snapshot(owner,stopped=False,now=None):
     fields=("accepted","committed","rejected","pending","capacity","oldest_ms","last_commit","last_commit_ms","persistence_p95_ms")
     safe={k:writer[k] for k in fields if type(writer.get(k)) in (int,float) and math.isfinite(writer[k])}
     safe_history={k:history[k] for k in ("connected","busy","connections","requests","next_retry_s","lease_held") if type(history.get(k)) in (int,float,bool)}
-    return dict(format=1,ts=now,status=status,evidence=evidence,writer=safe,history=safe_history)
+    processing=getattr(gap,"processing_metrics",lambda:{})()
+    fields=("scheduler_p95_ms","scheduler_max_ms","scheduler_samples","tick_save_p95_ms","tick_build_p95_ms","tick_save_samples","tick_build_samples")
+    safe_processing={k:processing[k] for k in fields if type(processing.get(k)) in (int,float) and math.isfinite(processing[k])}
+    wake=getattr(owner,"health_wake_lag_ms",None)
+    if type(wake) in (int,float) and math.isfinite(wake):safe_processing["health_wake_lag_ms"]=wake
+    return dict(format=1,ts=now,status=status,evidence=evidence,writer=safe,history=safe_history,history_processing=safe_processing)
 
 def publish(owner,stopped=False):
     atomic_json(owner.runtime/HEALTH,snapshot(owner,stopped))
 
 async def heartbeat(owner):
+    due=time.monotonic()
     while True:
+        owner.health_wake_lag_ms=round(max(0.,time.monotonic()-due)*1000,2)
         try:publish(owner)
         except OSError:LOG.error("SHARED IMPORT | health heartbeat write failed")
+        due=time.monotonic()+5
         await asyncio.sleep(5)
 
 def row(runtime,held=False,now=None):

@@ -79,6 +79,8 @@ class CoordinationTests(unittest.TestCase):
         self.assertTrue(w.save_page(job,[q(t+1),q(t+300)]))
         self.assertFalse(w.save_page(job,[q(t+1),q(t+300)]))
         self.assertEqual(db.execute("SELECT count(*) FROM gap_ticks").fetchone()[0],1)
+        self.assertEqual(w.processing_metrics()["tick_save_samples"],2)
+        self.assertGreaterEqual(w.processing_metrics()["tick_save_p95_ms"],0)
     def test_unclean_evidence_read_only(self):
         self.start();self.w.enqueue(self.row(125));self.wait(lambda:self.w.metrics()["committed"]==1)
         r=report(self.c.runtime)

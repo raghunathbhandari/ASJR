@@ -8,13 +8,24 @@ from pathlib import Path
 def report(runtime):
     root=Path(runtime)
     marker=root/"shared_live_writer_unclean"
-    if not marker.exists():return {"status":"NO MARKER","coverage":"not certified"}
+    hold=root/"shared_import_coverage_hold.json"
+    coverage=None
+    if hold.exists():
+        try:
+            with hold.open() as stream:raw=stream.read(16385)
+            if len(raw)>16384:raise ValueError("oversize")
+            coverage=json.loads(raw)
+            if not isinstance(coverage,dict):raise ValueError("invalid")
+        except (OSError,ValueError):coverage={"reason":"Invalid coverage hold; retain original evidence"}
+    if not marker.exists():
+        return {"status":"BLOCKED","coverage":"unverified","coverage_hold":coverage,"warning":"Review every affected stream; accepted timestamps are not durable commit proof"} if coverage is not None else {"status":"NO MARKER","coverage":"not certified"}
     try:data=json.loads(marker.read_text())
     except (OSError,ValueError):data={}
     run=data.get("run_id") if isinstance(data,dict) else None
     started=data.get("started") if isinstance(data,dict) else None
     result={"status":"BLOCKED","coverage":"unverified; no automatic repair or marker clearance",
             "warning":"Marker may belong to a running writer; verify stopped ownership before reconciliation"}
+    if coverage is not None:result["coverage_hold"]=coverage
     if type(run) is not int or type(started) not in (int,float):
         result["reason"]="Legacy or invalid marker; affected run cannot be identified"
         return result

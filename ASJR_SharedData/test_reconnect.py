@@ -47,6 +47,15 @@ class ReconnectTests(unittest.TestCase):
         self.event(2107);self.event(2108)
         self.assertEqual(self.c.state,'CONNECTED')
         self.assertIn('COHR',self.c.quotes)
+    def test_specific_subscription_failure_records_exact_stream(self):
+        import json
+        from .health import COVERAGE_HOLD
+        self.c.demo=False
+        self.c.note_capture("COHR","trade",100)
+        self.c.note_capture("COHR","quote",101)
+        self.c.on_error(1,10189,"fixture",SimpleNamespace(symbol="COHR",conId=1))
+        hold=json.loads((self.c.runtime/COVERAGE_HOLD).read_text())
+        self.assertEqual(hold["events"][0]["affected"],[dict(storage_key="COHR",last_accepted_quote=101,last_accepted_trade=100)])
     def test_competing_session(self):
         self.event(10197)
         self.assertTrue(self.c.reconnect_required)
