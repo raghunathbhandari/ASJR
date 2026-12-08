@@ -41,6 +41,15 @@ jobs:
           export ASJR_CHART_VENDOR="${RUNNER_TEMP}/asjr-chart/package/dist/lightweight-charts.standalone.production.js"
           export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
           export PYTHON="$(command -v python)"
+          export ASJR_BROWSER_SCREENSHOTS="${RUNNER_TEMP}/asjr-browser-screenshots"
           # No VPS access, no broker credentials, no deployment.
           # A fresh network namespace permits loopback test servers but no external network.
-          sudo --preserve-env=ASJR_CHART_VENDOR,CHROMIUM_PATH,PYTHON,PATH,HOME unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" --preserve-environment -- bash ASJR_OrderFlow_v2/validate_release.sh' bash "$(id -un)"
+          sudo --preserve-env=ASJR_CHART_VENDOR,CHROMIUM_PATH,PYTHON,PATH,HOME,ASJR_BROWSER_SCREENSHOTS unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" --preserve-environment -- bash ASJR_OrderFlow_v2/validate_release.sh' bash "$(id -un)"
+      - name: Retain actual Chromium fixture screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asjr-v2-browser-fixture-screenshots
+          path: ${{ runner.temp }}/asjr-browser-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14

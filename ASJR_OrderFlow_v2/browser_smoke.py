@@ -4,6 +4,7 @@ All API calls are fixture-only; all real browser network requests are blocked.
 Run on an isolated checkout, not the running dashboard.
 """
 import os
+import base64
 import re
 import time
 from pathlib import Path
@@ -12,6 +13,19 @@ from preview import PreviewHub
 from test_preview import FakeCollector, tape
 
 ROOT=Path(__file__).resolve().parent
+capture_dir=os.environ.get('ASJR_BROWSER_SCREENSHOTS')
+def capture(page,name,review=False):
+    if not capture_dir:return
+    folder=Path(capture_dir)
+    folder.mkdir(parents=True,exist_ok=True)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=str(folder/(name+'.png')),animations='disabled',timeout=15000)
+    # Fixture-only JPEG for reviewer inspection via CI log; no live data.
+    if review:
+        encoded=base64.b64encode(page.screenshot(type='jpeg',quality=70,animations='disabled',timeout=15000)).decode()
+        for i in range(0,len(encoded),1200):
+            print('ASJR_UI_FIXTURE_JPEG '+encoded[i:i+1200])
+
 V1=ROOT.parent/'ASJR_OrderFlow_v1'
 vendor=Path(os.environ.get('ASJR_CHART_VENDOR',str(V1/'web/vendor/lightweight-charts.standalone.production.js')))
 if not vendor.is_file():
@@ -75,6 +89,7 @@ with sync_playwright() as p:
         expect(page.locator('#'+k)).to_be_visible()
         expect(page.locator('#'+k+'Legend')).not_to_be_empty()
     expect(page.locator('#lastPrice')).to_contain_text('101.00')
+    capture(page,'01-desktop-dark',review=True)
     for mode in ['line','balloon','footprint','normal']:
         page.select_option('[data-mode=candle]',mode)
         page.click('[data-fit=candle]')
@@ -86,6 +101,7 @@ with sync_playwright() as p:
     expect(page.locator('#tp')).to_have_value('116')
     expect(page.locator('#draftRisk')).to_contain_text('50.00')
     page.locator('#tp').fill('117');page.locator('#tp').press('Tab')
+    capture(page,'02-desktop-trade-draft')
     page.click('#okDraft')
     expect(page.locator('#draftStatus')).to_contain_text('No order sent')
     page.click('#sellDraft');page.click('#cancelDraft')
@@ -167,6 +183,7 @@ with sync_playwright() as p:
             const r=document.getElementById(id).getBoundingClientRect();
             return r.width>60&&r.height>40&&r.left>=0&&r.right<=innerWidth+1;
         })""")
+        if width==3840:capture(page,'03-ultrawide-light')
         page.click('[data-maximize=footprint]')
         expect(page.locator('#left')).to_be_hidden()
         page.click('[data-maximize=footprint]')
