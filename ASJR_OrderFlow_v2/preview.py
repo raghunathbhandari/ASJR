@@ -20,6 +20,9 @@ build_packet, source_health = _payload.build_packet, _payload.source_health
 _exec_spec = spec_from_file_location('asjr_v2_execution_guard', ROOT/'execution_guard.py')
 _exec = module_from_spec(_exec_spec)
 _exec_spec.loader.exec_module(_exec)
+_health_spec = spec_from_file_location('asjr_v2_workspace_health', ROOT/'workspace_health.py')
+_health = module_from_spec(_health_spec)
+_health_spec.loader.exec_module(_health)
 
 
 def origin_allowed(headers, https_host):
@@ -89,6 +92,7 @@ class PreviewHub:
 
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
+    app.state.v2_health_row = lambda: _health.health_row([h.health() for h in hubs.values()], time.time())
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
 
     @app.get('/static/mckv2.html')

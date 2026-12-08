@@ -26,7 +26,7 @@ CONFIG=RUNTIME/"incident_report_repo"
 PUBLISHED=RUNTIME/"incident_report_published.json"
 GIT_PATH="ASJR_OrderFlow/health/latest.json"
 STATUSES={"PASS","WARN","FAIL","UNKNOWN","SKIP"}
-NAMES={"Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Xvfb display","Port 4002","Port 8765","Optional port 7497","Optional port 8766","Optional port 8767","Tailscale","Web API","Collector task","IBKR maintenance","IBKR API","SQLite","Watchlist","Streams","Backfill","IBKR events","Paper execution","Order journal","Chart API","Runtime checks"}
+NAMES={"Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Xvfb display","Port 4002","Port 8765","Optional port 7497","Optional port 8766","Optional port 8767","Tailscale","Web API","Collector task","IBKR maintenance","IBKR API","SQLite","Watchlist","Streams","Backfill","IBKR events","Paper execution","Order journal","Chart API","Runtime checks","V2 workspace"}
 EXTRA={"IBKR upgrade","Resource guard"}
 REPO_RE=r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}"
 # Only recognized diagnostic messages; do not pass arbitrary server error bodies.
@@ -53,7 +53,8 @@ FIXED=set([
 "Listening; inspect concurrent service","Not required","Service active; phone route not tested","Service not confirmed","Private diagnostic endpoint responding","Running","Missing/stopped","Demo mode; no broker",
 "Read query succeeds; not integrity check","Read query failed","No reported reload error","Configuration reload error","No enabled desired streams","Demo stream","Contract/subscription error","Fresh trade and quote","Nominal closed hours; no fresh trade expected","Scheduled reset; subscription checks deferred",
 "Recovery disabled or demo","Historical worker not running","Execution disabled","Existing paper connection ready","Paper connection not confirmed","Journal read unavailable","Last request OK","Last request ERROR","Not yet checked","No running dashboard client available for probe","Collector/DB/backfill/order state not tested",
-"Code 2172: controlled upgrade required"])
+"Code 2172: controlled upgrade required",
+"V2 idle; no active viewer","V2 active stream sampling failed","V2 upstream feed unavailable","V2 demo; no broker data","V2 active stream not verified","V2 active streams receiving","V2 monitor unavailable"])
 def allowed_name(n):
     return isinstance(n,str) and (n in NAMES or n in EXTRA or re.fullmatch(r"Stream [A-Z0-9.]{1,10}",n))
 def evidence(v):

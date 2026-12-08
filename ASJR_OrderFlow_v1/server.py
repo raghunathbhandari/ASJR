@@ -198,6 +198,11 @@ def make_app(watchlist, runtime, demo):
         async with runtime_lock:
             checks=await runtime_checks(request.app.state.collector,request.app.state.visual,
                 request.app.state.collector_task,events,chart_health,demo)
+            probe=getattr(request.app.state,"v2_health_row",None)
+            if probe is not None:
+                try:checks.append(probe())
+                except Exception:
+                    checks.append(dict(name="V2 workspace",status="WARN",evidence="V2 monitor unavailable",action="Inspect V2 health"))
             return {"kind":"ASJR diagnostics","checks":checks}
 
     @app.post("/api/diagnostics")

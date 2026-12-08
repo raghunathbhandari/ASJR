@@ -70,9 +70,9 @@ def fault_map(data,held=False,maintenance=False):
     for x in data.get("checks",[]):
         n,s,e=x["name"],x["status"],x["evidence"]
         broker=n in ("Gateway process","Port 4002","IBKR API","Paper execution","Backfill") or n.startswith("Stream ")
-        if held and (broker or n in ("BOT process","Port 8765","Web API","Collector task","Chart API","Runtime checks")):
+        if held and (broker or n in ("BOT process","Port 8765","Web API","Collector task","Chart API","Runtime checks","V2 workspace")):
             continue
-        if maintenance and (n in ("IBKR API","Paper execution","Backfill") or n.startswith("Stream ") or (broker and e in ("Not listening","No managed session detected"))):continue
+        if maintenance and (n in ("IBKR API","Paper execution","Backfill","V2 workspace") or n.startswith("Stream ") or (broker and e in ("Not listening","No managed session detected"))):continue
         if s=="FAIL":faults[n]=e
         elif n=="Order journal" and s=="WARN":faults[n]=e+"; reconcile before trading"
         elif n=="IBKR events" and "2172" in e:faults["IBKR upgrade"]="Code 2172: controlled upgrade required"
