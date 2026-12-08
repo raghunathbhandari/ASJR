@@ -64,3 +64,6 @@ Replace report modal with a full-width responsive standalone /static/transaction
 
 ## Dec 8 — P1a V2 publication foundation
 v2_state.py: standalone bounded snapshot/patch cache, no runtime imports yet. test_v2_state.py: isolated unit tests. See V2 plan for scope and limitations.
+
+## Dec 8 — Separate V2 project directory (operator requirement)
+All new V2 implementation and tests live in `ASJR_OrderFlow_v2/`, a sibling of `ASJR_OrderFlow_v1/`. Preserve V1 as operational reference; V1 runtime code, static UI, service scripts, private data, existing port 8765, and IBKR connection owners remain unchanged. V2 uses a future explicitly approved integration boundary to reuse the existing collector and paper order owner; it must not launch a duplicate collector or broker execution connection. The current V2 files are offline only. The V2 plan in the new directory is authoritative; V1 documentation is historical with this relocation notice. Runtime integration and deployment remain pending testing. No VPS action or restart. Test from new directory: `python -m unittest test_v2_state -v`. Prior 7/7 offline test results are recorded; unchanged source and test blobs are relocated, not re-tested in this commit.

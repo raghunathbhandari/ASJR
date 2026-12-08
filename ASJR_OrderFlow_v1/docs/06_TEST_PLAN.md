@@ -82,3 +82,6 @@ Confirmed root cause: an unescaped apostrophe in the single-quoted HTML string (
 
 ## Dec 8 — P1a offline validation
 Local `python -m unittest test_v2_state -v`: 7 passed; py_compile passed. Exact tested source blob hashes verified before commit. No runtime, browser, broker or full V1 regression tests performed; P0 baseline pending. See V2 plan.
+
+## Dec 8 — Separate V2 project directory (operator requirement)
+All new V2 implementation and tests live in `ASJR_OrderFlow_v2/`, a sibling of `ASJR_OrderFlow_v1/`. Preserve V1 as operational reference; V1 runtime code, static UI, service scripts, private data, existing port 8765, and IBKR connection owners remain unchanged. V2 uses a future explicitly approved integration boundary to reuse the existing collector and paper order owner; it must not launch a duplicate collector or broker execution connection. The current V2 files are offline only. The V2 plan in the new directory is authoritative; V1 documentation is historical with this relocation notice. Runtime integration and deployment remain pending testing. No VPS action or restart. Test from new directory: `python -m unittest test_v2_state -v`. Prior 7/7 offline test results are recorded; unchanged source and test blobs are relocated, not re-tested in this commit.
