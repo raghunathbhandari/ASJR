@@ -1,0 +1,466 @@
+"""Independent, read-only IBKR collector. Raw data stays outside Git."""
+import asyncio
+import csv
+import logging
+import math
+import os
+import re
+import sqlite3
+import tempfile
+import time
+from datetime import datetime, time as day_time, timedelta
+from zoneinfo import ZoneInfo
+from pathlib import Path
+from .engine import Flow, FlowSnapshotCache, classify, day_et
+from .gapfill import GapFill
+from .december_ohlcv import floor_for
+from .futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
+from .maintenance import active as maintenance_active
+
+LOG = logging.getLogger("orderflow")
+ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
+
+def read_watchlist_settings(path, include_types=False):
+    with Path(path).open(newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames not in (["ticker"], ["ticker","enabled"], ["ticker","enabled","futures"]):
+            raise ValueError("CSV header must be ticker or ticker,enabled")
+        entries = {}
+        types = {}
+        for row in reader:
+            symbol = row["ticker"].strip().upper()
+            if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", symbol):
+                raise ValueError("Invalid US ticker: " + symbol)
+            enabled = row.get("enabled","1").strip().lower()
+            if enabled not in ("1","0","true","false"):
+                raise ValueError("Invalid enabled flag for "+symbol)
+            entries.setdefault(symbol,enabled in ("1","true"))
+            flag=row.get("futures","0").strip().lower()
+            if flag not in ("0","1","true","false"):
+                raise ValueError("Invalid futures flag for "+symbol)
+            types.setdefault(symbol,flag in ("1","true"))
+    if not 1 <= len(entries) <= 5:
+        raise ValueError("Watchlist must contain 1–5 distinct tickers")
+    return (entries,types) if include_types else entries
+
+def read_watchlist(path):
+    return list(read_watchlist_settings(path))
+
+class Collector:
+    def __init__(self, watchlist, runtime, demo=False):
+        self.path = Path(watchlist)
+        self.runtime = Path(runtime)
+        self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.db = sqlite3.connect(self.runtime / "ticks.sqlite")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS ticks(id INTEGER PRIMARY KEY, run_id INTEGER, symbol TEXT, kind TEXT, ts INTEGER, received REAL, price REAL, size REAL, bid REAL, ask REAL, bid_size REAL, ask_size REAL, side TEXT, exchange TEXT, conditions TEXT)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ticks_symbol_kind_ts ON ticks(symbol,kind,ts)")
+        self.db.commit()
+        self.run_id = time.time_ns()
+        self.demo = demo
+        self.gapfill = None if demo or os.getenv("OF_GAPFILL","1")=="0" else GapFill(self.db,self.runtime)
+        self.enabled,self.futures = read_watchlist_settings(self.path,True)
+        self.watchlist = list(self.enabled)
+        self.selected = next((s for s in self.watchlist if self.enabled[s]),self.watchlist[0])
+        self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
+        if not 1 <= self.limit <= 2:
+            raise ValueError("OF_ACTIVE_LIMIT must be 1 or 2 for V1")
+        self.bin_cents = int(os.getenv("OF_BIN_CENTS","10"))
+        self.big_size = float(os.getenv("OF_BIG_SHARES","500"))
+        if self.bin_cents <= 0 or not math.isfinite(self.big_size) or self.big_size <= 0:
+            raise ValueError("Invalid profile bin or Big Trade threshold")
+        self.flows = {}
+        self.future_fill=FuturesFill(self.db)
+        self.future_keys={s:info[0] for s in self.watchlist if self.futures.get(s) and (info:=self.future_fill.info(s))}
+        self.future_resolved_day={}
+
+        self.quotes = {}
+        self.last_trade = {}
+        self.active = {}
+        self.requested = {}
+        self.failed = {}
+        self.errors = {}
+        self.state = "STARTING"
+        self.connection_error = ""
+        self.watch_error = ""
+        self.ib = None
+        self.gap_task = None
+
+    def storage_key(self,s):
+        return self.future_keys.get(s,"FUT:"+s+":unresolved") if self.futures.get(s) else s
+
+    def flow(self, s):
+        if s not in self.flows:
+            is_future=self.futures.get(s,False)
+            key=self.storage_key(s)
+            threshold=float(os.getenv("OF_"+s+"_BIG_CONTRACTS","20" if s=="MES" else "10")) if is_future else self.big_size
+            if not math.isfinite(threshold) or threshold<=0:threshold=20 if s=="MES" else 10
+            flow = Flow(25 if is_future else self.bin_cents,threshold,day_fn=trade_day if is_future else day_et)
+            if not self.demo:
+                # Restore previous captured trades, not quotes or freshness.
+                # raw() inserts before flow().add(); exclude this process's rows.
+                et = ZoneInfo("America/New_York")
+                today = datetime.now(et).date()
+                last=None
+                if not self.enabled.get(s,False):
+                    # Disabled symbols can be viewed after midnight/restart.
+                    last=self.db.execute("SELECT max(ts) FROM ticks WHERE symbol=? AND kind='trade'",(key,)).fetchone()[0]
+                    if last is not None:
+                        today=datetime.fromtimestamp(last,et).date()
+                start = int(datetime.combine(today, day_time.min, et).timestamp())
+                stop = int(datetime.combine(today + timedelta(days=1), day_time.min, et).timestamp())
+                if is_future:
+                    start,stop=bounds(trade_day(last if last is not None else int(time.time())))
+                runs = set()
+                for run, ts, price, size, side in self.db.execute(
+                    "SELECT run_id,ts,price,size,side FROM ticks WHERE symbol=? AND kind='trade' "
+                    "AND ts>=? AND ts<? AND run_id<>? ORDER BY ts,id",
+                    (key,start,stop,self.run_id)):
+                    flow.add(ts,price,size,side if side in ("buy","sell","unknown") else "unknown")
+                    runs.add(run)
+                flow.gaps = len(runs)
+                if flow.trades:
+                    LOG.info("Restored captured %s trades=%d",s,flow.trades)
+            self.flows[s] = flow
+        return self.flows[s]
+
+    def desired(self):
+        ordered=[self.selected]+[s for s in self.watchlist if s!=self.selected]
+        return [s for s in ordered if self.enabled.get(s,False)][:self.limit]
+
+    def watchlist_state(self):
+        return dict(watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),selected=self.selected,
+                    desired=self.desired(),active=list(self.active),limit=self.limit)
+
+    def reload(self):
+        try:
+            settings,types=read_watchlist_settings(self.path,True)
+            if settings!=self.enabled or types!=self.futures:
+                self.apply_watchlist(settings,types)
+            self.watch_error = ""
+        except (OSError, ValueError, AttributeError) as exc:
+            self.watch_error = str(exc)[:200] # retain previous valid list
+
+    def select(self,s):
+        if s not in self.watchlist:
+            raise ValueError("Symbol not in Today's Watchlist")
+        self.selected = s
+
+    def apply_watchlist(self,settings,types=None):
+        before=self.enabled
+        types=dict(self.futures if types is None else types)
+        for s in settings:
+            if types.get(s,False)!=self.futures.get(s,False):
+                if s in self.active:self.cancel(s)
+                if self.gapfill:self.gapfill.cancel_symbol(s)
+                self.flows.pop(s,None);self.failed.pop(s,None);self.errors.pop(s,None);self.requested.pop(s,None)
+                self.future_keys.pop(s,None);self.future_resolved_day.pop(s,None)
+                info=self.future_fill.info(s) if types.get(s) else None
+                if info:self.future_keys[s]=info[0]
+        self.futures=types
+        self.enabled=dict(settings)
+        self.watchlist=list(settings)
+        if self.selected not in settings:
+            self.selected=next((s for s in settings if settings[s]),self.watchlist[0])
+        for s in before:
+            if before[s] and not settings.get(s,False):
+                if s in self.active:self.cancel(s)
+                if self.gapfill:self.gapfill.cancel_symbol(s)
+                LOG.info("WATCHLIST | %s | DISABLED",s)
+        self.watch_error=""
+
+    def save_watchlist(self,settings,types=None):
+        types=self.futures if types is None else types
+        tmp=None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w",newline="",encoding="utf-8",
+                    dir=self.path.parent,prefix=".watchlist-",delete=False) as f:
+                tmp=Path(f.name)
+                w=csv.writer(f,lineterminator="\n")
+                w.writerow(["ticker","enabled","futures"])
+                w.writerows([[s,int(enabled),int(types.get(s,False))] for s,enabled in settings.items()])
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp,self.path)
+            tmp=None
+        finally:
+            if tmp is not None:tmp.unlink(missing_ok=True)
+        self.apply_watchlist(settings,types)
+
+    def add_ticker(self,symbol,futures=False):
+        s=symbol.strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}",s):
+            raise ValueError("Enter one US ticker, e.g. COHR")
+        if type(futures) is not bool or (futures and s not in ROOTS):
+            raise ValueError("Futures pilot supports MES and MNQ only")
+        settings,types=read_watchlist_settings(self.path,True)
+        if s not in settings:
+            if len(settings)>=5:
+                raise ValueError("Watchlist is full (maximum 5 tickers)")
+            settings[s]=True
+        types[s]=futures
+        self.save_watchlist(settings,types)
+        self.selected=s
+        return self.watchlist
+
+    def set_enabled(self,symbol,enabled):
+        s=symbol.strip().upper()
+        settings,types=read_watchlist_settings(self.path,True)
+        if s not in settings or type(enabled) is not bool:
+            raise ValueError("Saved ticker and boolean enabled flag required")
+        settings[s]=enabled
+        self.save_watchlist(settings,types)
+        LOG.info("WATCHLIST | %s | %s",s,"ENABLED" if enabled else "DISABLED")
+        return self.watchlist_state()
+
+    def saved_asof(self,s,flow):
+        """Anchor disabled charts to their latest stored trading date, not tomorrow."""
+        et=ZoneInfo("America/New_York")
+        now=int(time.time())
+        days=[flow.day] if flow.day else []
+        if self.gapfill:
+            d=self.db.execute("SELECT max(target_day) FROM reference_sessions WHERE symbol=?",(s,)).fetchone()[0]
+            if d:days.append(d)
+        if not days:return now
+        day=datetime.fromisoformat(max(days)).date()
+        end=int(datetime.combine(day+timedelta(days=1),day_time.min,et).timestamp())-1
+        return min(now,end)
+
+    def raw(self, s, kind, ts, received, price=None, size=None, bid=None, ask=None,
+            bid_size=None, ask_size=None, side=None, exchange="", conditions=""):
+        self.db.execute("INSERT INTO ticks(run_id,symbol,kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (self.run_id,self.storage_key(s),kind,ts,received,price,size,bid,ask,bid_size,ask_size,side,exchange,conditions))
+
+    def quote(self,s,ts,bid,ask,bs,az):
+        if not all(math.isfinite(x) for x in (bid,ask,bs,az)):
+            return
+        now = time.time()
+        self.quotes[s] = (ts,bid,ask,time.monotonic())
+        self.raw(s,"quote",ts,now,bid=bid,ask=ask,bid_size=bs,ask_size=az)
+
+    def trade(self,s,ts,price,size,exchange="",conditions=""):
+        if not (math.isfinite(price) and math.isfinite(size) and price>0 and size>0):
+            return
+        q = self.quotes.get(s)
+        side = "unknown"
+        if q and 0 <= ts-q[0] <= 2:
+            side = classify(price,q[1],q[2],time.monotonic()-q[3])
+        self.raw(s,"trade",ts,time.time(),price,size,side=side,exchange=exchange,conditions=conditions)
+        self.flow(s).add(ts,price,size,side)
+        self.last_trade[s] = time.monotonic()
+
+    def on_ticks(self,tickers):
+        from ib_insync.objects import TickByTickAllLast, TickByTickBidAsk
+        for t in tickers:
+            s = t.contract.symbol
+            if s not in self.active or not self.enabled.get(s,False) or t.contract.conId!=self.active[s][0].conId:
+                continue
+            for tick in t.tickByTicks:
+                ts = int(tick.time.timestamp())
+                if isinstance(tick,TickByTickBidAsk):
+                    self.quote(s,ts,float(tick.bidPrice),float(tick.askPrice),float(tick.bidSize),float(tick.askSize))
+                elif isinstance(tick,TickByTickAllLast):
+                    # Preserve the received print and its exchange/condition; no MBO inference.
+                    self.trade(s,ts,float(tick.price),float(tick.size),tick.exchange,tick.specialConditions)
+
+    def on_error(self,req_id,code,msg,contract):
+        LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
+        if contract and getattr(contract,"symbol",None) in self.watchlist:
+            if code in (101, 162, 200, 354, 420, 10089, 10167, 10186, 10189, 10197):
+                self.errors[contract.symbol] = "%s: %s" % (code,msg)
+                self.failed[contract.symbol] = time.monotonic()
+        elif code in (1100, 1300, 10197):
+            self.state = "IBKR_ERROR"
+        elif code in (1101,1102):
+            # Force a clean resubscription after connectivity restoration.
+            if self.ib and self.ib.isConnected():
+                self.ib.disconnect()
+
+    def cancel(self,s):
+        record = self.active.pop(s,None)
+        if record and self.ib and self.ib.isConnected():
+            contract,kinds = record
+            for kind in kinds:
+                try:
+                    self.ib.cancelTickByTickData(contract,kind)
+                except Exception:
+                    LOG.exception("Cancellation failed: %s %s",s,kind)
+        self.quotes.pop(s,None)
+        self.last_trade.pop(s,None)
+        if s in self.flows:
+            self.flows[s].gaps += 1
+
+    async def reconcile(self):
+        from ib_insync import Stock
+        desired = self.desired()
+        for s in list(self.active):
+            if s not in desired or s in self.failed or (self.futures.get(s) and self.future_resolved_day.get(s)!=day_et(time.time())):
+                if self.gapfill:self.gapfill.cancel_symbol(s)
+                self.cancel(s)
+        for s in desired:
+            now = time.monotonic()
+            if s in self.failed:
+                # Bounded retry, not a rapid loop on entitlement errors.
+                if now-self.failed[s] < 60:
+                    continue
+                self.failed.pop(s,None)
+            if now-self.requested.get(s,-10000)<16:
+                continue
+            if s not in self.active:
+                is_future=self.futures.get(s,False)
+                try:
+                    if is_future:
+                        if s not in ROOTS:raise ValueError("Unsupported futures root")
+                        future=await resolve(self.ib,s)
+                        contracts=[future] if future else []
+                    else:
+                        contracts=await asyncio.wait_for(self.ib.qualifyContractsAsync(Stock(s,"SMART","USD")),10)
+                except Exception as exc:
+                    self.errors[s]="Contract resolution: "+type(exc).__name__
+                    self.failed[s]=now
+                    continue
+                if not contracts:
+                    self.errors[s]="Contract qualification failed"
+                    self.failed[s]=now
+                    continue
+                if s not in self.desired() or is_future!=self.futures.get(s,False):
+                    continue
+                if is_future:
+                    key=self.future_fill.register(s,contracts[0])
+                    if self.future_keys.get(s)!=key:self.flows.pop(s,None)
+                    self.future_keys[s]=key
+                    self.future_resolved_day[s]=day_et(time.time())
+                    LOG.info("FUTURES | %s | contract=%s expiry=%s",s,contracts[0].localSymbol,contracts[0].lastTradeDateOrContractMonth)
+                self.active[s]=(contracts[0],[])
+                self.errors.pop(s,None)
+            contract,kinds=self.active[s]
+            if len(kinds)<2:
+                kind=("BidAsk","Last")[len(kinds)]
+                self.ib.reqTickByTickData(contract,kind,0,False)
+                kinds.append(kind)
+                self.requested[s]=time.monotonic()
+                LOG.info("Subscribed %s %s",s,kind)
+
+    async def run(self):
+        if self.demo:
+            import random
+            rng=random.Random(42)
+            prices={}
+            self.state="DEMO"
+            LOG.info("Collector DEMO")
+            while True:
+                self.reload()
+                for s in self.desired():
+                    p=round(prices.get(s,252.)+rng.uniform(-.2,.2),2)
+                    prices[s]=p
+                    ts=int(time.time())
+                    self.quote(s,ts,p-.01,p+.01,100,100)
+                    self.trade(s,ts,round(p+rng.choice([-.01,.01]),2),rng.choice([20,100,600,1200]),"DEMO")
+                self.db.commit()
+                await asyncio.sleep(.5)
+        from ib_insync import IB
+        while True:
+            if maintenance_active():
+                await asyncio.sleep(15)
+                continue
+            gap_task=None
+            try:
+                self.state="CONNECTING"
+                LOG.info("Collector CONNECTING")
+                self.ib=IB()
+                self.ib.pendingTickersEvent += self.on_ticks
+                self.ib.errorEvent += self.on_error
+                await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),
+                    int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
+                    timeout=10,readonly=True)
+                self.state="CONNECTED"
+                LOG.info("Collector CONNECTED")
+                self.connection_error=""
+                self.ib.reqMarketDataType(1)
+                if self.gapfill:
+                    gap_task=asyncio.create_task(self.gapfill.run(self))
+                    self.gap_task=gap_task
+                while self.ib.isConnected():
+                    self.reload()
+                    if not maintenance_active():
+                        await self.reconcile()
+                    self.db.commit()
+                    await asyncio.sleep(.5)
+                self.state="DISCONNECTED"
+                LOG.info("Collector DISCONNECTED")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.state="ERROR"
+                self.connection_error=f"{type(exc).__name__}: {exc}"[:400]
+                LOG.exception("Collector failed; retry in 20 seconds")
+            finally:
+                if gap_task:
+                    gap_task.cancel()
+                    try:
+                        await gap_task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        LOG.exception("Gapfill worker stopped")
+                self.gap_task=None
+                for s in list(self.active):
+                    self.cancel(s)
+                if self.ib and self.ib.isConnected():
+                    self.ib.disconnect()
+                self.db.commit()
+            await asyncio.sleep(20)
+
+    def snapshot_v2(self,s,minutes):
+        # Called synchronously by optional V2 hub on the existing collector owner.
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        if cache is None:
+            cache=self._v2_aggregate_cache=FlowSnapshotCache()
+        with cache.activate(self.flow(s)):
+            return self.snapshot(s,minutes)
+
+    def clear_v2_cache(self):
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        if cache is not None:cache.clear()
+
+    def v2_cache_metrics(self):
+        cache=getattr(self,"_v2_aggregate_cache",None)
+        return cache.metrics() if cache is not None else {}
+
+    def snapshot(self,s,minutes):
+        if s not in self.watchlist:
+            raise ValueError("Unknown watchlist ticker")
+        now=time.monotonic()
+        active=self.desired() if self.demo else list(self.active)
+        quote=self.quotes.get(s)
+        last=self.last_trade.get(s)
+        age=None if last is None else round(now-last,1)
+        fresh_quote=quote is not None and now-quote[3]<=15
+        if not self.enabled.get(s,False):
+            status="DISABLED"
+        elif self.demo:
+            status="DEMO" if s in active else "PAUSED"
+        elif self.state!="CONNECTED":
+            status=self.state
+        elif s in self.errors:
+            status="ERROR"
+        elif s not in self.desired():
+            status="PAUSED"
+        elif len(self.active.get(s,(None,[]))[1])<2:
+            status="SUBSCRIBING"
+        elif age is not None and age<=30 and fresh_quote:
+            status="RECEIVING"
+        else:
+            status="WAITING / STALE"
+        flow=self.flow(s)
+        is_future=self.futures.get(s,False)
+        info=self.future_fill.info(s) if is_future else None
+        asof=None if self.enabled.get(s,False) else self.saved_asof(s,flow)
+        return dict(symbol=s,watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),contract=info[1] if info else None,big_trade_min=flow.big_size,volume_unit="contracts" if is_future else "shares",selected=self.selected,active=active,
+                    desired=self.desired(),status=status,connection=self.state,demo=self.demo,
+                    age=age,error=self.errors.get(s,"") or self.connection_error,watch_error=self.watch_error,
+                    **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None, floor_for(s,self.runtime) if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
+
+    def close(self):
+        self.db.commit()
+        self.db.close()

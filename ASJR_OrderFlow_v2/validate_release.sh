@@ -15,4 +15,5 @@ for f in web/*.js; do node --check "$f"; done
 )
 "$P" browser_smoke.py
 "$P" benchmark_fixture.py
+(cd "$ROOT/.." && "$P" -m ASJR_SharedData.validate_candidate)
 echo 'OFFLINE GATE PASSED; real-feed, resource and paper-pilot gates still mandatory.'
