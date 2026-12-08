@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 11:00 UK.  
+**Last updated:** 8 December 2026, 11:05 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** bbdaa19225a7b53b4d6461bb17ff977f14eb804d  
+**Last verified implementation commit:** a6922a9286302038644337f4dd667b302d7b84f8  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** B2 — coordination and recovery evidence coded; CI pending. Phase B1 offline verified.
+**Current phase:** C — persistent history coded; CI pending. B2a offline verified; B2b remains open.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -35,16 +35,16 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 |---|---|---|
 | A | Verify isolated baseline, fix any CI failures before starting B | Offline passed |
 | B1 | Bounded live queue and batch SQLite thread, ordering, failure marker, shutdown drain, metrics | 74 candidate cases passed |
-| B2a | Live-pressure scheduling, connection-local cache observation, atomic cursor checks, latency fixture, read-only recovery evidence | Coded; seven tests pending CI |
+| B2a | Live-pressure scheduling, connection-local cache observation, atomic cursor checks, latency fixture, read-only recovery evidence | 81 candidate tests passed |
 | B2b | Explicit partial-minute recovery, historical transaction latency and actual callback/commit verification | Pending; mandatory before cutover |
-| C | Persistent historical connection with exclusive lease, serial centralized pacing, efficient scheduler/checkpoints | Pending |
+| C | Persistent historical connection with exclusive lease, serial centralized pacing, efficient scheduler/checkpoints | Coded; seven tests pending CI |
 | D | IBKR error-specific reconnection, maintenance, backoff and data freshness checks | Pending |
 | E | Existing watchdog integration, backlog/commit age, failure/recovery alerts | Pending |
 | F | Replay/burst/recovery, exact data parity, full regression and resource benchmarking; actual VPS verification only with approval | Pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Check Phase B2 CI and synthetic fixture output, repair any failures. Then Phase C persistent historical connection with exclusive existing lease, serial request pacing and safe cancellation. Preserve B2b coverage recovery as an explicit open gate: never clear marker automatically or assume partial live minutes are complete. Continue watchdog and full live validation phases. Docs and handover in every commit.
+Verify Phase C CI and actual logs; fix failures. Next Phase D: 1100 pause, 1101 restore lost subscriptions, 1102 verify maintained data without blind reconnect, 1300 alert, bounded backoff. Preserve pacing across reconnects and address process/manual handoff. B2b partial-minute reconciliation remains a mandatory unresolved gate. Update docs and handover in each commit; no production activation.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -67,3 +67,6 @@ Implemented only in candidate: live_writer.py, collector.py and test_live_writer
 
 ## Phase B2 — coordination, cache and recovery evidence (8 Dec 2026, 11:00 UK)
 Verified B1 CI 48045152448 on bbdaa19: 74 candidate +174 other Python =248 cases passed, JS and Chromium passed. New changes: live_writer.py samples its connection-local data_version (own live commits excluded), exposes last observation age and bounded 256-batch oldest-queue-to-commit p95. GapFill uses this observation only while READY and <=500ms old; otherwise conservative main connection invalidation. Both source switches and changes invalidate all relevant caches, including tick-ready. Observation is eventual, not instantaneous; main-loop historical commits also invalidate. History scheduler defers under live backlog >=25% or oldest >=250ms, main connection runtime busy_timeout=100ms, busy scheduler rollback/retry; preserves original history pacing and transaction boundaries. Tick schedule inserts only missing keys in one batch, reuses already scheduled starts; historical cursor compare-and-update before inserts prevents stale page duplication, transaction atomic. New private JSON unclean marker includes run ID/start time; recovery_report.py read-only identifies committed stream tails and flags review from last committed minute, never clears marker or claims complete coverage. Legacy marker remains blocked. Actual automatic partial-minute replacement/reconciliation is NOT implemented: live-precedence merge must not silently treat partial minutes as complete. Need design and tests before cutover. New seven B2 tests and 4,000-row offline synthetic SQLite fixture added to candidate suite; CI pending. Main-loop historical operations still synchronous; <=100ms busy wait is not a callback latency guarantee. History writes still have a separate SQLite connection; no full unified write dispatcher. No VPS measurements, production activation, V1 changes or orders. Rollback is development revert only; no schema migration. Next: verify CI, implement Phase C persistent historical connection and centralized pacing with existing lease, then complete explicit coverage reconciliation and remaining gates before cutover.
+
+## Phase C — persistent historical session (8 Dec 2026, 11:05 UK)
+B2 CI 48045937589 passed 81 shared +174 other Python cases =255; JS/Chromium passed. Synthetic 4,000 records accepted and committed, zero rejected, enqueue p95 0.0011ms vs inline 0.0035ms; oldest-batch persistence p95 12.68ms (fixture, not full callback or VPS). Implemented history_session.py and integrated gapfill.py: one lazy read-only client 184 with exclusive existing historical lease held until disconnect; idle release after 60s, close on maintenance/resource guard or cancellation, no parallel requests; conservative 25s global request-start spacing, 60 weighted/600s guard, BID_ASK weight two, 600s pacing cooldown, 60s connection failure cooldown preserved across reconnect within session. Keep original scheduler priorities, 20s cycle and tick-specific pacing; no speedup by weakening limits. Seven mock session tests added; CI pending. Existing manual seed still uses separate exclusive lease and may be blocked while candidate is busy; do not run both. Session pacing state currently in memory, restarts/manual handoffs need further protection; actual broker connection/latency unverified. B2b partial-minute reconciliation remains blocked until explicit coverage repair. No V1 change, deployment or production order. Rollback development revert only. Next: verify C CI and implement D error-specific reconnect handling and persistent pacing evidence before cutover.

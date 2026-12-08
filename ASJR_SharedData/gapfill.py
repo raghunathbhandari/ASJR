@@ -15,7 +15,8 @@ from .referencefill import ReferenceFill, merge_chart_history
 from .chartarchive import ChartArchive, START as ARCHIVE_START
 from .sessionprofiles import previous_profile, current_profile
 from .referencefill import smart_start, clock, overnight_bounds
-from .december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS, HISTORY_LOCK
+from .december_ohlcv import DecemberCandles, allowed as history_allowed, floor_for, SYMBOLS
+from .history_session import HistorySession, HistoryDeferred
 
 LOG = logging.getLogger("orderflow")
 ET = ZoneInfo("America/New_York")
@@ -87,6 +88,7 @@ class GapFill:
         self.cache_invalidations=0
         self.running_symbol=None
         self.running_task=None
+        self.history_session=None
         self.reference=ReferenceFill(db)
         self.archive=ChartArchive(db)
         self.tickfill=TickBackfill(db) if os.getenv('OF_TICK_BACKFILL','1')!='0' else None
@@ -277,11 +279,24 @@ class GapFill:
         from ib_insync import IB
         from .maintenance import active as maintenance_active
         from .resource_guard import GUARD
+        allowed=lambda: not maintenance_active() and not GUARD.sample() and not self.live_pressure(collector) and collector.state=="CONNECTED"
+        session=HistorySession(self.december.runtime,IB,allowed)
+        self.history_session=session
+        try:
+            await self._run_history(collector,session)
+        finally:
+            session.close()
+
+    async def _run_history(self,collector,session):
+        from .maintenance import active as maintenance_active
+        from .resource_guard import GUARD
         while True:
             if maintenance_active() or GUARD.sample():
+                session.close()
                 await asyncio.sleep(15)
                 continue
-            if self.live_pressure(collector):
+            session.release_idle()
+            if self.live_pressure(collector) or session.delay()>0:
                 await asyncio.sleep(1)
                 continue
             try:
@@ -296,28 +311,13 @@ class GapFill:
                 await asyncio.sleep(5)
                 continue
             symbol,contract,flow,is_future,future_key,kind,payload=work
-            if kind=="tick":self.last_tick_symbol=symbol
-            if kind=="gap":
-                self.last_attempt[symbol]=time.monotonic()
             async def recover_one():
-                if maintenance_active() or GUARD.sample() or self.live_pressure(collector):return
-                lease=None
-                if self.december.runtime is not None:
-                    lease=(self.december.runtime/HISTORY_LOCK).open("a")
-                    try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        lease.close()
-                        return
-                historical=IB()
-                historical.RaiseRequestErrors=True
+                if not session.allowed():return
+                historical=session
                 started=time.monotonic()
                 operation="connect"
                 try:
-                    await historical.connectAsync(
-                        os.getenv("OF_IB_HOST","127.0.0.1"),
-                        int(os.getenv("OF_IB_PORT","4002")),
-                        clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),
-                        timeout=10,readonly=True)
+                    if not await session.ensure():return
                     if maintenance_active() or GUARD.sample() or self.live_pressure(collector) or not collector.enabled.get(symbol,False):return
                     if not (symbol in collector.active and symbol in collector.desired()) and not (
                             history_allowed(collector,symbol) and self.december.runtime is not None):
@@ -327,6 +327,8 @@ class GapFill:
                         if active_contract and active_contract[0].conId!=contract.conId:return
                     self.connection_retry.pop(symbol,None)
                     operation=kind
+                    if kind=="tick":self.last_tick_symbol=symbol
+                    if kind=="gap":self.last_attempt[symbol]=time.monotonic()
                     if kind=="qualify_history":
                         await self.december.qualify_history(historical,symbol,collector)
                     elif kind=="future":
@@ -352,7 +354,10 @@ class GapFill:
                         await self.tickfill.one_page(historical,target,payload,
                                                      futures=is_future,historical=not is_future)
                 except asyncio.CancelledError:
+                    session.close()
                     raise
+                except HistoryDeferred:
+                    return
                 except Exception as exc:
                     if isinstance(exc,sqlite3.Error) and self.db.in_transaction:self.db.rollback()
                     delay=0
@@ -360,18 +365,15 @@ class GapFill:
                         delay=60
                         self.connection_retry[symbol]=time.monotonic()+delay
                     log_history_error("GAPFILL",symbol,operation,exc,int((time.monotonic()-started)*1000),delay)
-                finally:
-                    try:historical.disconnect()
-                    finally:
-                        if lease is not None:lease.close()
             self.running_symbol=symbol
             self.running_task=asyncio.create_task(recover_one())
             try:
-                await asyncio.gather(self.running_task,return_exceptions=True)
+                outcome=await asyncio.gather(self.running_task,return_exceptions=True)
+                if isinstance(outcome[0],Exception):raise outcome[0]
             finally:
                 self.running_symbol=None
                 self.running_task=None
-            # Preserve original minimum MES cycle spacing; replan globally.
+            # Retain original cycle spacing and 25-second global request gate.
             await asyncio.sleep(20)
 
     def snapshot(self,symbol,flow,minutes,now=None):

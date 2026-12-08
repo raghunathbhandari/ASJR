@@ -1,0 +1,120 @@
+"""One leased, read-only historical client; conservative global pacing.
+
+No broker objects on worker threads. No requests in constructor.
+"""
+import asyncio
+import fcntl
+import os
+import time
+from collections import deque
+from pathlib import Path
+from .december_ohlcv import HISTORY_LOCK
+from .tickbackfill import history_error
+
+class HistoryDeferred(RuntimeError):
+    pass
+
+class HistorySession:
+    def __init__(self,runtime,factory,allowed=lambda:True,clock=time.monotonic,spacing=25,idle=60):
+        self.runtime=Path(runtime) if runtime is not None else None
+        self.factory,self.allowed,self.clock=factory,allowed,clock
+        self.spacing,self.idle=spacing,idle
+        self.ib=self.lease=None
+        self.busy=False
+        self.next_due=0.
+        self.last_use=None
+        self.requests=deque()
+        self.connections=self.calls=0
+        self.error=None
+
+    def delay(self,weight=2):
+        now=self.clock()
+        while self.requests and now-self.requests[0][0]>=600:self.requests.popleft()
+        window=0.
+        if sum(w for _,w in self.requests)+weight>60:
+            window=max(0.,600-(now-self.requests[0][0]))
+        return max(0.,self.next_due-now,window)
+
+    def metrics(self):
+        return dict(connected=bool(self.ib and self.ib.isConnected()),busy=self.busy,
+                    connections=self.connections,requests=self.calls,next_retry_s=round(self.delay(),2),
+                    last_error=self.error,lease_held=self.lease is not None)
+
+    def close(self):
+        # Do not release ownership before disconnect succeeds.
+        if self.ib is not None:
+            self.ib.disconnect()
+            if self.ib.isConnected():raise RuntimeError("Historical disconnect not confirmed")
+            self.ib=None
+        if self.lease is not None:self.lease.close();self.lease=None
+
+    def release_idle(self):
+        if not self.busy and self.last_use is not None and self.clock()-self.last_use>=self.idle:
+            self.close()
+
+    async def ensure(self):
+        if not self.allowed() or self.delay()>0:return False
+        if self.ib is not None and self.ib.isConnected():return True
+        self.close()
+        if self.runtime is None:raise HistoryDeferred("Exclusive history runtime required")
+        lease=(self.runtime/HISTORY_LOCK).open("a")
+        try:fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            lease.close()
+            return False
+        self.lease=lease
+        try:
+            self.ib=self.factory()
+            self.ib.RaiseRequestErrors=True
+            await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),int(os.getenv("OF_IB_PORT","4002")),
+                                       clientId=int(os.getenv("OF_BACKFILL_CLIENT_ID","184")),timeout=10,readonly=True)
+            if not self.ib.isConnected():raise ConnectionError("Historical connection not established")
+            self.connections+=1
+            self.last_use=self.clock()
+            self.error=None
+            return True
+        except BaseException:
+            self.next_due=max(self.next_due,self.clock()+60)
+            self.error="connection"
+            self.close()
+            raise
+
+    async def _request(self,name,args,kwargs,weight=1):
+        if self.busy or not self.allowed() or self.delay(weight)>0 or self.ib is None or not self.ib.isConnected():
+            raise HistoryDeferred("Historical request deferred")
+        self.busy=True
+        now=self.clock()
+        self.next_due=now+self.spacing
+        self.requests.append((now,weight))
+        self.calls+=1
+        try:
+            result=await getattr(self.ib,name)(*args,**kwargs)
+            self.error=None
+            return result
+        except asyncio.CancelledError:
+            self.error="cancelled"
+            self.close()
+            raise
+        except Exception as exc:
+            _,reason=history_error(exc)
+            self.error=reason
+            if reason=="pacing":self.next_due=max(self.next_due,self.clock()+600)
+            if reason in ("connection","timeout") or not self.ib.isConnected():
+                self.next_due=max(self.next_due,self.clock()+60)
+                self.close()
+            raise
+        finally:
+            self.busy=False
+            self.last_use=self.clock()
+
+    async def reqHistoricalTicksAsync(self,*args,**kwargs):
+        kind=kwargs.get("whatToShow",args[4] if len(args)>4 else None)
+        return await self._request("reqHistoricalTicksAsync",args,kwargs,2 if kind=="BID_ASK" else 1)
+    async def reqHistoricalDataAsync(self,*args,**kwargs):
+        return await self._request("reqHistoricalDataAsync",args,kwargs,2 if kwargs.get("whatToShow")=="BID_ASK" else 1)
+    async def reqHistoricalScheduleAsync(self,*args,**kwargs):
+        return await self._request("reqHistoricalScheduleAsync",args,kwargs)
+    async def reqContractDetailsAsync(self,*args,**kwargs):
+        return await self._request("reqContractDetailsAsync",args,kwargs)
+    async def qualifyContractsAsync(self,*args,**kwargs):
+        return await self._request("qualifyContractsAsync",args,kwargs)
