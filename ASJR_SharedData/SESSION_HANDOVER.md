@@ -1,10 +1,10 @@
 # ASJR Shared API Data Import V2 — Session handover
 
-**Last updated:** 8 December 2026, 11:11 UK.  
+**Last updated:** 8 December 2026, 11:14 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** f5d0c73e62ac59fcfbcd892a7cbf9a7d85d9e26c  
+**Last verified implementation commit:** ea8866b31312615efb8a5ed1f9e7f9f8ab31aa0f  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** E — candidate health/watchdog adapter coded; CI pending. B2b remains open.
+**Current phase:** F1 — partial-minute review and burst replay coded; CI pending. B2b remains open.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -39,12 +39,13 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | B2b | Explicit partial-minute recovery, historical transaction latency and actual callback/commit verification | Pending; mandatory before cutover |
 | C | Persistent historical connection with exclusive lease, serial centralized pacing, efficient scheduler/checkpoints | 88 shared tests passed |
 | D | IBKR error-specific reconnection, backoff, data freshness, durable pacing reservation | 95 shared tests passed |
-| E | Candidate heartbeat, persistent holds and existing watchdog adapter | Coded; eight tests pending CI; actual wiring/delivery pending cutover |
-| F | Replay/burst/recovery, exact data parity, full regression and resource benchmarking; actual VPS verification only with approval | Pending |
+| E | Candidate heartbeat, persistent holds and existing watchdog adapter | 103 shared tests passed; actual wiring/delivery pending cutover |
+| F1 | Read-only partial-minute evidence, 8,000-row replay, five-frame exact parity | Coded; four tests pending CI |
+| F2 | Partial-minute replacement safety, manual historical pacing handoff, historical error handling, actual callback and DB contention benchmark | Pending |
 | G | Controlled exclusive cutover, both workspaces read same owner, rollback rehearsal, paper pilot and explicit release | Pending |
 
 ## Exact next action
-Verify E CI and fix failures. Next Phase F: resolve B2b partial-minute reconciliation (no silent incomplete coverage), safe manual history pacing handoff, replay/burst and historical transaction latency tests. Review persistent historical connection broker error events. Then prepare exclusive cutover wiring of existing server and watchdog, validate runtime and paper pilot only with approval. Update docs and handover in every commit.
+Verify F1 CI and logs. Next F2: design safe partial-minute repair with explicit reviewed coverage, share or disable legacy manual importer during candidate ownership, handle historical broker connectivity events, benchmark callback and historical DB contention. No automatic marker clearance or live activation. Then prepare controlled exclusive server/watchdog integration and validation. Update documentation and handover every commit.
 
 ## Session continuation prompt
 Read ASJR_SharedData/README.md, ASJR_SharedData/SESSION_HANDOVER.md and ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md from develop/orderflow-v2. Verify current HEAD and latest CI. Continue the first unfinished phase, respecting V1 unchanged, no duplicate import ownership, no production action and mandatory documentation after every code/task change. Report actual verified results and blockers. Do not ask the operator to repeat prior decisions.
@@ -77,3 +78,6 @@ Candidate changes collector.py, gapfill.py, history_session.py: 1100 pauses hist
 
 ## Phase E — shared importer health and watchdog adapter (8 Dec 2026, 11:11 UK)
 Verified D CI 48046994011 on f5d0c73: 95 shared +174 other Python=269 passed, JS/Chromium passed. Added health.py (5s sanitized heartbeat in existing candidate event loop, fixed status/evidence, queue/commit and history metrics, 45s stale threshold, >=2s backlog or >=50% queue critical, persistent fsynced port-change hold, never automatically clears holds), collector.py heartbeat/hold integration, watchdog_adapter.py (adds existing report check, reuses existing fault/recovery Discord delivery and incident allowlist, blocks existing automatic startup on persistent holds), eight offline health fixtures in candidate validation. Opt-in adapter requires enable_shared_import_v2 and explicit wiring into the existing scheduled watchdog at cutover; no timer/service modified, no actual Discord delivery tested. Healthy running writer has unclean marker by design; it blocks automatic startup but is not alone a live health failure. Stale heartbeat with marker is critical, even during maintenance/intentional stop. Port hold survives collector restart; private marker never deleted by code. No V1 modifications, production start, broker requests or deployment. CI pending for E. Remaining B2b partial-minute recovery and history manual pacing handoff mandatory; actual callback/VPS, watchdog wiring and alerts, and paper validation still required. Next verify E CI, then Phase F recovery/replay/performance gates before cutover. Rollback development revert only.
+
+## Phase F1 — partial-minute evidence and burst replay (8 Dec 2026, 11:14 UK)
+Verified E CI 48047510862 at ea8866b: 103 shared +174 other Python=277 passed, JS/Chromium passed. Added coverage_review.py and recovery_report.py --review KEY DAY START STOP BIN BIG for read-only explicit <=24h aligned interval, captured count/volume, official candle evidence, both historical cursors, build and matching footprint settings. Incomplete evidence stays MISSING_EVIDENCE; eligible minutes remain REVIEW_REQUIRED, never auto-certified. No raw tick deletion, replacement or marker clearance. Overnight/SMART_EVENING route official-volume matching deliberately not inferred; missing evidence remains blocked. Four new tests including 8,000-record FIFO burst and exact five-timeframe replay; CI pending. Automatic replacement of partial live minutes still not implemented: do not clear unclean marker or allow cutover without a reviewed repair method. Manual historical pacing handoff, history broker-event handling, full callback/SQL contention latency and actual VPS performance remain open. No V1 files, production actions, orders or DB migration. Next verify F1 CI, then F2 historical/manual ownership and recovery safety, then exclusive integration plan. Rollback: development revert only.

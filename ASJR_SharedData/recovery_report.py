@@ -32,8 +32,15 @@ def report(runtime):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime",required=True)
+    parser.add_argument("--review",nargs=6,metavar=("KEY","DAY","START","STOP","BIN","BIG"),
+                        help="Read-only minute evidence; epoch seconds, explicit storage key and settings")
     args=parser.parse_args()
-    print(json.dumps(report(args.runtime),indent=2,allow_nan=False))
+    if args.review:
+        from .coverage_review import plan
+        key,day,start,stop,bin_cents,big=args.review
+        data=plan(args.runtime,key,day,int(start),int(stop),int(bin_cents),float(big))
+    else:data=report(args.runtime)
+    print(json.dumps(data,indent=2,allow_nan=False))
     return 0
 
 if __name__=="__main__":raise SystemExit(main())
