@@ -4,7 +4,7 @@ const ASJRWorkspaceTools=(()=>{
  function ladder(s){
   const step=s.volume_unit==="contracts"?.25:.01,q=s.tape?.quote,mark=s.bars?.at(-1)?.close,mid=q&&finite(q.bid)&&finite(q.ask)&&q.bid>0&&q.bid<=q.ask?(q.bid+q.ask)/2:mark;
   if(!finite(mid))return [];
-  const center=Math.round(mid/step),bid=q&&finite(q.bid)&&finite(q.bid_size)?Math.round(q.bid/step):null,ask=q&&finite(q.ask)&&finite(q.ask_size)?Math.round(q.ask/step):null;
+  const valid=q&&finite(q.bid)&&finite(q.ask)&&q.bid>0&&q.ask>=q.bid,center=Math.round(mid/step),bid=valid&&finite(q.bid_size)&&q.bid_size>=0?Math.round(q.bid/step):null,ask=valid&&finite(q.ask_size)&&q.ask_size>=0?Math.round(q.ask/step):null;
   return Array.from({length:25},(_,i)=>{const k=center+12-i;return {price:k*step,bid:k===bid?q.bid_size:null,ask:k===ask?q.ask_size:null,mark:finite(mark)&&Math.round(mark/step)===k};});
  }
  function review(s,bar,renko,core){
