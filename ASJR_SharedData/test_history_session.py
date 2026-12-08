@@ -74,6 +74,16 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.s.metrics()["lease_held"])
         self.assertGreater(self.s.delay(),0)
 
+    async def test_pacing_survives_new_session(self):
+        await self.s.ensure()
+        await self.s.reqHistoricalDataAsync()
+        self.s.close()
+        other=HistorySession(self.root,Fake,clock=lambda:self.now)
+        self.addCleanup(other.close)
+        self.assertFalse(await other.ensure())
+        self.assertGreater(other.delay(),590)
+        self.assertFalse(other.metrics()["lease_held"])
+
     async def test_weighted_window(self):
         self.s.requests.extend((self.now-10,2) for _ in range(30))
         self.assertEqual(self.s.delay(),590)

@@ -87,6 +87,11 @@ class Collector:
         self.ib = None
         self.gap_task = None
         self.live_writer = None
+        self.reconnect_required=False
+        self.port_blocked=False
+        self.reconnect_attempts=0
+        self.connection_events=0
+        self.last_connection_code=None
 
     def storage_key(self,s):
         return self.future_keys.get(s,"FUT:"+s+":unresolved") if self.futures.get(s) else s
@@ -263,6 +268,7 @@ class Collector:
 
     def on_ticks(self,tickers):
         from ib_insync.objects import TickByTickAllLast, TickByTickBidAsk
+        if self.state not in ('CONNECTED','IMPORT ERROR'):return
         for t in tickers:
             s = t.contract.symbol
             if s not in self.active or not self.enabled.get(s,False) or t.contract.conId!=self.active[s][0].conId:
@@ -283,18 +289,64 @@ class Collector:
                     # Remaining callbacks are counted as rejected rather than applied to Flow.
                     continue
 
+    def invalidate_freshness(self):
+        self.quotes.clear()
+        self.last_trade.clear()
+
+    def pause_history(self):
+        if self.gapfill:
+            task=self.gapfill.running_task
+            if task is not None and not task.done():task.cancel()
+
+    def connection_metrics(self):
+        return dict(state=self.state,last_code=self.last_connection_code,
+                    events=self.connection_events,reconnect_required=self.reconnect_required,
+                    port_blocked=self.port_blocked,reconnect_attempts=self.reconnect_attempts)
+
     def on_error(self,req_id,code,msg,contract):
         LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
+        if code in (2107,2108):
+            return  # Normal inactive farm notifications.
+        if code in (1100,1101,1102,1300):
+            self.last_connection_code=code
+            self.connection_events+=1
+            self.invalidate_freshness()
+            if code==1300:
+                self.port_blocked=True
+                self.reconnect_required=True
+                self.state="PORT CHANGE"
+                self.connection_error="IBKR port changed; operator verification required"
+                self.pause_history()
+            elif self.port_blocked:
+                return
+            elif code==1100:
+                self.state="IBKR_ERROR"
+                self.connection_error="IBKR connectivity lost"
+                self.pause_history()
+            elif code==1101:
+                # A new socket clears ib_insync's local subscription registry.
+                # Reconcile reissues only desired streams with existing spacing.
+                self.reconnect_required=True
+                self.state="RECONNECTING"
+                self.connection_error="IBKR subscriptions lost; controlled resubscription"
+                self.pause_history()
+            elif not self.reconnect_required:
+                # Data maintained: never cancel/reissue retained subscriptions.
+                # Fresh quote AND trade are required before RECEIVING.
+                self.state="CONNECTED"
+                self.connection_error=""
+            return
         if contract and getattr(contract,"symbol",None) in self.watchlist:
-            if code in (101, 162, 200, 354, 420, 10089, 10167, 10186, 10189, 10197):
-                self.errors[contract.symbol] = "%s: %s" % (code,msg)
-                self.failed[contract.symbol] = time.monotonic()
-        elif code in (1100, 1300, 10197):
-            self.state = "IBKR_ERROR"
-        elif code in (1101,1102):
-            # Force a clean resubscription after connectivity restoration.
-            if self.ib and self.ib.isConnected():
-                self.ib.disconnect()
+            if code in (101,162,200,354,420,10089,10167,10186,10189,10197):
+                self.errors[contract.symbol]="%s: %s"%(code,msg)
+                self.failed[contract.symbol]=time.monotonic()
+        elif code==10197:
+            self.state="IBKR_ERROR"
+            self.connection_error="Competing market data session"
+            self.invalidate_freshness()
+            self.reconnect_required=True
+            self.pause_history()
+
 
     def cancel(self,s):
         record = self.active.pop(s,None)
@@ -311,6 +363,7 @@ class Collector:
             self.flows[s].gaps += 1
 
     async def reconcile(self):
+        if self.state!='CONNECTED' or self.reconnect_required or self.port_blocked:return
         from ib_insync import Stock
         desired = self.desired()
         for s in list(self.active):
@@ -343,6 +396,7 @@ class Collector:
                     self.errors[s]="Contract qualification failed"
                     self.failed[s]=now
                     continue
+                if self.state!='CONNECTED' or self.reconnect_required or self.port_blocked:return
                 if s not in self.desired() or is_future!=self.futures.get(s,False):
                     continue
                 if is_future:
@@ -405,12 +459,13 @@ class Collector:
         from ib_insync import IB
         while True:
             self._writer_check()
-            if maintenance_active():
+            if self.port_blocked or maintenance_active():
                 await asyncio.sleep(15)
                 continue
             gap_task=None
             try:
                 self.state="CONNECTING"
+                self.reconnect_required=False
                 LOG.info("Collector CONNECTING")
                 self.ib=IB()
                 self.ib.pendingTickersEvent += self.on_ticks
@@ -418,21 +473,24 @@ class Collector:
                 await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),
                     int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
                     timeout=10,readonly=True)
-                self.state="CONNECTED"
-                LOG.info("Collector CONNECTED")
-                self.connection_error=""
+                if self.state=='CONNECTING':
+                    self.state='CONNECTED'
+                    self.connection_error=''
+                LOG.info("Collector socket connected")
                 self.ib.reqMarketDataType(1)
                 if self.gapfill:
                     gap_task=asyncio.create_task(self.gapfill.run(self))
                     self.gap_task=gap_task
                 while self.ib.isConnected():
                     self._writer_check()
+                    if self.reconnect_required or self.port_blocked:break
                     self.reload()
-                    if not maintenance_active():
+                    if self.state=='CONNECTED' and not maintenance_active():
                         await self.reconcile()
+                    if self.state=='CONNECTED' and any(self.last_trade.values()):self.reconnect_attempts=0
                     self.db.commit()
                     await asyncio.sleep(.5)
-                self.state="DISCONNECTED"
+                if not self.port_blocked:self.state="DISCONNECTED"
                 LOG.info("Collector DISCONNECTED")
             except (asyncio.CancelledError, WriterFault):
                 raise
@@ -456,7 +514,8 @@ class Collector:
                     self.ib.disconnect()
                 self.db.commit()
             self._writer_check()
-            await asyncio.sleep(20)
+            self.reconnect_attempts=min(5,self.reconnect_attempts+1)
+            await asyncio.sleep(min(300,20*2**(self.reconnect_attempts-1)))
 
     def snapshot_v2(self,s,minutes):
         # Called synchronously by optional V2 hub on the existing collector owner.

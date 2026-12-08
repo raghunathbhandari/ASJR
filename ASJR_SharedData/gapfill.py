@@ -291,7 +291,7 @@ class GapFill:
         from .maintenance import active as maintenance_active
         from .resource_guard import GUARD
         while True:
-            if maintenance_active() or GUARD.sample():
+            if collector.state!='CONNECTED' or maintenance_active() or GUARD.sample():
                 session.close()
                 await asyncio.sleep(15)
                 continue
@@ -318,7 +318,7 @@ class GapFill:
                 operation="connect"
                 try:
                     if not await session.ensure():return
-                    if maintenance_active() or GUARD.sample() or self.live_pressure(collector) or not collector.enabled.get(symbol,False):return
+                    if not session.allowed() or not collector.enabled.get(symbol,False):return
                     if not (symbol in collector.active and symbol in collector.desired()) and not (
                             history_allowed(collector,symbol) and self.december.runtime is not None):
                         return

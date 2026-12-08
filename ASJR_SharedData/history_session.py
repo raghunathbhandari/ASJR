@@ -6,6 +6,8 @@ import asyncio
 import fcntl
 import os
 import time
+import json
+import tempfile
 from collections import deque
 from pathlib import Path
 from .december_ohlcv import HISTORY_LOCK
@@ -26,6 +28,34 @@ class HistorySession:
         self.requests=deque()
         self.connections=self.calls=0
         self.error=None
+        self.pacing_path=self.runtime/'shared_history_pacing.json' if self.runtime is not None else None
+        self.owner_token=os.urandom(16).hex()
+
+    def _save_pacing(self):
+        # Durable conservative reservation BEFORE sending any request.
+        if self.lease is None or self.pacing_path is None:raise HistoryDeferred('History lease required')
+        now=time.time()
+        data=dict(format=1,owner=self.owner_token,written=now,blocked_until=now+600)
+        with tempfile.NamedTemporaryFile(mode='w',dir=self.runtime,prefix='.history-pace-',delete=False) as f:
+            tmp=Path(f.name)
+            try:
+                json.dump(data,f);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,self.pacing_path)
+                fd=os.open(self.runtime,os.O_RDONLY|os.O_DIRECTORY)
+                try:os.fsync(fd)
+                finally:os.close(fd)
+            finally:tmp.unlink(missing_ok=True)
+
+    def _load_pacing(self):
+        if not self.pacing_path.exists():return
+        data=json.loads(self.pacing_path.read_text())
+        if data.get('format')!=1 or type(data.get('written')) not in (int,float) or type(data.get('blocked_until')) not in (int,float):
+            raise HistoryDeferred('Invalid historical pacing evidence; operator review required')
+        if data.get('owner')==self.owner_token:return
+        now=time.time()
+        if now<data['written'] or data['blocked_until']-data['written']!=600:
+            raise HistoryDeferred('Historical pacing clock or evidence invalid')
+        self.next_due=max(self.next_due,self.clock()+max(0,data['blocked_until']-now))
 
     def delay(self,weight=2):
         now=self.clock()
@@ -64,6 +94,10 @@ class HistorySession:
             return False
         self.lease=lease
         try:
+            self._load_pacing()
+            if self.delay()>0:
+                self.close()
+                return False
             self.ib=self.factory()
             self.ib.RaiseRequestErrors=True
             await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),int(os.getenv("OF_IB_PORT","4002")),
@@ -82,6 +116,7 @@ class HistorySession:
     async def _request(self,name,args,kwargs,weight=1):
         if self.busy or not self.allowed() or self.delay(weight)>0 or self.ib is None or not self.ib.isConnected():
             raise HistoryDeferred("Historical request deferred")
+        self._save_pacing()
         self.busy=True
         now=self.clock()
         self.next_due=now+self.spacing
@@ -98,7 +133,9 @@ class HistorySession:
         except Exception as exc:
             _,reason=history_error(exc)
             self.error=reason
-            if reason=="pacing":self.next_due=max(self.next_due,self.clock()+600)
+            if reason=="pacing":
+                self.next_due=max(self.next_due,self.clock()+600)
+                self._save_pacing()
             if reason in ("connection","timeout") or not self.ib.isConnected():
                 self.next_due=max(self.next_due,self.clock()+60)
                 self.close()
