@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Offline release gate. Run in an isolated development checkout, not production.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+P="${PYTHON:-python3}"
+cd "$ROOT"
+"$P" -m unittest discover -s . -p 'test_*.py' -v
+for f in test_*.js; do node "$f"; done
+for f in web/*.js; do node --check "$f"; done
+(
+ cd "$ROOT/../ASJR_OrderFlow_v1"
+ "$P" -m unittest discover -s . -p 'test_*.py' -v
+ "$P" -m unittest discover -s tests -v
+ for f in tests/test_*.js; do node "$f"; done
+)
+"$P" browser_smoke.py
+echo 'OFFLINE GATE PASSED; real-feed, resource and paper-pilot gates still mandatory.'

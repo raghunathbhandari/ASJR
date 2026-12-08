@@ -1,66 +1,131 @@
-"""Optional local Chromium smoke using explicit offline fixtures (no broker/network)."""
-import json
+"""Offline browser regression with the real V1 vendor chart library.
+
+All API calls are fixture-only; all real browser network requests are blocked.
+Run on an isolated checkout, not the running dashboard.
+"""
 import os
 import re
 import time
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from preview import PreviewHub
 from test_preview import FakeCollector, tape
 
 ROOT=Path(__file__).resolve().parent
+V1=ROOT.parent/'ASJR_OrderFlow_v1'
+vendor=Path(os.environ.get('ASJR_CHART_VENDOR',str(V1/'web/vendor/lightweight-charts.standalone.production.js')))
+if not vendor.is_file():
+    raise SystemExit('BLOCKED: exact V1 vendor library required (ASJR_CHART_VENDOR)')
 packet=PreviewHub(tape).sample(FakeCollector())
-now=int(time.time()); packet['data'].update(age=1,last_ts=now-1,volume_unit='contracts',bin_cents=25,day='2026-12-08',reference_levels={'pdh':102,'pdl':99,'poc_est':101,'vah_est':102,'val_est':99})
-vendor=Path(os.environ.get('ASJR_CHART_VENDOR',str(ROOT.parent/'ASJR_OrderFlow_v1/web/vendor/lightweight-charts.standalone.production.js')))
-if not vendor.is_file(): raise SystemExit('Real existing V1 vendor library required: ASJR_CHART_VENDOR')
+now=int(time.time())
+start=now//300*300
+for i,b in enumerate(packet['data']['bars']):
+    b['time']=start-(309-i)*300
+    b['footprint']=[dict(cents=10100,buy=3,sell=1,unknown=0)]
+packet['data'].update(age=1,last_ts=now-1,volume_unit='contracts',bin_cents=25,day='2026-12-08',
+    reference_levels={'pdh':102,'pdl':99,'poc_est':101,'vah_est':102,'val_est':99},
+    current_session_profile={'rows':[dict(price=101,volume=4,delta=2)],'coverage':'fixture'},
+    previous_session_profile={'rows':[4,2],'bottom':100,'step':.25,'coverage':'fixture'})
+source=(ROOT/'web/index.html').read_text()
+scripts=re.findall(r'<script[^>]*src="([^"]+)"[^>]*></script>',source)
+markup=re.sub(r'<script[^>]*src=[^>]*></script>|<link rel="stylesheet"[^>]*>', '',source)
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
-    page=browser.new_page(viewport={'width':1920,'height':700})
+    page=browser.new_page(viewport={'width':1920,'height':1000})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.set_content(re.sub(r'<script[^>]*src=[^>]*></script>|<link rel="stylesheet"[^>]*>', '', (ROOT/'web/index.html').read_text()))
+    page.route('**/*',lambda route:route.abort())
+    page.set_content(markup)
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
-    page.evaluate('''packet=>{window.mockPacket=packet;window.WebSocket=class {constructor(){window.mockSocket=this;setTimeout(()=>this.onmessage?.({data:JSON.stringify(window.mockPacket)}),20)} close(){this.onclose?.()}}}''',packet)
-    page.add_script_tag(path=str(vendor))
-    for script in ('chart-core.js','chart-panel.js','app.js'):
-        page.add_script_tag(content=(ROOT/'web'/script).read_text())
-    page.wait_for_function("document.getElementById('instrument').textContent.includes('MESZ6')")
-    assert page.locator('#status').text_content()=='Receiving'
-    assert all(page.locator('#'+k).evaluate('(e)=>e.width>0&&e.height>0') for k in ['candle','vwap','footprint'])
-    assert page.locator('#quoteState').text_content()=='No quote'
-    assert '101.00' in page.locator('#lastPrice').text_content()
-    page.select_option('[data-mode=candle]','line');page.select_option('[data-mode=candle]','normal')
-    page.click('[data-fit=candle]')
+    page.evaluate('''packet=>{
+      window.mockPacket=packet;window.requests=[];window.unexpected=[];
+      window.WebSocket=class{constructor(){window.mockSocket=this;setTimeout(()=>this.onmessage?.({data:JSON.stringify(window.mockPacket)}),20)}close(){this.onclose?.()}};
+      window.fetch=async(input,options={})=>{
+       const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
+       window.requests.push({path:u.pathname,method});
+       const json=d=>new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}});
+       if(u.pathname==='/api/v2/paper/capability')return json({enabled:false,mode:'PAPER',mes_quantity:1});
+       if(u.pathname==='/api/visual/state')return json({connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true});
+       if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
+       if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES'],enabled:{MES:true},desired:['MES'],selected:'MES',futures:{MES:true}});
+       if(u.pathname==='/api/visual/activity')return json({events:[{ts:packet.data.last_ts,symbol:'MES',event:'TEST',detail:'fixture event'}],stream:'fixture',cursor:1});
+       if(u.pathname==='/api/diagnostics')return json({time:'Fixture UK',overall:'PASS',checks:[{name:'V2 workspace',status:'PASS',evidence:'fixture',action:''}]});
+       window.unexpected.push(u.pathname);throw Error('Unapproved fixture route '+u.pathname);
+      };
+    }''',packet)
+    for url in scripts:
+        rel=url.split('?')[0]
+        if rel.endswith('lightweight-charts.standalone.production.js'):
+            file=vendor
+        elif rel.startswith('/mckv2-assets/'):
+            file=ROOT/'web'/rel.rsplit('/',1)[-1]
+        elif rel=='/static/diagnostics.js':
+            file=V1/'web/diagnostics.js'
+        else:
+            raise AssertionError('Unexpected script '+rel)
+        page.add_script_tag(content=file.read_text())
+    expect(page.locator('#instrument')).to_contain_text('MESZ6')
+    expect(page.locator('#status')).to_have_text('Receiving')
+    expect(page.locator('#paperCapability')).to_have_text('Execution disabled by server')
+    expect(page.locator('#paperSummary')).to_have_text('No positions or orders reported')
+    assert page.locator('#paperArm').is_disabled()
+    for k in ['candle','vwap','footprint']:
+        expect(page.locator('#'+k)).to_be_visible()
+        expect(page.locator('#'+k+'Legend')).not_to_be_empty()
+    expect(page.locator('#lastPrice')).to_contain_text('101.00')
+    for mode in ['line','balloon','footprint','normal']:
+        page.select_option('[data-mode=candle]',mode)
+        page.click('[data-fit=candle]')
+    page.click('[data-review=footprint]')
+    expect(page.locator('#reviewFootprint')).to_contain_text('101.00')
+    page.click('#closeReview')
     page.click('#buyDraft')
-    assert page.locator('#entry').input_value()=='101' and page.locator('#tp').input_value()=='116'
-    page.wait_for_timeout(100)
-    box=page.locator('#footprint').bounding_box();y=page.evaluate("chartScale.y(draft.tp)")
-    page.mouse.move(box['x']+30,box['y']+y);page.mouse.down();page.mouse.move(box['x']+30,box['y']+y+15);page.mouse.up()
-    assert page.locator('#tp').input_value()!='116'
-    page.click('#okDraft');assert 'No order sent' in page.locator('#draftStatus').text_content()
-    page.click('#sellDraft');page.click('#cancelDraft');assert page.locator('#draftFields').is_hidden()
-    assert page.locator('#ticker').input_value()=='MES'
-    assert 'Latest' in page.locator('#footprintReadout .bar-info').text_content()
-    page.click('[data-candle=footprint][data-step="-1"]');page.wait_for_function("document.querySelector('#footprintReadout .bar-info').textContent.startsWith('Selected')")
+    expect(page.locator('#entry')).to_have_value('101')
+    expect(page.locator('#tp')).to_have_value('116')
+    expect(page.locator('#draftRisk')).to_contain_text('50.00')
+    page.locator('#tp').fill('117');page.locator('#tp').press('Tab')
+    page.click('#okDraft')
+    expect(page.locator('#draftStatus')).to_contain_text('No order sent')
+    page.click('#sellDraft');page.click('#cancelDraft')
+    expect(page.locator('#draftFields')).to_be_hidden()
+    page.click('[data-candle=footprint][data-step="-1"]')
+    expect(page.locator('#footprintReadout .bar-info')).to_contain_text('Selected')
     page.click('[data-candle=footprint][data-step="0"]')
     page.locator('#mainMenu summary').click()
     page.select_option('#theme','light')
-    assert page.locator('body').get_attribute('data-theme')=='light'
     page.select_option('#scheme','purple-green')
-    assert page.locator('body').evaluate("e=>e.style.getPropertyValue('--pos')") == page.evaluate("ASJRChartCore.paletteFor('light','purple-green').pos")
-    page.locator('#mainMenu summary').click()
-    box=page.locator('[data-split=trade]').bounding_box()
-    page.mouse.move(box['x']+2,box['y']+50);page.mouse.down();page.mouse.move(box['x']+60,box['y']+50);page.mouse.up()
-    page.locator('#mainMenu summary').click()
-    page.click('#toggleTrade');assert page.locator('#trade').evaluate('e=>e.getBoundingClientRect().width')==0
-    page.click('#resetLayout');assert page.locator('#trade').evaluate('e=>e.getBoundingClientRect().width')>0
-    assert page.get_by_text('Order Management',exact=True).first.is_visible()
-    page.locator('#mainMenu summary').click()
+    assert page.locator('body').get_attribute('data-theme')=='light'
+    page.click('#openLogs')
+    page.click('[data-log-tab=ibkr]')
+    expect(page.locator('#activityLog')).to_contain_text('fixture event')
+    page.click('#closeLogs')
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.click('#tradeSettings')
+    expect(page.locator('#settingsMessage')).to_contain_text('Shared with V1')
+    assert page.locator('#multipleTrades').is_checked()
+    page.click('#closeSettings')
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.click('#addTicker')
+    expect(page.locator('#tickerEntries')).to_contain_text('MES')
+    page.click('#cancelTicker')
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.locator('#mainMenu [data-health-check]').click()
+    expect(page.locator('#diagnosticResult')).to_contain_text('V2 workspace')
+    page.click('#closeDiagnostic')
+    page.locator('#mainMenu').evaluate('e=>e.open=false')
     page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting'})})")
-    assert 'waiting' in page.locator('#status').text_content()
-    page.evaluate("window.mockSocket.onmessage({data:JSON.stringify(window.mockPacket)})")
-    assert page.locator('#status').text_content()=='Receiving'
-    page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(150);assert page.locator('#footprint').is_visible()
+    expect(page.locator('#status')).to_contain_text('waiting')
+    expect(page.locator('#buyDraft')).to_be_disabled()
+    page.evaluate("""()=>{
+     const bar={...window.mockPacket.data.bars.at(-1),close:102};
+     window.mockSocket.onmessage({data:JSON.stringify({type:'patch',base_revision:1,revision:2,set:{age:1,last_ts:Math.floor(Date.now()/1000)},remove:[],bars:{start:309,tail:[bar]}})});
+    }""")
+    expect(page.locator('#status')).to_have_text('Receiving')
+    expect(page.locator('#lastPrice')).to_contain_text('102.00')
+    page.set_viewport_size({'width':390,'height':844})
+    expect(page.locator('#footprint')).to_be_visible()
+    assert page.evaluate("window.requests.every(r=>r.path!=='/api/v2/paper/order')")
+    assert page.evaluate('window.unexpected.length===0'),page.evaluate('window.unexpected')
     assert not errors,errors
     browser.close()
-print('Browser fixture smoke PASS: charts, empty quote, draft drag/OK/cancel, theme, resize, collapse/reset, menu, waiting/recovery, mobile; no JS errors')
+print('PASS: actual vendor browser fixture; charts, data patch, dialogs, test draft, logs, recovery display, mobile; no broker orders')
