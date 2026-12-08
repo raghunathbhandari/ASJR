@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="${PYTHON:-python3}"
 cd "$ROOT"
+bash -n release_preview.sh
 "$P" -m unittest discover -s . -p 'test_*.py' -v
 for f in test_*.js; do node "$f"; done
 for f in web/*.js; do node --check "$f"; done
