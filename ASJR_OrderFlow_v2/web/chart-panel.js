@@ -161,7 +161,7 @@ function create(host,overlay,options={}){
  if(chartMode==="footprint"&&half<64)legend.row+=" · zoom in for numbers";
 
   const refs=labelsVisible?core.referenceLabels(latest,palette):[];
-  core.labels.draw(ctx,chart,series,transportStale?{...latest,status:"ERROR"}:latest,refs,right,Math.min(floor,bottom),latest.timeframe*60);
+  const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
   if(draft){ctx.save();for(const k of ["entry","tp","sl"]){const y=series.priceToCoordinate(draft[k]);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=k==="sl"?palette.neg:k==="tp"?palette.pos:"#619bf1";ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(k.toUpperCase()+" "+money(draft[k])+" DRAFT",Math.max(0,right-145),y-3);}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
