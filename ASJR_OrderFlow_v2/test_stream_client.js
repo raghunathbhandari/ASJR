@@ -1,0 +1,16 @@
+"use strict";
+const assert=require("node:assert/strict"),{apply}=require("./web/stream-delta.js");
+const a=apply(null,{type:"snapshot",revision:1,data:{symbol:"MES",contract:"MESZ6",timeframe:5,bars:[{time:1,close:100},{time:2,close:100}],profile:[1]}});
+const p={type:"patch",revision:2,base_revision:1,set:{age:1},remove:["profile"],bars:{start:1,tail:[{time:2,close:101}]}};
+const b=apply(a,p);
+assert.equal(b.data.bars[1].close,101);
+assert.equal(a.data.bars[1].close,100);
+assert.equal(b.data.bars[0],a.data.bars[0]);
+assert.equal(b.data.profile,undefined);
+assert.equal(apply(a,{...p,bars:undefined}).data.bars,a.data.bars);
+assert.throws(()=>apply(null,p));
+assert.throws(()=>apply(b,p));
+assert.throws(()=>apply(a,{...p,base_revision:0}));
+assert.throws(()=>apply(a,{...p,set:{symbol:"MNQ"}}));
+assert.throws(()=>apply(a,{...p,bars:{start:3,tail:[]}}));
+console.log("10 stream protocol assertions passed");

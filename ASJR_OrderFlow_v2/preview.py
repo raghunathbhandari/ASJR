@@ -23,6 +23,9 @@ _exec_spec.loader.exec_module(_exec)
 _health_spec = spec_from_file_location('asjr_v2_workspace_health', ROOT/'workspace_health.py')
 _health = module_from_spec(_health_spec)
 _health_spec.loader.exec_module(_health)
+_delta_spec = spec_from_file_location('asjr_v2_stream_delta', ROOT/'stream_delta.py')
+_delta = module_from_spec(_delta_spec)
+_delta_spec.loader.exec_module(_delta)
 
 
 def origin_allowed(headers, https_host):
@@ -37,7 +40,7 @@ class PreviewHub:
     """One throttled V1 snapshot per selected symbol, shared across viewers.
 
     No broker calls, independent subscriptions, or tasks when nobody is viewing.
-    Full snapshots are temporary compatibility path, not incremental P1b.
+    One latest snapshot and one bounded incremental patch; full resync when needed.
     """
     def __init__(self, tape, interval=2, minutes=5):
         if minutes not in TIMEFRAMES:
@@ -53,6 +56,10 @@ class PreviewHub:
         self.elapsed_ms = None
         self.next_interval = interval
         self.payload_bytes = 0
+        self.patch = None
+        self.sent_bytes = 0
+        self.full_messages = 0
+        self.patch_messages = 0
 
     def sample(self, collector, now=None):
         now = time.monotonic() if now is None else now
@@ -68,7 +75,9 @@ class PreviewHub:
             tape = self.tape(collector, symbol, limit=40)
             packet, size = build_packet(state, tape, symbol, self.minutes)
             self.revision += 1
-            self.latest = dict(type='snapshot', revision=self.revision, data=packet)
+            current = dict(type='snapshot', revision=self.revision, data=packet)
+            self.patch = _delta.delta(self.latest, current)
+            self.latest = current
             self.payload_bytes = size
             self.last_success = time.time()
             if self.error:
@@ -87,7 +96,7 @@ class PreviewHub:
 
     def health(self):
         source = (self.latest or {}).get('data', {}).get('status')
-        return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error)
+        return dict(status=source_health(source, self.latest is not None, self.error), clients=self.clients, samples=self.revision, failures=self.failures, last_success=self.last_success, elapsed_ms=self.elapsed_ms, retry_seconds=self.next_interval, source_status=source, payload_bytes=self.payload_bytes, sampling_error=self.error, sent_bytes=self.sent_bytes, full_messages=self.full_messages, patch_messages=self.patch_messages)
 
 
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
@@ -149,12 +158,14 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                 packet = hub.sample(app.state.collector)
                 if hub.error or not packet:
                     msg = dict(type='waiting', health=hub.health())
-                elif packet['revision'] != last:
-                    msg = dict(packet, health=hub.health())
-                    last = packet['revision']
                 else:
-                    msg = dict(type='heartbeat', health=hub.health())
-                await asyncio.wait_for(ws.send_json(msg), timeout=3)
+                    msg = dict(_delta.select_message(packet, hub.patch, last), health=hub.health())
+                    last = packet['revision']
+                encoded = _delta.encode(msg)
+                await asyncio.wait_for(ws.send_text(encoded.decode()), timeout=3)
+                hub.sent_bytes += len(encoded)
+                hub.full_messages += int(msg['type'] == 'snapshot')
+                hub.patch_messages += int(msg['type'] == 'patch')
                 try:
                     event = await asyncio.wait_for(ws.receive(), timeout=2)
                     if event['type'] == 'websocket.disconnect':
@@ -168,3 +179,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
             pass
         finally:
             hub.clients -= 1
+            if not hub.clients:
+                hub.latest = hub.patch = None
+                hub.payload_bytes = 0
+                hub.last_attempt = float('-inf')
