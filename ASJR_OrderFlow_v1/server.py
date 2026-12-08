@@ -98,6 +98,19 @@ def make_app(watchlist, runtime, demo):
 
     app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1"]+([https_host] if https_host else []),www_redirect=False)
+    # Optional additive V2 preview. Existing V1 routes and owners stay unchanged.
+    # Register the exact new page before the legacy static mount. No background
+    # tasks or broker calls until a V2 viewer opens its read-only stream.
+    preview_path=ROOT.parent/"ASJR_OrderFlow_v2"/"preview.py"
+    if preview_path.is_file() and (Path(runtime)/"enable_mckv2_preview").is_file():
+        try:
+            from importlib.util import spec_from_file_location, module_from_spec
+            preview_spec=spec_from_file_location("asjr_mckv2_preview",preview_path)
+            preview=module_from_spec(preview_spec)
+            preview_spec.loader.exec_module(preview)
+            preview.register_preview(app,https_host,captured_tape)
+        except Exception:
+            logging.getLogger("orderflow").exception("V2 preview registration failed; V1 remains available")
     app.mount("/static",StaticFiles(directory=ROOT/"web"),name="static")
 
     @app.get("/")
