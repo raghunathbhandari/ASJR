@@ -48,6 +48,10 @@ function create(host,overlay,options={}){
  chart.subscribeCrosshairMove(p=>{if(!draft&&!linked){select(p.point?p.time:null);options.onCrosshair?.(p.point&&chartMode!=='renko'?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
  chart.subscribeClick(p=>{if(!draft)select(p.time);});
  chart.timeScale().subscribeVisibleLogicalRangeChange(schedule);
+ // Only an actual navigation gesture may request older data, never an initial fit or resize.
+ function olderGesture(){requestAnimationFrame(()=>{const range=chart.timeScale().getVisibleLogicalRange();if(chartMode!=="renko"&&range&&range.from<=12&&displayBars.length)options.onOlder?.();});}
+ host.addEventListener("pointerup",olderGesture);
+ host.addEventListener("wheel",olderGesture,{passive:true});
  const ro=new ResizeObserver(schedule);ro.observe(host);
  function setMode(mode,brick){if(!core.modes.modes.includes(mode))return;chartMode=mode;renkoBrick=brick||2;identity="";if(latest)update(latest,lastSettings);}
  function setPalette(t,s){if(theme===t&&scheme===s)return;theme=t;scheme=s;palette=core.paletteFor(t,s);refKey="";chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});vw?.applyOptions({color:palette.vwap});for(const band of bands)band.applyOptions({color:palette.vwap});if(latest)update(latest,lastSettings);}
@@ -56,12 +60,18 @@ function create(host,overlay,options={}){
   const previous=latest;latest=s;lastSettings=settings;transportStale=!!settings.stale;draft=settings.draft||null;brokerLines=settings.brokerLines||[];labelsVisible=settings.labelsVisible!==false;
   const key=[s.symbol,s.contract,s.day,s.timeframe,chartMode,renkoBrick].join("/"),changed=key!==identity;
   if(previous?.bars!==s.bars||changed||(chartMode==='renko'&&previous!==s)){
+   const previousBars=displayBars,previousRange=chart.timeScale().getVisibleLogicalRange();
    const real=validBars(s.bars);displayBars=chartMode==="renko"?core.modes.renko(real,s.timeframe*60,renkoBrick,s.volume_unit==="contracts"?.25:.01,Date.now()/1000):real;
    const data=displayBars.map(({time,open,high,low,close})=>({time,open,high,low,close}));
    if(changed){identity=key;picked=null;series.applyOptions({priceFormat:{type:"price",precision:2,minMove:s.volume_unit==="contracts"?.25:.01}});}
    const change=changed?"reset":seriesChange(lastOHLC,data);
    if(change==="reset")series.setData(data);else if(change==="tail")for(let i=lastOHLC.length-1;i<data.length;i++)series.update(data[i]);
    lastOHLC=data;
+   // A larger history window prepends bars; preserve the operator's current viewport.
+   if(!changed&&chartMode!=="renko"&&previousRange&&previousBars.length&&displayBars[0]?.time<previousBars[0].time){
+    const oldIndex=displayBars.findIndex(b=>b.time===previousBars[0].time);
+    if(oldIndex>=0)chart.timeScale().setVisibleLogicalRange({from:previousRange.from+oldIndex,to:previousRange.to+oldIndex});
+   }
   }
   if(vw){
    const v=chartMode==="renko"?[]:(settings.vwap||core.capturedVWAP(s)).filter(b=>num(b.vwap)).map(b=>({time:b.time,value:b.vwap}));const k=JSON.stringify(v);if(vwapKey!==k){vw.setData(v);vwapKey=k;}
@@ -73,7 +83,7 @@ function create(host,overlay,options={}){
   }
   const refs=core.referenceLabels(s,palette),rk=JSON.stringify(refs);
   if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=refs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:true,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
-  const m=core.mark(s);if(m){const opts={price:m.price,color:"#c4c8cc",lineStyle:1,lineWidth:1,axisLabelVisible:true,axisLabelColor:"#c4c8cc",axisLabelTextColor:"#111315",title:transportStale||!m.fresh?"STALE":""};if(markLine)markLine.applyOptions(opts);else markLine=series.createPriceLine(opts);}else if(markLine){series.removePriceLine(markLine);markLine=null;}
+  const m=core.mark(s);if(m){const color=palette.close,opts={price:m.price,color,lineStyle:1,lineWidth:1,lineVisible:true,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:core.contrast(color,"#ffffff")>=core.contrast(color,"#111315")?"#ffffff":"#111315",title:transportStale||!m.fresh?"STALE":""};if(markLine)markLine.applyOptions(opts);else markLine=series.createPriceLine(opts);}else if(markLine){series.removePriceLine(markLine);markLine=null;}
   if(changed)fit();schedule();
  }
  function draw(){
@@ -176,13 +186,16 @@ function create(host,overlay,options={}){
  ctx.restore();
  if(chartMode==="footprint"&&half<64)legend.row+=" · zoom in for numbers";
 
+  // Native price tag plus an explicit full-width market-price line above custom graphics.
+  const market=core.mark(latest),marketY=market?series.priceToCoordinate(market.price):null;
+  if(num(marketY)&&marketY>=0&&marketY<=floor){ctx.save();ctx.strokeStyle=palette.close;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(0,marketY);ctx.lineTo(right,marketY);ctx.stroke();ctx.restore();}
   const refs=labelsVisible?core.referenceLabels(latest,palette):[];
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
   if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:'#619bf1';ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(r.role+' '+r.quantity+' · '+money(r.price)+' · '+r.status,8,y-3);}ctx.restore();}
   if(draft){ctx.save();for(const k of ["entry","tp","sl"]){const y=series.priceToCoordinate(draft[k]);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=k==="sl"?palette.neg:k==="tp"?palette.pos:"#619bf1";ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(k.toUpperCase()+" "+money(draft[k])+" DRAFT",Math.max(0,right-145),y-3);}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
- return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();if(frame)cancelAnimationFrame(frame);chart.remove();}};
+ return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
 return {create,seriesChange,validBars,visibleBars};
 })();

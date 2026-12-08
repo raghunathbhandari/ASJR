@@ -24,3 +24,6 @@ header nav strong{display:block;padding:8px 5px 3px;font-size:11px;opacity:.75}h
 .blotter-tabs,.history-toolbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:5px 0}.blotter-tabs button,.history-toolbar button{font-size:11px;padding:3px 6px}.blotter-tabs [aria-pressed=true]{color:var(--pos);border-color:var(--pos)}#historyRows td{white-space:nowrap}#historyStatus{font-size:11px}#historyBlotter[hidden],#runningBlotter[hidden]{display:none!important}
 
 @media(min-width:801px){main{grid-template-columns:minmax(120px,min(var(--support),42vw)) 6px min(var(--trade),25vw) 6px minmax(160px,1fr) 6px minmax(100px,min(var(--quote),35vw))}#left{grid-template-rows:minmax(60px,min(var(--left),80vh)) 6px minmax(60px,1fr)}}
+
+/* Keep the actual V1-derived candle/footprint/profile overlay above the native chart panes. */
+.native-chart{isolation:isolate}.native-chart>.chart-target{z-index:0}.native-chart>canvas{z-index:2}.panel-tools select{max-width:100%}.panel-tools [data-mode]{min-width:0;max-width:min(150px,100%)}

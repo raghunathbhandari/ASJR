@@ -89,6 +89,11 @@ with sync_playwright() as p:
         expect(page.locator('#'+k)).to_be_visible()
         expect(page.locator('#'+k+'Legend')).not_to_be_empty()
     expect(page.locator('#lastPrice')).to_contain_text('101.00')
+    for k in ['candle','vwap','footprint']:
+        expect(page.locator('[data-panel-tf='+k+'] option')).to_have_count(5)
+        expect(page.locator('[data-mode='+k+'] option')).to_have_count(5)
+        # An actual painted overlay is required, not just a visible empty canvas.
+        page.wait_for_function("""id=>{const c=document.getElementById(id),ctx=c.getContext('2d');if(!c.width||!c.height)return false;const d=ctx.getImageData(0,0,c.width,c.height).data;let opaque=0;for(let i=3;i<d.length;i+=4)if(d[i]>200&&++opaque>1000)return getComputedStyle(c).zIndex==='2';return false;}""",arg=k)
     capture(page,'01-desktop-dark',review=True)
     for mode in ['line','balloon','footprint','normal']:
         page.select_option('[data-mode=candle]',mode)
