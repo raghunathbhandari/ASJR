@@ -59,3 +59,5 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 .draft-order-line button{z-index:2}
 .draft-order-line[data-fixed=true]::before{pointer-events:none}
 .draft-order-line[data-active=true]{z-index:10}
+
+#ticketOrderLog{max-height:250px;overflow:auto;overflow-wrap:anywhere;font-size:10px;font-variant-numeric:tabular-nums}#ticketOrderLog p{padding:4px 0;margin:0;border-bottom:1px solid var(--border)}#ticketOrderLog .ticket-log-empty{opacity:.65}#ticketOrderLog [data-result=ack]{color:var(--pos)}#ticketOrderLog [data-result=blocked],#ticketOrderLog [data-result=uncertain]{color:var(--neg)}

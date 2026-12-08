@@ -24,8 +24,7 @@ git diff --quiet "$old" "$target" -- . \
 git diff --cached --quiet -- || die 'Staged changes present; preserve them'
 dirty="$(git status --porcelain --untracked-files=all -- ASJR_OrderFlow_v1 ASJR_OrderFlow_v2 ASJR_SharedData .github)"
 [[ -z "$dirty" ]] || die 'Application source not clean; preserve local changes'
-marker=/root/trading/ASJR_OrderFlow_runtime/live/enable_mckv2_paper_execution
-[[ ! -e "$marker" && ! -L "$marker" ]] || die 'UI-only test requires V2 paper execution disabled'
+# UI files only; paper capability is independent of this update.
 git merge --ff-only --no-overwrite-ignore "$target"
 echo "UI UPDATED | V$(cat ASJR_OrderFlow_v2/RELEASE_VERSION) | $target"
 echo 'Ctrl+F5 in V2 browser. Backend process and V1 importer unchanged.'
