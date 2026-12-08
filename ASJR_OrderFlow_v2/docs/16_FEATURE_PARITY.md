@@ -1,24 +1,24 @@
 # MckV2 feature parity audit — Dec 8, 2026
 
-Basis: reviewed V2 d75b287, V1 Institutional/VisualTrading sources, approved docs/13 plan and docs/15 release gate. Status distinguishes implementation, fixture verification and runtime evidence. Stage 13 CI failed browser timeframe switch; repaired mutable band-cache key on current development branch; rerun mandatory.
+Basis: approved MckV2 plan, V1 source, shared importer and APP-A–E development. Latest verified combined run APP-D 48058312891; APP-B2a final fixture correction CI pending. Offline verification is not runtime certification.
 
 | Area | Evidence / current state | Remaining gate |
 |---|---|---|
 | Three native chart instances, independent timeframe and modes, selected ticker | web/app.js, chart-panel.js, preview.py; Stage 10 CI passed | final browser rerun, actual ticker/contract roll |
 | D-1/D0 VP, delta, footprint, line, balloon, Renko, selected candle review | chart-core.js, chart-panel.js, workspace-tools.js, V1-derived helpers | live coverage and numerical parity |
-| PDH/PDL, OVH/OVL, POC/VAH/VAL, RTH | source-provided reference mapping, estimated fields labelled | actual coverage/source; ORH/ORL not invented, no verified producer identified |
-| VWAP and optional ±1/±2 weighted population sigma | captured footprint estimate only, existing session key; JS fixture passed | confirm equity SMART evening and timeframe boundary alignment; not trade-level certified |
+| PDH/PDL, OVH/OVL, POC/VAH/VAL, RTH, ORH/ORL | source mapping; candidate 15m RTH opening range requires all official minutes and calendar/checkpoint | actual coverage and acceptance of proposed 15m range |
+| VWAP and optional ±1/±2 weighted population sigma | captured trade-price moments plus labelled recovered bin estimates; CME/SMART minute session alignment | actual feed comparison; no exchange completeness certification |
 | All seven palettes and dark/light | chart-core palette and app CSS variables | visual comparison all controls, actual PC/mobile |
 | Splitters, local layout, maximize/restore, collapsed trade | coded; improved saved bounds and collapse persistence | browser ultrawide/mobile rerun and actual device |
 | L1 quote ladder and recent trades | only real captured bid/ask sizes, stale indicator; no L2 invented | quote age and live comparison |
-| Manual entry, edit/drag, cancel/close/clear, MES 1 | gated V2 route delegates V1 owner; tests fake owner; V1 can_open excludes same-symbol existing position/order | actual paper pilot, ack and journal reconciliation; direct V1 route is not new V2 gate |
+| Manual entry, edit/drag, cancel/close/clear, MES 1 | gated V2 route delegates V1 owner; tests fake owner; V1 can_open excludes same-symbol existing position/order | actual paper pilot, ack and journal reconciliation; both routes share hard-coded 1 MES owner guard; actual exposure/ack validation pending |
 | Orders/positions and compact filled/today records | existing broker owner and report paths; on-demand history | final browser rerun and real paper history |
 | LogsView, health, resolve, Discord/private reporting | original diagnostics and watchdog; sanitized V2 row | actual VPS notification/recovery evidence |
-| One market socket, shared timeframe hubs and tape | multiplex fixture verified; full resync/patch | account-state still separate 3s HTTP poll; no new IBKR subscriptions |
-| Incremental aggregates and profile reuse | captured-flow cache, exact-input profile memo, 170 Python cases preceding stage | historical SQL and recovered footprint merge still full; no measured CPU/RSS benefit |
-| History scope | existing full V1 archive preserved; bounded packet cap, not silent truncation | explicit older-page loading not implemented; cap may block oversized snapshot |
-| Performance | fixture transport reduction only; existing 2s sampling, not proposed 4–10Hz; synchronous snapshot work | measure actual CPU/RAM, event loop, paint and broker ack, optimize if needed |
-| Linked crosshair | optional proposal, not implemented | confirm whether required; independent charts work |
+| One workspace socket, shared timeframe hubs, tape and account state | multiplex plus single non-blocking existing-owner account read, no browser account poll | actual account/market latency and readiness |
+| Incremental aggregates and profile reuse | captured cache, bounded reference SQL and exact-input historical-only candle/footprint reuse | final cache regression; full scans/global mixed merge remain, measure before further complexity |
+| History scope | 500 recent bars; expand +500 up to 10,000; explicit byte cap and visible/total counts, unchanged canonical history/VP | actual large archive; not random access paging |
+| Performance | adaptive workspace up to 4Hz, slower if expensive or stale; legacy probes 2s | real CPU/RAM, event loop, paint and broker ack; synchronous work remains bounded by measured load |
+| Linked crosshair | optional local-only, disabled during drafts/busy and Renko, default off | actual desktop/mobile verification |
 | Release | isolated branch, private runtime marker disabled | final CI, baseline, live read-only candidate, safe flat/reconciled paper pilot, explicit promotion |
 
 No waiver of plan gaps, no full parity certification. Actual live VPS access unavailable in this session; no deploy or orders. Do not treat offline tests as production readiness.
@@ -45,3 +45,6 @@ The shared visual owner command now rejects any MES opening quantity other than 
 
 ## APP-B2 — bounded historical aggregate reuse (8 December 2026 UK)
 Historical-only OHLCV and recovered footprint bucket summaries now reuse existing bounded V2 exact-input memo. Mixed/captured buckets retain original arithmetic and live precedence, source/coverage/profiles unchanged. No new cache service, worker, DB or raw data mutation. Exact immutable ordered key, shared 12k per-key/24k retained row budget and original fallback if large; corrections and newly captured minutes invalidate naturally. Five-frame parity fixture plus same-size correction/late capture test. Full input scans, global volume/profile summation and serialization remain; deliberately avoid more complexity until actual single-user VPS measurements identify bottleneck. APP-C2 run 48058143071 superseded/cancelled by APP-D, APP-D CI 48058312891 in progress at inspection; final combined CI pending. No production changes or orders. Next exact combined regression, final status docs, then explicit operator-approved read-only VPS/PC and separate paper acceptance. Rollback development revert only.
+
+## APP-B2a — final fixture correction (8 December 2026 UK)
+APP-D combined C2/D CI 48058312891 at 78e4556 succeeded: 67 V2 + 110 V1 + 5 engine + 141 shared = 323 Python cases, JS/Chromium gate passed. Synthetic captured-flow median 36.317ms full vs 5.170ms cached; 98.06% smaller patch bytes, not VPS evidence. B2 CI 48058714385 passed V2/V1/browser and failed exactly one new shared fixture because fake Flow day 'fixture' is not a valid ISO date required by existing session_start; corrected date and strengthen memo-hit assertion for pure historical 1m/5m buckets. No production algorithm/test relaxation. Combined rerun pending. No deploy or broker orders.

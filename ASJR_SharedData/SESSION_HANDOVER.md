@@ -2,9 +2,9 @@
 
 **Last updated:** 8 December 2026 UK.  
 **Development branch:** develop/orderflow-v2  
-**Last verified implementation commit:** 7b3db1f7aa8d0c2c027869afd5ffe8d06d51270a  
+**Last verified implementation commit:** 78e455620cd551c50ef9b61a4eb2db3367925886  
 **Production main:** 7e71f4ef7411039d54d81e42d96465dde498b367 (unchanged at last verification).  
-**Current phase:** G8 — final interruption evidence and runtime measurement instrumentation coded; G7 integrated CI passed, G8 CI pending. No production approval.
+**Current phase:** APP-B2a — final historical cache fixture correction, combined CI pending. G8 and APP-A/B1/C1/C2/D/E passed integrated offline checks (C2 superseded by D). No production approval.
 
 ## Non-negotiable operator decisions
 V1 importer stays as-is until the new shared importer is ready and an explicit cutover is approved. Do not modify existing V1 import implementation or activate the candidate during development. One live owner (182), one historical owner (184), one existing execution owner (185), same SQLite runtime and pacing. Both workspaces eventually consume the same shared data. Single-user lightweight system; no second production database/service or overlapping broker clients. No partial user release. No production restart or orders in offline development.
@@ -36,7 +36,7 @@ No VPS or actual IBKR performance, runtime cutover, or paper execution verified.
 | A | Verify isolated baseline, fix any CI failures before starting B | Offline passed |
 | B1 | Bounded live queue and batch SQLite thread, ordering, failure marker, shutdown drain, metrics | 74 candidate cases passed |
 | B2a | Live-pressure scheduling, connection-local cache observation, atomic cursor checks, latency fixture, read-only recovery evidence | 81 candidate tests passed |
-| B2b | Explicit partial-minute recovery, historical transaction latency and actual callback/commit verification | Pending; mandatory before cutover |
+| B2b | Explicit partial-minute recovery, historical transaction latency and actual callback/commit verification | G5–G8 coded and offline passed; actual VPS/coverage review pending |
 | C | Persistent historical connection with exclusive lease, serial centralized pacing, efficient scheduler/checkpoints | 88 shared tests passed |
 | D | IBKR error-specific reconnection, backoff, data freshness, durable pacing reservation | 95 shared tests passed |
 | E | Candidate heartbeat, persistent holds and existing watchdog adapter | 103 shared tests passed; actual wiring/delivery pending cutover |
@@ -133,3 +133,6 @@ The shared visual owner command now rejects any MES opening quantity other than 
 
 ## APP-B2 — bounded historical aggregate reuse (8 December 2026 UK)
 Historical-only OHLCV and recovered footprint bucket summaries now reuse existing bounded V2 exact-input memo. Mixed/captured buckets retain original arithmetic and live precedence, source/coverage/profiles unchanged. No new cache service, worker, DB or raw data mutation. Exact immutable ordered key, shared 12k per-key/24k retained row budget and original fallback if large; corrections and newly captured minutes invalidate naturally. Five-frame parity fixture plus same-size correction/late capture test. Full input scans, global volume/profile summation and serialization remain; deliberately avoid more complexity until actual single-user VPS measurements identify bottleneck. APP-C2 run 48058143071 superseded/cancelled by APP-D, APP-D CI 48058312891 in progress at inspection; final combined CI pending. No production changes or orders. Next exact combined regression, final status docs, then explicit operator-approved read-only VPS/PC and separate paper acceptance. Rollback development revert only.
+
+## APP-B2a — final fixture correction (8 December 2026 UK)
+APP-D combined C2/D CI 48058312891 at 78e4556 succeeded: 67 V2 + 110 V1 + 5 engine + 141 shared = 323 Python cases, JS/Chromium gate passed. Synthetic captured-flow median 36.317ms full vs 5.170ms cached; 98.06% smaller patch bytes, not VPS evidence. B2 CI 48058714385 passed V2/V1/browser and failed exactly one new shared fixture because fake Flow day 'fixture' is not a valid ISO date required by existing session_start; corrected date and strengthen memo-hit assertion for pure historical 1m/5m buckets. No production algorithm/test relaxation. Combined rerun pending. No deploy or broker orders.

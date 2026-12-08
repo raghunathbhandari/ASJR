@@ -24,11 +24,11 @@ class ChartAnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(p[-1]["vwap"],99.615)
     def test_historical_merge_cache_exact_and_live_precedence(self):
         t=1796398200//300*300
-        f=Flow(10,500,day_fn=lambda _:"fixture")
+        f=Flow(10,500,day_fn=lambda _:"2026-12-04")
         f.add(t+300,100.1,3,"buy")
         rows={};ready={}
         for i in range(5):
-            ts=t+i*60;one=Flow(10,500,day_fn=lambda _:"fixture")
+            ts=t+i*60;one=Flow(10,500,day_fn=lambda _:"2026-12-04")
             one.add(ts,99.1+i*.1,2,"sell")
             snap=one.full_snapshot(1);bar=snap["bars"][0]
             rows[ts]={k:bar[k] for k in ("time","open","high","low","close","volume")}
@@ -42,7 +42,8 @@ class ChartAnalyticsTests(unittest.TestCase):
                 self.assertEqual(full,run(m))
                 before=cache.memo_hits
                 self.assertEqual(full,run(m))
-                self.assertGreaterEqual(cache.memo_hits,before)
+                if m in (1,5):self.assertGreater(cache.memo_hits,before)
+                else:self.assertGreaterEqual(cache.memo_hits,before)
         # A newly captured minute must replace recovered data; exact correction
         # in same-size historical payload must invalidate cache.
         f.add(t,101,5,"buy")
