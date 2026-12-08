@@ -1,0 +1,45 @@
+name: ASJR OrderFlow V2 offline validation
+on:
+  push:
+    branches: [develop/orderflow-v2]
+    paths:
+      - 'ASJR_OrderFlow_v1/**'
+      - 'ASJR_OrderFlow_v2/**'
+      - '.github/workflows/asjr_orderflow_v2_validate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: asjr-orderflow-v2-offline
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated test dependencies
+        run: |
+          python -m pip install -r ASJR_OrderFlow_v1/requirements.txt httpx playwright
+          python -m playwright install --with-deps chromium
+          mkdir -p "${RUNNER_TEMP}/asjr-chart"
+          npm pack lightweight-charts@5.0.8 --pack-destination "${RUNNER_TEMP}/asjr-chart"
+          tar -xzf "${RUNNER_TEMP}/asjr-chart/lightweight-charts-5.0.8.tgz" -C "${RUNNER_TEMP}/asjr-chart" package/dist/lightweight-charts.standalone.production.js
+          sha256sum "${RUNNER_TEMP}/asjr-chart/package/dist/lightweight-charts.standalone.production.js"
+      - name: Run isolated offline regression gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ASJR_CHART_VENDOR="${RUNNER_TEMP}/asjr-chart/package/dist/lightweight-charts.standalone.production.js"
+          export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          export PYTHON="$(command -v python)"
+          # No VPS access, no broker credentials, no deployment.
+          # A fresh network namespace permits loopback test servers but no external network.
+          sudo --preserve-env=ASJR_CHART_VENDOR,CHROMIUM_PATH,PYTHON,PATH,HOME unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" --preserve-environment -- bash ASJR_OrderFlow_v2/validate_release.sh' bash "$(id -un)"
