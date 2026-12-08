@@ -1,0 +1,2 @@
+"use strict";
+const assert=require("node:assert/strict"),h=require("./web/order-handles.js");const a={key:"order:1",conId:42,price:100,quantity:1,role:"TP",symbol:"MES"};assert.equal(h.snap(100.13,.25),100.25);assert.equal(h.snap(100.123,.01),100.12);assert.equal(h.snap(NaN,.25),null);assert.equal(h.snap(.001,.25),null);assert.equal(h.same(a,{...a}),true);for(const change of [{conId:43},{price:100.25},{quantity:2},{role:"SL"},{symbol:"MNQ"},{key:"order:2"}])assert.equal(h.same(a,{...a,...change}),false);console.log("11 order handle assertions passed");
