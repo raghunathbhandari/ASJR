@@ -78,6 +78,7 @@ with sync_playwright() as p:
         else:
             raise AssertionError('Unexpected script '+rel)
         page.add_script_tag(content=file.read_text())
+    expect(page.locator('#releaseVersion')).to_have_text('V'+(ROOT/'RELEASE_VERSION').read_text().strip())
     expect(page.locator('#instrument')).to_contain_text('MESZ6')
     expect(page.locator('#status')).to_have_text('Receiving')
     expect(page.locator('#paperCapability')).to_have_text('Execution disabled by server')

@@ -1,6 +1,8 @@
 """MckV2 preview: bounded read-only stream over existing private ASGI service."""
 import asyncio
 import logging
+import subprocess
+import re
 from importlib.util import spec_from_file_location, module_from_spec
 import time
 from pathlib import Path
@@ -12,6 +14,20 @@ from starlette.websockets import WebSocketDisconnect
 LOG = logging.getLogger('orderflow.v2')
 ROOT = Path(__file__).resolve().parent
 TIMEFRAMES = (1, 5, 15, 60, 240)
+RELEASE_VERSION = (ROOT/'RELEASE_VERSION').read_text(encoding='ascii').strip()
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', RELEASE_VERSION):
+    raise ValueError('Invalid V2 release version')
+
+def build_identity():
+    # Read once when the preview is registered, not per request.
+    try:
+        commit = subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,
+            stderr=subprocess.DEVNULL,timeout=2,text=True).strip()
+        if not re.fullmatch(r'[0-9a-f]{40}',commit):commit='unknown'
+    except (OSError, subprocess.SubprocessError):
+        commit='unknown'
+    return {'version':RELEASE_VERSION,'commit':commit}
+
 # V1 loads preview by file path; avoid global sys.path changes.
 _payload_spec = spec_from_file_location('asjr_v2_payload', ROOT/'payload.py')
 _payload = module_from_spec(_payload_spec)
@@ -178,6 +194,7 @@ def requested_frames(params):
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     hubs = {(minutes,None): PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
     connections = 0
+    release = build_identity()
     account=AccountFeed()
     app.state.v2_health_row = lambda: _health.health_row([h.health() for h in hubs.values()], time.time())
     app.mount('/mckv2-assets', StaticFiles(directory=ROOT/'web'), name='mckv2-assets')
@@ -186,11 +203,16 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     async def page():
         return FileResponse(ROOT/'web'/'index.html', headers={'Cache-Control':'no-store'})
 
+    @app.get('/api/v2/version')
+    async def version():
+        from fastapi.responses import JSONResponse
+        return JSONResponse(release,headers={'Cache-Control':'no-store'})
+
     @app.get('/api/v2/health')
     async def health():
         active = [h.health() for h in hubs.values() if h.clients]
         return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
-                    clients=connections, timeframe_subscriptions=sum(h.clients for h in hubs.values()),
+                    release=release, clients=connections, timeframe_subscriptions=sum(h.clients for h in hubs.values()),
                     aggregation=getattr(app.state.collector,'v2_cache_metrics',lambda:{})(),
                     timeframes={str(m) if limit is None else f'{m}:{limit}':h.health() for (m,limit),h in hubs.items()})
 

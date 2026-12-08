@@ -108,4 +108,6 @@ done
 [[ "$ready" == 1 ]] || die 'Preview route not ready; inspect private logs, do not blindly restart'
 check_markers
 echo 'PREVIEW ROUTES READY | legacy importer retained; V2 execution disabled'
+# Verify the actual running process matches the approved source, not just a reachable old page.
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8765/api/v2/version | "$P" -c 'import json,sys; from pathlib import Path; d=json.load(sys.stdin); assert d["commit"]==sys.argv[1] and d["version"]==Path("ASJR_OrderFlow_v2/RELEASE_VERSION").read_text().strip(), "Running build mismatch"; print("RUNNING RELEASE | V"+d["version"]+" | "+d["commit"])' "$target"
 echo 'NOT RELEASED | run healthcheck, candidate performance probe and manual acceptance; review failures before further action'

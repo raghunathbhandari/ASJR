@@ -72,6 +72,12 @@ class Tests(unittest.TestCase):
         app=FastAPI();app.state.collector=FakeCollector();register_preview(app,None,tape)
         with TestClient(app,base_url='http://localhost:8765') as c:
             self.assertEqual(c.get('/static/mckv2.html').status_code,200)
+            release=c.get('/api/v2/version')
+            self.assertEqual(release.status_code,200)
+            self.assertEqual(release.headers['cache-control'],'no-store')
+            self.assertEqual(release.json()['version'],__import__('pathlib').Path(__file__).with_name('RELEASE_VERSION').read_text().strip())
+            self.assertIn('V'+release.json()['version'],c.get('/static/mckv2.html').text)
+            self.assertEqual(c.get('/api/v2/health').json()['release'],release.json())
             self.assertEqual(c.get('/mckv2-assets/app.js').status_code,200)
             self.assertEqual(c.get('/api/v2/health').json()['status'],'IDLE')
             with self.assertRaises(WebSocketDisconnect):
