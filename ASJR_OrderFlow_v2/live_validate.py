@@ -21,6 +21,15 @@ IDENTITY = ("symbol", "contract", "day")
 FIELDS = ("reference_levels", "levels", "profile", "previous_session_profile",
           "current_session_profile", "reference_status", "tick_coverage_by_day")
 LIMIT = 16 * 1024 * 1024
+TIMEFRAMES = (1, 5, 15, 60, 240)
+
+
+def frames_arg(raw):
+    try: values = tuple(int(v) for v in raw.split(","))
+    except (ValueError, AttributeError): raise argparse.ArgumentTypeError("Invalid timeframe list")
+    if not 1 <= len(values) <= 3 or len(set(values)) != len(values) or any(v not in TIMEFRAMES for v in values):
+        raise argparse.ArgumentTypeError("Choose 1–3 distinct supported timeframes")
+    return values
 OPENER = build_opener(ProxyHandler({}))
 
 
@@ -127,103 +136,120 @@ def latency(values):
 
 
 def baseline(pid, minutes, seconds):
-    samples, times, sizes = [proc(pid)], [], 0
+    frames = (minutes,) if isinstance(minutes, int) else tuple(minutes)
+    samples = [proc(pid)]
+    results = {m: dict(times=[], bytes=0, messages=0) for m in frames}
     end = time.monotonic()+seconds
     original = None
-    count = 0
     while time.monotonic() < end:
-        start = time.monotonic()
-        state, size = get("/api/state?minutes="+str(minutes))
-        if not fresh(state):
-            raise ValueError("V1 source unavailable/stale; defer benchmark")
-        if original is None:
-            original = key(state)
-        if key(state) != original:
-            raise ValueError("Selected instrument/session changed")
-        times.append((time.monotonic()-start)*1000)
-        sizes += size
-        count += 1
-        samples.append(proc(pid))
-        if samples[-1]["ram_percent"] >= 85:
-            raise ValueError("RAM resource guard threshold reached")
-        time.sleep(max(0,min(2-(time.monotonic()-start),end-time.monotonic())))
+        round_start = time.monotonic()
+        for m in frames:
+            start = time.monotonic()
+            state, size = get("/api/state?minutes="+str(m))
+            if not fresh(state):
+                raise ValueError("V1 source unavailable/stale")
+            if original is None: original = key(state)
+            if key(state) != original:
+                raise ValueError("Selected instrument/session changed")
+            r = results[m]
+            r["times"].append((time.monotonic()-start)*1000)
+            r["bytes"] += size
+            r["messages"] += 1
+            samples.append(proc(pid))
+            if samples[-1]["ram_percent"] >= 85:
+                raise ValueError("RAM resource guard threshold reached")
+        time.sleep(max(0,min(2-(time.monotonic()-round_start),end-time.monotonic())))
     samples.append(proc(pid))
-    return {"mode":"V1 market-only", "messages":count, "payload_bytes":sizes,
-            "api_wall_time":latency(times), "resources":resource_summary(samples)}
+    return {"mode":"V1 market-only", "messages":sum(r["messages"] for r in results.values()),
+            "payload_bytes":sum(r["bytes"] for r in results.values()),
+            "frames":{str(m):dict(messages=r["messages"],payload_bytes=r["bytes"],
+                                  api_wall_time=latency(r["times"])) for m,r in results.items()},
+            "resources":resource_summary(samples)}
+
+
+def overall_parity(results):
+    statuses = [r.get("status") for r in results.values()]
+    return "FAIL" if "FAIL" in statuses else "PASS" if statuses and all(s=="PASS" for s in statuses) else "INCONCLUSIVE"
 
 
 async def candidate(pid, minutes, seconds):
     import websockets
-    capability, _ = await asyncio.to_thread(get,"/api/v2/paper/capability")
+    frames = (minutes,) if isinstance(minutes,int) else tuple(minutes)
+    capability,_ = await asyncio.to_thread(get,"/api/v2/paper/capability")
     if capability.get("enabled") is not False:
         raise ValueError("Disable V2 paper execution before read-only validation")
-    before, _ = await asyncio.to_thread(get,"/api/state?minutes="+str(minutes))
-    if not fresh(before):
-        raise ValueError("V1 source unavailable/stale; defer validation")
-    cutoff = int(time.time())//(minutes*60)*(minutes*60)
-    current, initial = None, None
-    samples, times, builds = [proc(pid)], [], []
-    count, patches, snapshots, size, updates = 0, 0, 0, 0, 0
-    last_stamp = None
-    async with websockets.connect("ws://127.0.0.1:8765/api/v2/stream?minutes="+str(minutes),
-                                  origin=BASE, open_timeout=8,max_size=LIMIT) as ws:
-        end = time.monotonic()+seconds
-        while time.monotonic() < end:
-            try:
-                raw = await asyncio.wait_for(ws.recv(),min(20,max(.01,end-time.monotonic())))
+    before={}
+    for m in frames:
+        before[m],_ = await asyncio.to_thread(get,"/api/state?minutes="+str(m))
+    original=key(before[frames[0]])
+    if any(not fresh(s) or key(s)!=original for s in before.values()):
+        raise ValueError("V1 source stale or identity changed")
+    cutoffs={m:int(time.time())//(m*60)*(m*60) for m in frames}
+    stats={m:dict(current=None,initial=None,times=[],builds=[],messages=0,
+                  snapshots=0,patches=0,bytes=0,updates=0,stamp=None) for m in frames}
+    samples=[proc(pid)]
+    url="ws://127.0.0.1:8765/api/v2/stream?frames="+",".join(map(str,frames))
+    async with websockets.connect(url,origin=BASE,open_timeout=8,max_size=LIMIT) as ws:
+        end=time.monotonic()+seconds
+        while time.monotonic()<end:
+            try: raw=await asyncio.wait_for(ws.recv(),min(20,max(.01,end-time.monotonic())))
             except asyncio.TimeoutError:
-                if time.monotonic()>=end:
-                    break
+                if time.monotonic()>=end: break
                 raise
             start=time.monotonic()
             message=json.loads(raw)
-            size+=len(raw.encode() if isinstance(raw,str) else raw)
-            count+=1
+            m=message.get("timeframe")
+            if type(m) is not int or m not in stats:
+                raise ValueError("Unexpected timeframe")
+            r=stats[m]
+            r["bytes"]+=len(raw.encode() if isinstance(raw,str) else raw)
+            r["messages"]+=1
             typ=message.get("type")
-            if typ=="waiting":
-                raise ValueError("V2 sampling degraded")
+            if typ=="waiting": raise ValueError("V2 sampling degraded")
             if typ in ("snapshot","patch"):
-                current=apply(current,message)
-                state=current[1]
-                if not fresh(state) or key(state)!=key(before) or state.get("timeframe")!=minutes:
+                r["current"]=apply(r["current"],message)
+                state=r["current"][1]
+                if not fresh(state) or key(state)!=original or state.get("timeframe")!=m:
                     raise ValueError("V2 feed stale or identity changed")
-                if initial is None:
-                    initial=state
+                if r["initial"] is None: r["initial"]=state
                 stamp=state.get("last_ts")
-                if last_stamp is not None and stamp>last_stamp:
-                    updates+=1
-                last_stamp=stamp
-                snapshots+=int(typ=="snapshot")
-                patches+=int(typ=="patch")
-                health=message.get("health",{})
-                value=health.get("elapsed_ms")
-                if type(value) in (int,float) and math.isfinite(value) and value>=0:
-                    builds.append(value)
-            elif typ!="heartbeat" or not current or message.get("revision")!=current[0]:
-                raise ValueError("Unknown stream message or invalid heartbeat")
-            times.append((time.monotonic()-start)*1000)
+                if r["stamp"] is not None and stamp>r["stamp"]:r["updates"]+=1
+                r["stamp"]=stamp
+                r["snapshots"]+=int(typ=="snapshot")
+                r["patches"]+=int(typ=="patch")
+                value=message.get("health",{}).get("elapsed_ms")
+                if type(value) in (int,float) and math.isfinite(value) and value>=0:r["builds"].append(value)
+            elif typ!="heartbeat" or not r["current"] or message.get("revision")!=r["current"][0]:
+                raise ValueError("Invalid heartbeat")
+            r["times"].append((time.monotonic()-start)*1000)
             samples.append(proc(pid))
-            if samples[-1]["ram_percent"]>=85:
-                raise ValueError("RAM resource guard threshold reached")
+            if samples[-1]["ram_percent"]>=85:raise ValueError("RAM resource guard threshold reached")
     samples.append(proc(pid))
-    after,_=await asyncio.to_thread(get,"/api/state?minutes="+str(minutes))
-    if initial is None or not fresh(after):
-        raise ValueError("No comparable fresh market data")
-    parity=compare(before,initial,after,cutoff)
-    if updates==0 and parity["status"]=="PASS":
-        parity["status"]="INCONCLUSIVE"
-        parity["reason"]="No advancing trade timestamp during sample"
-    return {"mode":"V2 market-only","messages":count,"snapshots":snapshots,"patches":patches,
-            "payload_bytes":size,"advancing_trade_timestamps":updates,
-            "server_snapshot_build_time":latency(builds),"probe_decode_apply_time":latency(times),
-            "resources":resource_summary(samples),"parity":parity}
+    result={}
+    for m,r in stats.items():
+        after,_=await asyncio.to_thread(get,"/api/state?minutes="+str(m))
+        if r["initial"] is None or not fresh(after):raise ValueError("No comparable fresh data")
+        parity=compare(before[m],r["initial"],after,cutoffs[m])
+        if (not r["updates"] or not fresh(r["current"][1])) and parity["status"]=="PASS":
+            parity["status"]="INCONCLUSIVE"
+            parity["reason"]="No advancing or fresh final trade timestamp"
+        result[str(m)]=dict(messages=r["messages"],snapshots=r["snapshots"],patches=r["patches"],
+                            payload_bytes=r["bytes"],advancing_trade_timestamps=r["updates"],
+                            server_snapshot_build_time=latency(r["builds"]),
+                            probe_decode_apply_time=latency(r["times"]),parity=parity)
+    return dict(mode="V2 market-only",messages=sum(r["messages"] for r in result.values()),
+                payload_bytes=sum(r["payload_bytes"] for r in result.values()),
+                frames=result,resources=resource_summary(samples),
+                parity=dict(status=overall_parity({m:r["parity"] for m,r in result.items()})))
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("baseline","candidate"))
     parser.add_argument("--pid", type=int, required=True, help="Confirmed OrderFlow server PID, port 8765")
-    parser.add_argument("--minutes", type=int, choices=(1,5,15,60,240), default=5)
+    selection=parser.add_mutually_exclusive_group()
+    selection.add_argument("--minutes", type=int, choices=TIMEFRAMES, default=5)
+    selection.add_argument("--frames", type=frames_arg, help="Up to three distinct timeframes, e.g. 5,15,60")
     parser.add_argument("--seconds", type=int, default=60)
     args=parser.parse_args()
     if not 15<=args.seconds<=3600 or args.pid<=1:
@@ -238,8 +264,9 @@ def main():
         verified=hashlib.sha256(vendor.read_bytes()).hexdigest()==VENDOR_SHA256
         if not verified:
             raise ValueError("V1 vendor differs from CI-tested artifact")
-        data=baseline(args.pid,args.minutes,args.seconds) if args.mode=="baseline" else asyncio.run(candidate(args.pid,args.minutes,args.seconds))
-        data.update(timeframe=args.minutes,vendor_matches_ci=True,scope="market transport only; not browser or broker latency")
+        frames=args.frames or (args.minutes,)
+        data=baseline(args.pid,frames,args.seconds) if args.mode=="baseline" else asyncio.run(candidate(args.pid,frames,args.seconds))
+        data.update(timeframes=list(frames),vendor_matches_ci=True,scope="market transport only; not browser or broker latency")
         print(json.dumps(data,indent=2,allow_nan=False))
         return 1 if data.get("parity",{}).get("status","PASS")!="PASS" else 0
     except (OSError,ValueError,KeyError,TypeError,asyncio.TimeoutError) as exc:

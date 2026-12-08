@@ -14,4 +14,5 @@ for f in web/*.js; do node --check "$f"; done
  for f in tests/test_*.js; do node "$f"; done
 )
 "$P" browser_smoke.py
+"$P" benchmark_fixture.py
 echo 'OFFLINE GATE PASSED; real-feed, resource and paper-pilot gates still mandatory.'
