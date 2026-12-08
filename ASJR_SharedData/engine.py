@@ -94,6 +94,7 @@ class Flow:
     gaps: int = 0
     day_fn: object = day_et
     reviewed_repair_minutes: set = field(default_factory=set)
+    minute_moments: dict = field(default_factory=dict)
 
     def add(self, ts, price, size, side):
         if not (isfinite(price) and isfinite(size) and price > 0 and size > 0):
@@ -110,11 +111,15 @@ class Flow:
             self.bubbles.clear()
             self.gaps = 0
             self.reviewed_repair_minutes.clear()
+            self.minute_moments.clear()
         self.first_ts = min(self.first_ts, ts)
         self.last_ts = max(self.last_ts, ts)
         self.trades += 1
         self.volumes[side] += size
         bucket = ts // 60 * 60
+        weight,mean,m2=self.minute_moments.get(bucket,(0.,0.,0.))
+        total=weight+size;d=price-mean;next_mean=mean+d*size/total
+        self.minute_moments[bucket]=(total,next_mean,m2+size*d*(price-next_mean))
         b = self.bars.setdefault(bucket, dict(time=bucket, open=price, high=price,
             low=price, close=price, volume=0., delta=0., unknown=0.,
             first=ts, last=ts))

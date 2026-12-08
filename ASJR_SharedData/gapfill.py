@@ -10,7 +10,8 @@ from datetime import datetime, timezone,timedelta
 from copy import copy
 from collections import deque
 from zoneinfo import ZoneInfo
-from .engine import Flow,day_et, session_start
+from .engine import Flow,day_et, session_start,active_profile_cache
+from .chart_analytics import enrich_vwap,enrich_range,opening_range,equity_session
 from .tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from .referencefill import ReferenceFill, merge_chart_history
 from .chartarchive import ChartArchive, START as ARCHIVE_START
@@ -457,4 +458,9 @@ class GapFill:
             f"{v['day']} {v['route']} {v['recovered_minutes']}/{v['recovered_minutes']+v['pending_minutes']}" for v in coverage)
         if floor:
             self.archive.add(s,symbol,minutes,ARCHIVE_START,upper=now,stock=True)
+        if active_profile_cache() is not None:
+            enrich_vwap(s,flow,ready,minutes,equity_session)
+            current=self.db.execute('SELECT rth_start,rth_end FROM reference_calendar WHERE symbol=? AND day=?',(symbol,anchor)).fetchone()
+            opening=opening_range(self.db,symbol,anchor,*current,asof) if current else None
+            enrich_range(s,opening)
         return s

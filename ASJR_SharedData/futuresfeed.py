@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 from .swingprofile import full_swing_profile
 from .chartarchive import ChartArchive, START as ARCHIVE_START
 from .sessionprofiles import previous_profile, current_profile
-from .engine import Flow
+from .engine import Flow,active_profile_cache
+from .chart_analytics import enrich_vwap,enrich_range,opening_range
 from .tickbackfill import merge_tick_data
 ROOTS={"MES","MNQ"}
 ET=ZoneInfo("America/New_York")
@@ -263,4 +264,12 @@ class FuturesFill:
             s["reference_status"]+=" | Tick recovery off"
         if tick_start:
             self.archive.add(s,key,minutes,bounds(ARCHIVE_START)[0],upper=now)
+        if active_profile_cache() is not None:
+            enrich_vwap(s,flow,ready,minutes,trade_day)
+            opening=None
+            if s['day']:
+                a,b=rth_bounds(s['day'])
+                if any(d==s['day'] and lo<=a and hi>=a+15*60 for d,lo,hi in self.schedules.get(key,(0,[]))[1]):
+                    opening=opening_range(self.db,key,s['day'],a,b,now,future=True)
+            enrich_range(s,opening)
         return s

@@ -61,8 +61,9 @@ function fullLevelStyle(k,palette){
 const nyDay=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
 function sessionKey(t,future){
  const parts=Object.fromEntries(nyDay.formatToParts(new Date(t*1000)).map(p=>[p.type,p.value]));
- const d=new Date(Date.UTC(+parts.year,+parts.month-1,+parts.day+(future&&+parts.hour>=18?1:0)));
- return d.toISOString().slice(0,10);
+ const today=new Date(Date.UTC(+parts.year,+parts.month-1,+parts.day));const next=new Date(Date.UTC(+parts.year,+parts.month-1,+parts.day+1));
+ const boundary=future?18:next.toISOString().slice(0,10)>='2026-12-07'?21:today.getUTCDay()===0?18:20;
+ return (+parts.hour>=boundary?next:today).toISOString().slice(0,10);
 }
 
 const ASJRSessionProfiles=(()=>{
@@ -248,11 +249,12 @@ const ASJRVP=(()=>{
  }
  function referenceLabels(s,palette){
   return Object.entries(levels(s)).map(([label,price])=>{
-   const key=label.replace("_est",""),name=key==="rthh"?"RTH H":key==="rthl"?"RTH L":label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
+   const key=label.replace("_est",""),name=key==="rthh"?"RTH H":key==="rthl"?"RTH L":(key==='orh'||key==='orl')&&s.opening_range_minutes?key.toUpperCase()+' '+s.opening_range_minutes+'m':label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
    return {price,name,...fullLevelStyle(key,palette)};
   });
  }
  function capturedVWAP(s){
+  if(Array.isArray(s.vwap_points))return s.vwap_points.filter(p=>Number.isFinite(p.time)&&Number.isFinite(p.vwap));
   let day=null,pv=0,vol=0,mean=0,m2=0;
   return (s.bars||[]).filter(b=>Number.isFinite(b.time)).map(b=>{
    const key=sessionKey(b.time,s.volume_unit==="contracts");
