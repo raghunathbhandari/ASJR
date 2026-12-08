@@ -39,7 +39,7 @@ with sync_playwright() as p:
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
-      window.WebSocket=class{constructor(){window.mockSocket=this;setTimeout(()=>this.onmessage?.({data:JSON.stringify(window.mockPacket)}),20)}close(){this.onclose?.()}};
+      window.WebSocket=class{constructor(url){window.mockSocket=this;this.frames=new URLSearchParams(url.split('?')[1]).get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}},20)}close(){this.onclose?.()}};
       window.fetch=async(input,options={})=>{
        const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
        window.requests.push({path:u.pathname,method});
@@ -113,15 +113,30 @@ with sync_playwright() as p:
     expect(page.locator('#diagnosticResult')).to_contain_text('V2 workspace')
     page.click('#closeDiagnostic')
     page.locator('#mainMenu').evaluate('e=>e.open=false')
-    page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting'})})")
+    page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting',timeframe:5})})")
     expect(page.locator('#status')).to_contain_text('waiting')
     expect(page.locator('#buyDraft')).to_be_disabled()
     page.evaluate("""()=>{
      const bar={...window.mockPacket.data.bars.at(-1),close:102};
-     window.mockSocket.onmessage({data:JSON.stringify({type:'patch',base_revision:1,revision:2,set:{age:1,last_ts:Math.floor(Date.now()/1000)},remove:[],bars:{start:309,tail:[bar]}})});
+     window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:5,base_revision:1,revision:2,set:{age:1,last_ts:Math.floor(Date.now()/1000)},remove:[],bars:{start:309,tail:[bar]}})});
     }""")
     expect(page.locator('#status')).to_have_text('Receiving')
     expect(page.locator('#lastPrice')).to_contain_text('102.00')
+    page.select_option('[data-panel-tf=candle]','15')
+    expect(page.locator('#candleTf')).to_have_text('15m')
+    expect(page.locator('#footprintTf')).to_have_text('5m')
+    page.select_option('[data-panel-tf=vwap]','60')
+    expect(page.locator('#vwapTf')).to_have_text('1H · captured-session estimate')
+    expect(page.locator('#candleTf')).to_have_text('15m')
+    assert page.evaluate('window.mockSocket.frames')==[5,15,60]
+    page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting',timeframe:15})})")
+    expect(page.locator('#candleTf')).to_contain_text('stale')
+    expect(page.locator('#status')).to_have_text('Receiving')
+    expect(page.locator('#buyDraft')).to_be_enabled()
+    page.click('[data-tf="5"]')
+    expect(page.locator('#candleTf')).to_have_text('5m')
+    expect(page.locator('#vwapTf')).to_have_text('5m · captured-session estimate')
+    assert page.evaluate('window.mockSocket.frames')==[5]
     page.set_viewport_size({'width':390,'height':844})
     expect(page.locator('#footprint')).to_be_visible()
     assert page.evaluate("window.requests.every(r=>r.path!=='/api/v2/paper/order')")
