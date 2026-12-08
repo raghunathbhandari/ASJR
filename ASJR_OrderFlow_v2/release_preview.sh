@@ -13,7 +13,23 @@ mode="${1:---check}"
 case "$mode" in --check) [[ $# -le 1 ]] || die 'Usage: --check';; --apply) [[ $# -eq 2 ]] || die 'Usage: --apply <approved exact main SHA>';; *) die 'Use --check or --apply <approved exact main SHA>';; esac
 [[ -x "$P" && -f "$L/ticks.sqlite" ]] || die 'Existing runtime/Python not found'
 [[ "$(git branch --show-current)" == main ]] || die 'Expected deployed main branch'
-[[ -z "$(git status --porcelain)" ]] || die 'Working tree not clean; preserve changes'
+# BEGIN SOURCE GUARD
+# Never stash/delete unrelated research, runtime or backtesting files.
+source_paths=(ASJR_OrderFlow_v1 ASJR_OrderFlow_v2 ASJR_SharedData .github)
+check_source() {
+    git diff --cached --quiet -- || die 'Staged changes present; preserve and review before release'
+    local dirty
+    dirty="$(git status --porcelain --untracked-files=all -- "${source_paths[@]}")" || die 'Cannot inspect source'
+    [[ -z "$dirty" ]] || { printf '%s\n' "$dirty"; die 'OrderFlow/release source not clean; preserve changes'; }
+}
+check_target_scope() {
+    local before="$1" after="$2" changed
+    # Reject any release changing paths outside the approved application scope.
+    changed="$(git diff --name-only "$before" "$after" -- . ':(exclude)ASJR_OrderFlow_v1/**' ':(exclude)ASJR_OrderFlow_v2/**' ':(exclude)ASJR_SharedData/**' ':(exclude).github/**')" || die 'Cannot inspect release scope'
+    [[ -z "$changed" ]] || die 'Release includes unrelated repository paths; review before deployment'
+}
+# END SOURCE GUARD
+check_source
 # Check even dangling symlinks. Never clear a marker.
 check_markers() {
     local marker
@@ -69,6 +85,7 @@ target="$2"
 git fetch origin main
 [[ "$(git rev-parse refs/remotes/origin/main)" == "$target" ]] || die 'Approved SHA is not current origin/main'
 git merge-base --is-ancestor "$old" "$target" || die 'Not a fast-forward'
+check_target_scope "$old" "$target"
 git cat-file -e "$target:ASJR_OrderFlow_v2/preview.py" || die 'Preview absent'
 git cat-file -e "$target:ASJR_SharedData/startup.py" || die 'Candidate startup absent'
 git cat-file -e "$target:ASJR_OrderFlow_v2/release_preview.sh" || die 'Release script absent from target'
@@ -80,7 +97,9 @@ read -r -p "Type APPLY $target to confirm all evidence: " answer
 [[ "$answer" == "APPLY $target" ]] || die 'Not approved'
 check_markers
 check_health
-[[ "$(git rev-parse HEAD)" == "$old" && -z "$(git status --porcelain)" ]] || die 'Source changed during approval'
+[[ "$(git rev-parse HEAD)" == "$old" ]] || die 'Source changed during approval'
+check_source
+check_target_scope "$old" "$target"
 echo "PREVIOUS | $old"
 echo "TARGET | $target"
 trap 'echo "STOP | apply interrupted or failed; preserve watchdog/markers, inspect BOT and broker; no automatic rollback" >&2' ERR
@@ -91,7 +110,9 @@ if systemctl is-active --quiet asjr-orderflow-v1.service; then die 'Legacy unit 
 ports="$(ss -H -ltn 'sport = :8765')"
 [[ -z "$ports" ]] || die 'Old web port still listening'
 check_markers
-git merge --ff-only "$target"
+check_source
+[[ "$(git rev-parse HEAD)" == "$old" ]] || die 'Source changed during BOT stop'
+git merge --ff-only --no-overwrite-ignore "$target"
 [[ "$(git rev-parse HEAD)" == "$target" ]] || die 'Unexpected deployed SHA'
 # Preserve a previously enabled preview; no execution or shared-import markers created.
 if [[ ! -e "$L/enable_mckv2_preview" ]]; then
