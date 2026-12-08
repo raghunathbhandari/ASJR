@@ -38,9 +38,9 @@ function create(host,overlay,options={}){
  const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:.18}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:t=>num(t)?new Date((chartMode==="renko"?(displayBars.find(b=>b.time===t)?.sourceTime??t):t)*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"}):null}});
  const series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:original=>{const info=original(),mark=latest?.bars?.at(-1)?.close;if(!info?.priceRange)return info;const prices=[mark,...(draft?[draft.entry,draft.tp,draft.sl]:[])].filter(num);if(!prices.length)return info;return {...info,priceRange:{minValue:Math.min(info.priceRange.minValue,...prices),maxValue:Math.max(info.priceRange.maxValue,...prices)}};}});
  const vw=options.vwap?chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:2,priceLineVisible:false,lastValueVisible:false}):null;
- const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[],bandDataKey="";
+ const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
  const candleColors=up=>{const fill=up?palette.up:palette.down;return {fill,outline:theme==="light"&&fill==="#f2f4f5"?"#59666f":theme==="light"&&fill==="#e8c64d"?"#94721b":fill};};
- function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
+ function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
  function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=chartMode==="footprint"?Math.max(1.4,(Math.min(126,Math.max(50,w*.18))+spacing/2+12)/spacing):1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  chart.subscribeCrosshairMove(p=>{if(!draft)select(p.point?p.time:null);});
@@ -75,7 +75,7 @@ function create(host,overlay,options={}){
   if(changed)fit();schedule();
  }
  function draw(){
-  const w=host.clientWidth,h=host.clientHeight,dpr=Math.min(2,globalThis.devicePixelRatio||1);if(!w||!h)return;
+  if(document.hidden)return;const w=host.clientWidth,h=host.clientHeight,dpr=Math.min(2,globalThis.devicePixelRatio||1);if(!w||!h)return;
   if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);}
   const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);if(!latest)return;
   const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=chartMode==="renko"?bottom:bottom-28;if(right<60||floor<40)return;

@@ -124,7 +124,9 @@ with sync_playwright() as p:
     }""")
     expect(page.locator('#status')).to_have_text('Receiving')
     expect(page.locator('#lastPrice')).to_contain_text('102.00')
+    assert not errors,errors
     page.select_option('[data-panel-tf=candle]','15')
+    assert not errors,errors
     expect(page.locator('#candleTf')).to_have_text('15m')
     expect(page.locator('#footprintTf')).to_have_text('5m')
     page.select_option('[data-panel-tf=vwap]','60')
@@ -157,6 +159,18 @@ with sync_playwright() as p:
     expect(page.locator('#runningBlotter')).to_be_visible()
     assert page.evaluate("window.requests.filter(r=>r.path==='/api/paper-account').length===1")
     assert page.evaluate("window.requests.filter(r=>r.path==='/api/transaction-report').length===1")
+    for width,height in [(5120,1440),(3840,1080),(1920,1000)]:
+        page.set_viewport_size({'width':width,'height':height})
+        for ident in ['candleHost','vwapHost','footprintHost','quote']:
+            expect(page.locator('#'+ident)).to_be_visible()
+        page.wait_for_function("""()=>['candleHost','vwapHost','footprintHost','quote'].every(id=>{
+            const r=document.getElementById(id).getBoundingClientRect();
+            return r.width>60&&r.height>40&&r.left>=0&&r.right<=innerWidth+1;
+        })""")
+        page.click('[data-maximize=footprint]')
+        expect(page.locator('#left')).to_be_hidden()
+        page.click('[data-maximize=footprint]')
+        expect(page.locator('#left')).to_be_visible()
     page.set_viewport_size({'width':390,'height':844})
     page.click('[data-maximize=footprint]')
     expect(page.locator('#left')).to_be_hidden()
