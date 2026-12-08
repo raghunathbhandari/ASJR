@@ -61,7 +61,7 @@ class PreviewHub:
         self.full_messages = 0
         self.patch_messages = 0
 
-    def sample(self, collector, now=None, shared_tape=None):
+    def sample(self, collector, now=None, shared_tape=None, fast=False):
         now = time.monotonic() if now is None else now
         if now - self.last_attempt < self.next_interval and (self.error or not self.latest or self.latest['data']['symbol'] == collector.selected):
             return self.latest
@@ -74,10 +74,11 @@ class PreviewHub:
             state = getattr(collector, 'snapshot_v2', collector.snapshot)(symbol, self.minutes)
             tape = (shared_tape or self.tape)(collector, symbol, limit=40)
             packet, size = build_packet(state, tape, symbol, self.minutes)
-            self.revision += 1
-            current = dict(type='snapshot', revision=self.revision, data=packet)
-            self.patch = _delta.delta(self.latest, current)
-            self.latest = current
+            if self.latest is None or self.latest['data'] != packet:
+                self.revision += 1
+                current = dict(type='snapshot', revision=self.revision, data=packet)
+                self.patch = _delta.delta(self.latest, current)
+                self.latest = current
             self.payload_bytes = size
             self.last_success = time.time()
             if self.error:
@@ -90,8 +91,10 @@ class PreviewHub:
             self.error = type(exc).__name__
         finally:
             self.elapsed_ms = round((time.monotonic()-start)*1000, 2)
-            # Reduce load if the existing full snapshot is slow. Never increase cadence.
-            self.next_interval = min(15, max(self.interval, self.elapsed_ms / 100))
+            # Active workspace only: aim for 4 Hz when cheap, limit each frame
+            # to roughly 10% of one core, slow down when stale or overloaded.
+            floor=.25 if fast and not self.error and (self.latest or {}).get('data',{}).get('status')=='RECEIVING' else self.interval
+            self.next_interval = min(15, max(floor, self.elapsed_ms / 100))
         return self.latest
 
     def health(self):
@@ -116,6 +119,7 @@ class AccountFeed:
         self.last_attempt=float('-inf')
 
     async def read(self,owner,symbol,epoch):
+        started=time.monotonic()
         try:
             state=await owner.get(symbol)
             if not isinstance(state,dict):raise ValueError('Invalid account state')
@@ -124,18 +128,18 @@ class AccountFeed:
             state=_delta.encode(state)
             if len(state)>256*1024:raise ValueError('Account state too large')
             import json
-            return epoch,symbol,json.loads(state)
+            return epoch,symbol,json.loads(state),started
         except Exception:
-            return epoch,symbol,None
+            return epoch,symbol,None,started
 
     def sample(self,owner,symbol,enabled):
         now=time.monotonic()
         if self.task is not None and self.task.done():
-            epoch,key,state=self.task.result()
+            epoch,key,state,started=self.task.result()
             self.task=None
             if epoch==self.epoch and key==symbol:
                 self.revision+=1
-                self.latest=dict(symbol=key,state=state,revision=self.revision,at=now)
+                self.latest=dict(symbol=key,state=state,revision=self.revision,at=started)
         if self.latest and self.latest['symbol']!=symbol:self.invalidate()
         if not getattr(owner,'enabled',False) or symbol not in ('MES','MNQ','COHR'):
             return dict(type='account',symbol=symbol,epoch=self.epoch,revision=self.revision,capability=False,state=None)
@@ -243,6 +247,9 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         for hub in active:
             hub.clients += 1
         last = {}
+        sent_at={}
+        last_account=float('-inf')
+        fast=account_requested=='1'
         try:
             await ws.accept()
             while True:
@@ -253,7 +260,10 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                         tapes[symbol] = tape(c, symbol, limit=limit)
                     return tapes[symbol]
                 for hub in active:
-                    packet = hub.sample(app.state.collector, shared_tape=shared)
+                    packet = hub.sample(app.state.collector, shared_tape=shared,fast=fast)
+                    now=time.monotonic()
+                    unchanged=hub.error or not packet or last.get(hub.minutes)==packet['revision']
+                    if fast and unchanged and now-sent_at.get(hub.minutes,float('-inf'))<1:continue
                     if hub.error or not packet:
                         msg = dict(type='waiting', health=hub.health())
                     else:
@@ -262,15 +272,17 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     msg['timeframe'] = hub.minutes
                     encoded = _delta.encode(msg)
                     await asyncio.wait_for(ws.send_text(encoded.decode()), timeout=3)
+                    sent_at[hub.minutes]=time.monotonic()
                     hub.sent_bytes += len(encoded)
                     hub.full_messages += int(msg['type'] == 'snapshot')
                     hub.patch_messages += int(msg['type'] == 'patch')
-                if account_requested=='1':
+                if account_requested=='1' and time.monotonic()-last_account>=1:
+                    last_account=time.monotonic()
                     owner=getattr(app.state,'visual',None)
                     msg=account.sample(owner,app.state.collector.selected,paper_enabled())
                     await asyncio.wait_for(ws.send_text(_delta.encode(msg).decode()),timeout=3)
                 try:
-                    event = await asyncio.wait_for(ws.receive(), timeout=2)
+                    event = await asyncio.wait_for(ws.receive(), timeout=.25 if fast else 2)
                     if event['type'] == 'websocket.disconnect':
                         break
                     await ws.close(code=1008)

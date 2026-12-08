@@ -117,7 +117,7 @@ class GapFill:
             self.db_version=version
             self.cache_invalidations+=1
             self.cache.clear()
-            self.reference.cache.clear();self.reference.chart_cache.clear();self.reference.swing_cache.clear()
+            self.reference.cache.clear();self.reference.chart_cache.clear();self.reference.swing_cache.clear();self.reference.v2_rows.clear()
             self.archive.cache.clear()
             if self.tickfill:self.tickfill.cache.clear()
             if collector is not None:

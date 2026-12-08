@@ -6,9 +6,9 @@ import logging
 import math
 import time
 from datetime import datetime, timezone, timedelta
-from collections import defaultdict
+from collections import defaultdict,OrderedDict
 from zoneinfo import ZoneInfo
-from .engine import value_area
+from .engine import value_area,active_profile_cache
 from .swingprofile import full_swing_profile
 
 ET=ZoneInfo("America/New_York")
@@ -107,6 +107,23 @@ class ReferenceFill:
         self.chart_cache={}
         self.swing_cache={}
         self.retry={}
+        self.v2_rows=OrderedDict()
+        self.v2_row_hits=0
+        self.v2_row_reads=0
+
+    def v2_query(self,sql,args):
+        # Used only within V2 snapshot context. Same-connection history writes
+        # change total_changes; external writer observation clears this cache.
+        if active_profile_cache() is None:return list(self.db.execute(sql,args))
+        key=(self.db.total_changes,sql,tuple(args))
+        if key in self.v2_rows:
+            self.v2_row_hits+=1;self.v2_rows.move_to_end(key)
+            return self.v2_rows[key]
+        rows=list(self.db.execute(sql,args));self.v2_row_reads+=1
+        if len(rows)<=4000:
+            while self.v2_rows and (len(self.v2_rows)>=12 or sum(map(len,self.v2_rows.values()))+len(rows)>12000):self.v2_rows.popitem(last=False)
+            self.v2_rows[key]=rows
+        return rows
 
     def session(self,symbol,day):
         return self.db.execute("""SELECT prev_day,rth_start,rth_end FROM reference_sessions
@@ -258,7 +275,7 @@ class ReferenceFill:
             for route,left,right in routes:
                 if right<=left:continue
                 rows={ts:dict(time=ts,open=o,high=h,low=l,close=c,volume=v)
-                    for ts,o,h,l,c,v in self.db.execute(
+                    for ts,o,h,l,c,v in self.v2_query(
                     "SELECT ts,open,high,low,close,volume FROM reference_bars WHERE symbol=? AND day=? AND ts>=? AND ts<?",
                     (symbol,d,left,right))}
                 if rows:result.append((d,route,rows))
@@ -344,7 +361,7 @@ class ReferenceFill:
         return result
 
     def read(self,symbol,day,lo,hi):
-        return [dict(zip(("high","low","close","volume","wap"),r)) for r in self.db.execute(
+        return [dict(zip(("high","low","close","volume","wap"),r)) for r in self.v2_query(
             """SELECT high,low,close,volume,wap FROM reference_bars
                 WHERE symbol=? AND day=? AND ts>=? AND ts<? ORDER BY ts""",(symbol,day,lo,hi))]
 

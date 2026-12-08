@@ -599,16 +599,22 @@ class Collector:
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is None:
             cache=self._v2_aggregate_cache=FlowSnapshotCache()
+        if self.gapfill:self.gapfill.refresh_external(self)
         with cache.activate(self.flow(s)):
             return self.snapshot(s,minutes)
 
     def clear_v2_cache(self):
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is not None:cache.clear()
+        if self.gapfill:self.gapfill.reference.v2_rows.clear()
 
     def v2_cache_metrics(self):
         cache=getattr(self,"_v2_aggregate_cache",None)
-        return cache.metrics() if cache is not None else {}
+        result=cache.metrics() if cache is not None else {}
+        if self.gapfill:
+            ref=self.gapfill.reference
+            result.update(reference_sql_hits=ref.v2_row_hits,reference_sql_reads=ref.v2_row_reads,reference_sql_rows=sum(map(len,ref.v2_rows.values())))
+        return result
 
     def snapshot(self,s,minutes):
         if s not in self.watchlist:

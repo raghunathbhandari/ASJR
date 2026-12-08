@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 from .collector import Collector
-from .engine import Flow
+from .engine import Flow,FlowSnapshotCache
 from .gapfill import GapFill
 from .live_writer import LiveTickWriter, WriterFault
 from .recovery_report import report
@@ -53,6 +53,25 @@ class CoordinationTests(unittest.TestCase):
         self.wait(lambda:self.w.metrics()["external_version"]!=version)
         g.refresh_external(self.c)
         self.assertEqual(g.rows("COHR","fixture")[60]["volume"],2)
+    def test_v2_reference_sql_cache_exact_and_invalidated(self):
+        g=self.c.gapfill;ref=g.reference
+        day="2026-12-04";t=1796398200
+        self.c.db.execute("INSERT INTO reference_bars VALUES(?,?,?,?,?,?,?,?,?)",("COHR",day,t,100,101,99,100,2,100))
+        self.c.db.commit();self.start();g.refresh_external(self.c)
+        cache=FlowSnapshotCache()
+        with cache.activate(Flow()):
+            first=ref.read("COHR",day,t,t+60)
+            self.assertEqual(first,ref.read("COHR",day,t,t+60))
+            self.assertEqual(ref.v2_row_hits,1)
+            self.c.db.execute("UPDATE reference_bars SET volume=3")
+            self.c.db.commit()
+            self.assertEqual(ref.read("COHR",day,t,t+60)[0]["volume"],3)
+            version=self.w.metrics()["external_version"]
+            with sqlite3.connect(self.w.path) as db:db.execute("UPDATE reference_bars SET volume=4")
+            self.wait(lambda:self.w.metrics()["external_version"]!=version)
+            g.refresh_external(self.c)
+            self.assertEqual(ref.read("COHR",day,t,t+60)[0]["volume"],4)
+        self.assertEqual(ref.read("COHR",day,t,t+60)[0]["volume"],4)
     def test_pressure_and_stale_observation(self):
         g=self.c.gapfill
         self.assertTrue(g.live_pressure(self.c))

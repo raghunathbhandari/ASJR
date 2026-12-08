@@ -39,6 +39,15 @@ class Tests(unittest.TestCase):
         c=FakeCollector();h=PreviewHub(tape);first=h.sample(c,0)
         c.fail=True;self.assertIs(h.sample(c,2),first);self.assertEqual(h.health()['status'],'DEGRADED')
         c.fail=False;self.assertEqual(h.sample(c,4)['revision'],2);self.assertEqual(h.health()['status'],'READY')
+    def test_fast_refresh_adapts_and_unchanged_is_heartbeat(self):
+        c=FakeCollector();h=PreviewHub(tape)
+        first=h.sample(c,0,fast=True)
+        self.assertGreaterEqual(h.next_interval,.25)
+        self.assertIs(h.sample(c,20,fast=True),first)
+        self.assertEqual(h.revision,1)
+        self.assertEqual(c.calls,2)
+        c.fail=True;h.sample(c,40,fast=True)
+        self.assertGreaterEqual(h.next_interval,2)
     def test_upstream_error_not_ready(self):
         c=FakeCollector(); original=c.snapshot
         def stale(symbol, minutes):
