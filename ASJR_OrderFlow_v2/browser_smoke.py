@@ -39,7 +39,7 @@ with sync_playwright() as p:
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
-      window.WebSocket=class{constructor(url){window.mockSocket=this;this.frames=new URLSearchParams(url.split('?')[1]).get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
+      window.WebSocket=class{constructor(url){window.mockSocket=this;this.params=new URLSearchParams(url.split('?')[1]);this.frames=this.params.get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
       window.fetch=async(input,options={})=>{
        const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
        window.requests.push({path:u.pathname,method});
@@ -70,6 +70,7 @@ with sync_playwright() as p:
     expect(page.locator('#paperSummary')).to_have_text('No positions or orders reported')
     assert page.locator('#paperArm').is_disabled()
     assert page.evaluate("window.requests.every(r=>r.path!=='/api/visual/state'&&r.path!=='/api/v2/paper/capability')")
+    assert page.evaluate("window.mockSocket.params.get('history')==='500'")
     for k in ['candle','vwap','footprint']:
         expect(page.locator('#'+k)).to_be_visible()
         expect(page.locator('#'+k+'Legend')).not_to_be_empty()

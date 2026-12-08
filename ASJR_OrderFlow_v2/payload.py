@@ -3,6 +3,8 @@ import json
 import re
 
 MAX_PACKET_BYTES = 8 * 1024 * 1024
+HISTORY_STEP=500
+HISTORY_MAX=10000
 FIELDS = (
     'symbol', 'contract', 'day', 'status', 'connection', 'age', 'demo',
     'volume_unit', 'watchlist', 'enabled', 'futures', 'selected', 'active',
@@ -18,7 +20,7 @@ FIELDS = (
 )
 
 
-def build_packet(state, tape, symbol, minutes, max_bytes=MAX_PACKET_BYTES):
+def build_packet(state, tape, symbol, minutes, max_bytes=MAX_PACKET_BYTES,history_limit=None):
     if state.get('symbol') != symbol or tape.get('symbol') != symbol:
         raise ValueError('Ticker mismatch')
     if state.get('contract') != tape.get('contract'):
@@ -35,9 +37,27 @@ def build_packet(state, tape, symbol, minutes, max_bytes=MAX_PACKET_BYTES):
                   source_error_code=code.group(1) if code else None,
                   source_error=bool(state.get('error')),
                   watch_error=bool(state.get('watch_error')))
-    encoded = json.dumps(packet, allow_nan=False, separators=(',', ':')).encode()
-    if len(encoded) > max_bytes:
-        raise ValueError('V1-compatible snapshot exceeds byte budget')
+    if history_limit is not None:
+        if type(history_limit) is not int or not HISTORY_STEP<=history_limit<=HISTORY_MAX or history_limit%HISTORY_STEP:
+            raise ValueError('Invalid history limit')
+        total=len(state['bars'])
+        count=min(history_limit,total)
+        while True:
+            packet['bars']=state['bars'][-count:] if count else []
+            first=packet['bars'][0]['time'] if count else None
+            for key in ('bubbles','vwap_points'):
+                if key in state:
+                    packet[key]=[row for row in state[key] if first is not None and row['time']>=first]
+            packet.update(history_total=total,history_shown=count,history_requested=history_limit,
+                          history_byte_limited=count<min(history_limit,total))
+            encoded=json.dumps(packet,allow_nan=False,separators=(',',':')).encode()
+            if len(encoded)<=max_bytes:break
+            if count<=1:raise ValueError('Latest bar and shared state exceed byte budget')
+            count=max(1,count//2)
+    else:
+        encoded = json.dumps(packet, allow_nan=False, separators=(',', ':')).encode()
+        if len(encoded) > max_bytes:
+            raise ValueError('V1-compatible snapshot exceeds byte budget')
     # Detach from collector-owned mutable state before publishing.
     return json.loads(encoded), len(encoded)
 

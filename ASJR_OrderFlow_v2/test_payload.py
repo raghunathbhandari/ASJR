@@ -23,6 +23,19 @@ class PayloadTests(unittest.TestCase):
         self.state['bars'][0]['footprint'][0]['buy'] = 99
         self.assertEqual(p['bars'][0]['footprint'][0]['buy'], 2)
 
+    def test_bounded_history_window_preserves_profile_and_metadata(self):
+        self.state["bars"]=[dict(time=i*60,footprint=[]) for i in range(1200)]
+        self.state["vwap_points"]=[dict(time=i*60,vwap=100) for i in range(1200)]
+        p,size=build_packet(self.state,self.tape,'MES',1,history_limit=500)
+        self.assertEqual((p["history_shown"],p["history_total"]),(500,1200))
+        self.assertEqual(p["bars"][0]["time"],700*60)
+        self.assertEqual(len(p["vwap_points"]),500)
+        self.assertEqual(p["profile"],self.state["profile"])
+        self.assertFalse(p["history_byte_limited"])
+        q,_=build_packet(self.state,self.tape,'MES',1,max_bytes=size//2,history_limit=500)
+        self.assertTrue(q["history_byte_limited"])
+        self.assertLess(q["history_shown"],500)
+        with self.assertRaises(ValueError):build_packet(self.state,self.tape,'MES',1,history_limit=501)
     def test_sanitized_errors(self):
         p, _ = build_packet(self.state, self.tape, 'MES', 5)
         self.assertEqual(p['source_error_code'], '10189')

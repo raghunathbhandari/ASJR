@@ -43,7 +43,9 @@ function create(host,overlay,options={}){
  function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
  function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=chartMode==="footprint"?Math.max(1.4,(Math.min(126,Math.max(50,w*.18))+spacing/2+12)/spacing):1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
- chart.subscribeCrosshairMove(p=>{if(!draft)select(p.point?p.time:null);});
+ let linked=false;
+ function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
+ chart.subscribeCrosshairMove(p=>{if(!draft&&!linked){select(p.point?p.time:null);options.onCrosshair?.(p.point&&chartMode!=='renko'?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
  chart.subscribeClick(p=>{if(!draft)select(p.time);});
  chart.timeScale().subscribeVisibleLogicalRangeChange(schedule);
  const ro=new ResizeObserver(schedule);ro.observe(host);
@@ -60,9 +62,9 @@ function create(host,overlay,options={}){
    const change=changed?"reset":seriesChange(lastOHLC,data);
    if(change==="reset")series.setData(data);else if(change==="tail")for(let i=lastOHLC.length-1;i<data.length;i++)series.update(data[i]);
    lastOHLC=data;
-   if(vw){const v=chartMode==="renko"?[]:(settings.vwap||core.capturedVWAP(s)).filter(b=>num(b.vwap)).map(b=>({time:b.time,value:b.vwap}));const k=JSON.stringify(v);if(vwapKey!==k){vw.setData(v);vwapKey=k;}}
   }
   if(vw){
+   const v=chartMode==="renko"?[]:(settings.vwap||core.capturedVWAP(s)).filter(b=>num(b.vwap)).map(b=>({time:b.time,value:b.vwap}));const k=JSON.stringify(v);if(vwapKey!==k){vw.setData(v);vwapKey=k;}
    const show=settings.vwapBands===true&&chartMode!=="renko";
    const points=show?(settings.vwap||core.capturedVWAP(s)):[];
    const key=show?JSON.stringify(points.map(p=>[p.time,...bandKeys.map(k=>p[k])])):"";
@@ -180,7 +182,7 @@ function create(host,overlay,options={}){
   if(draft){ctx.save();for(const k of ["entry","tp","sl"]){const y=series.priceToCoordinate(draft[k]);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=k==="sl"?palette.neg:k==="tp"?palette.pos:"#619bf1";ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(k.toUpperCase()+" "+money(draft[k])+" DRAFT",Math.max(0,right-145),y-3);}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
- return {update,clear,fit,setMode,setPalette,select,schedule,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();if(frame)cancelAnimationFrame(frame);chart.remove();}};
+ return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
 return {create,seriesChange,validBars,visibleBars};
 })();

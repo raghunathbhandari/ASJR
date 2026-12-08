@@ -42,10 +42,11 @@ class PreviewHub:
     No broker calls, independent subscriptions, or tasks when nobody is viewing.
     One latest snapshot and one bounded incremental patch; full resync when needed.
     """
-    def __init__(self, tape, interval=2, minutes=5):
+    def __init__(self, tape, interval=2, minutes=5,history_limit=None):
         if minutes not in TIMEFRAMES:
             raise ValueError('Invalid timeframe')
         self.tape, self.interval, self.minutes = tape, interval, minutes
+        self.history_limit=history_limit
         self.last_attempt = float('-inf')
         self.latest = None
         self.revision = 0
@@ -73,7 +74,7 @@ class PreviewHub:
                 raise ValueError('No selected ticker')
             state = getattr(collector, 'snapshot_v2', collector.snapshot)(symbol, self.minutes)
             tape = (shared_tape or self.tape)(collector, symbol, limit=40)
-            packet, size = build_packet(state, tape, symbol, self.minutes)
+            packet, size = build_packet(state, tape, symbol, self.minutes,history_limit=self.history_limit)
             if self.error or self.latest is None or self.latest['data'] != packet:
                 self.revision += 1
                 current = dict(type='snapshot', revision=self.revision, data=packet)
@@ -175,7 +176,7 @@ def requested_frames(params):
 
 
 def register_preview(app, https_host, tape, execution_enabled=lambda: False):
-    hubs = {minutes: PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
+    hubs = {(minutes,None): PreviewHub(tape, minutes=minutes) for minutes in TIMEFRAMES}
     connections = 0
     account=AccountFeed()
     app.state.v2_health_row = lambda: _health.health_row([h.health() for h in hubs.values()], time.time())
@@ -191,7 +192,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         return dict(status='DEGRADED' if any(h['status']=='DEGRADED' for h in active) else 'READY' if any(h['status']=='READY' for h in active) else 'DEMO' if any(h['status']=='DEMO' for h in active) else 'IDLE',
                     clients=connections, timeframe_subscriptions=sum(h.clients for h in hubs.values()),
                     aggregation=getattr(app.state.collector,'v2_cache_metrics',lambda:{})(),
-                    timeframes={str(m): h.health() for m,h in hubs.items()})
+                    timeframes={str(m) if limit is None else f'{m}:{limit}':h.health() for (m,limit),h in hubs.items()})
 
     def paper_enabled():
         return bool(execution_enabled() and getattr(getattr(app.state,'visual',None), 'enabled', False)
@@ -235,6 +236,10 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
             frames = requested_frames(ws.query_params)
             account_requested=ws.query_params.get('account','0')
             if account_requested not in ('0','1'):raise ValueError('Invalid account selection')
+            history_raw=ws.query_params.get('history')
+            if history_raw is not None and (not history_raw.isascii() or not history_raw.isdigit() or len(history_raw)>5):raise ValueError('Invalid history limit')
+            history_limit=int(history_raw) if history_raw is not None else None
+            if history_limit is not None and (history_limit not in range(_payload.HISTORY_STEP,_payload.HISTORY_MAX+1,_payload.HISTORY_STEP) or account_requested!='1'):raise ValueError('Invalid history window')
         except ValueError:
             await ws.close(code=1008)
             return
@@ -243,7 +248,11 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
             return
         connections += 1
         if account_requested=='1':account.clients+=1
-        active = [hubs[m] for m in frames]
+        keys=[(m,history_limit) for m in frames]
+        active=[]
+        for key in keys:
+            if key not in hubs:hubs[key]=PreviewHub(tape,minutes=key[0],history_limit=key[1])
+            active.append(hubs[key])
         for hub in active:
             hub.clients += 1
         last = {}
@@ -302,5 +311,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     hub.latest = hub.patch = None
                     hub.payload_bytes = 0
                     hub.last_attempt = float('-inf')
+            for key in keys:
+                if key[1] is not None and not hubs[key].clients:del hubs[key]
             if not connections:
                 getattr(app.state.collector,'clear_v2_cache',lambda:None)()

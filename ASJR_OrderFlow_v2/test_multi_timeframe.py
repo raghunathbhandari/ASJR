@@ -39,6 +39,17 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(WebSocketDisconnect):ws.receive_json()
             self.assertEqual(c.get('/api/v2/health').json()['clients'],0)
 
+    def test_windowed_workspace_preserves_market_only_compatibility(self):
+        app=FastAPI();app.state.collector=FakeCollector();register_preview(app,None,tape)
+        with TestClient(app,base_url='http://localhost:8765') as c:
+            with c.websocket_connect('ws://localhost:8765/api/v2/stream?frames=5&account=1&history=500',headers=ORIGIN) as ws:
+                first,account=ws.receive_json(),ws.receive_json()
+                self.assertEqual(first["data"]["history_shown"],310)
+                self.assertEqual(account["type"],"account")
+            with self.assertRaises(WebSocketDisconnect):
+                with c.websocket_connect('ws://localhost:8765/api/v2/stream?frames=5&account=1&history=501',headers=ORIGIN):pass
+            with c.websocket_connect('ws://localhost:8765/api/v2/stream?minutes=5',headers=ORIGIN) as ws:
+                self.assertNotIn("history_shown",ws.receive_json()["data"])
     def test_support_frame_failure_isolated(self):
         app=FastAPI();collector=FakeCollector();original=collector.snapshot
         def snapshot(symbol,minutes):

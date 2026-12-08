@@ -28,6 +28,12 @@ class LiveValidationTests(unittest.TestCase):
     def test_reference_mismatch(self):
         b=state();b['reference_levels']={'pdh':106}
         self.assertEqual(compare(state(),b,state(),3)['mismatched_sections'],['reference_levels'])
+    def test_verified_opening_range_addition_does_not_hide_legacy_mismatch(self):
+        b=state(opening_range_minutes=15,opening_range_status='15m RTH official OHLCV')
+        b['reference_levels']={'pdh':105,'orh':104,'orl':99}
+        self.assertEqual(compare(state(),b,state(),3)['status'],'PASS')
+        b['reference_levels']['pdh']=106
+        self.assertEqual(compare(state(),b,state(),3)['status'],'FAIL')
     def test_identity(self):
         b=state();b['contract']='MESH7'
         self.assertEqual(compare(state(),b,state(),3)['status'],'INCONCLUSIVE')

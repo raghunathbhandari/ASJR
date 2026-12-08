@@ -94,7 +94,12 @@ def compare(before, candidate, after, cutoff):
     mismatch = sum(t not in b or a[t] != b[t] for t in stable)
     extra = sum(t not in a and t not in c for t in b)
     comparable = [k for k in FIELDS if k in before and k in after and before[k] == after[k]]
-    unequal = [k for k in comparable if k not in candidate or before[k] != candidate[k]]
+    def equal_section(k):
+        actual=candidate.get(k)
+        if k=='reference_levels' and isinstance(actual,dict) and isinstance(before[k],dict) and candidate.get('opening_range_minutes')==15 and candidate.get('opening_range_status')=='15m RTH official OHLCV':
+            actual={name:value for name,value in actual.items() if name not in ('orh','orl') or name in before[k]}
+        return k in candidate and actual==before[k]
+    unequal = [k for k in comparable if not equal_section(k)]
     return {"status": "FAIL" if mismatch or extra or unequal else "PASS" if stable else "INCONCLUSIVE",
             "stable_closed_bars": len(stable), "mismatched_bars": mismatch,
             "extra_bars": extra, "stable_sections": comparable, "mismatched_sections": unequal}
