@@ -46,6 +46,8 @@ with sync_playwright() as p:
        const json=d=>new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}});
        if(u.pathname==='/api/v2/paper/capability')return json({enabled:false,mode:'PAPER',mes_quantity:1});
        if(u.pathname==='/api/visual/state')return json({connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true});
+       if(u.pathname==='/api/paper-account')return json({mode:'PAPER',filled:[{contract:'MESZ6',side:'BUY',filled:1,price:101,time:'Broker time',status:'Filled'}],fill_status:'Fixture completed orders'});
+       if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
        if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES'],enabled:{MES:true},desired:['MES'],selected:'MES',futures:{MES:true}});
        if(u.pathname==='/api/visual/activity')return json({events:[{ts:packet.data.last_ts,symbol:'MES',event:'TEST',detail:'fixture event'}],stream:'fixture',cursor:1});
@@ -137,7 +139,29 @@ with sync_playwright() as p:
     expect(page.locator('#candleTf')).to_have_text('5m')
     expect(page.locator('#vwapTf')).to_have_text('5m · captured-session estimate')
     assert page.evaluate('window.mockSocket.frames')==[5]
+    page.click('[data-maximize=candle]')
+    expect(page.locator('#mainChart')).to_be_hidden()
+    expect(page.locator('[data-maximize=candle]')).to_have_text('Restore')
+    page.click('[data-maximize=candle]')
+    expect(page.locator('#mainChart')).to_be_visible()
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.check('#vwapBands')
+    page.locator('#mainMenu').evaluate('e=>e.open=false')
+    page.click('[data-blotter=filled]')
+    expect(page.locator('#historyRows')).to_contain_text('MESZ6')
+    expect(page.locator('#historyStatus')).to_contain_text('Fixture completed orders')
+    page.click('[data-blotter=today]')
+    expect(page.locator('#historyRows')).to_contain_text('+5.00 USD')
+    expect(page.locator('#historyStatus')).to_contain_text('Fixture retained history')
+    page.click('[data-blotter=running]')
+    expect(page.locator('#runningBlotter')).to_be_visible()
+    assert page.evaluate("window.requests.filter(r=>r.path==='/api/paper-account').length===1")
+    assert page.evaluate("window.requests.filter(r=>r.path==='/api/transaction-report').length===1")
     page.set_viewport_size({'width':390,'height':844})
+    page.click('[data-maximize=footprint]')
+    expect(page.locator('#left')).to_be_hidden()
+    page.click('[data-maximize=footprint]')
+    expect(page.locator('#mainChart')).to_be_visible()
     expect(page.locator('#footprint')).to_be_visible()
     assert page.evaluate("window.requests.every(r=>r.path!=='/api/v2/paper/order')")
     assert page.evaluate('window.unexpected.length===0'),page.evaluate('window.unexpected')

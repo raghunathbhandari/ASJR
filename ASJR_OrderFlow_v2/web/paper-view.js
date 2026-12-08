@@ -30,7 +30,7 @@ const ASJRPaperView=(()=>{
  function risk(d,symbol,quantity=1){if(!d||!instruments[symbol])return null;const [step,multiplier]=instruments[symbol];if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
  if(typeof document==="undefined")return {match,pnl,risk,amount:ASJRTradeAmounts};
  function init(getMarket,getDraft,getStale,log,onChange){
-  const by=id=>document.getElementById(id);let state=null,controller=null,token=0,requestSymbol=null,timer=null,lastStatus=null,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false;
+  const by=id=>document.getElementById(id);let state=null,controller=null,token=0,requestSymbol=null,timer=null,lastStatus=null,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
   const text=(id,v)=>{const e=by(id);if(e.textContent!==v)e.textContent=v;};
   function invalidate(){token++;controller?.abort();controller=null;state=null;requestSymbol=null;received=0;by('paperArm').checked=false;paint();}
   function paint(){
@@ -40,7 +40,7 @@ const ASJRPaperView=(()=>{
    text("brokerStatus",!state?"Paper state unavailable":!valid?(state.message||"Broker or contract not confirmed"):(state.message||"Paper connected")+(state.uncertain?" · unresolved request":""));
    text("paperPnl",p?ASJRTradeAmounts.text(p.dollars)+" · "+p.points.toFixed(2)+" pts"+(getStale()?" · stale mark":""):valid&&!state.position?"Flat":"—");
    const body=by("paperRows"),data=[],armed=available();
-   by("paperArm").disabled=!capability||busy||uncertain||!valid;
+   by("paperArm").disabled=!capability||busy||historyBusy||uncertain||!valid;
    by("clearPending").disabled=!armed||!!draft||!state?.can_clear;
    by("okDraft").textContent=by("paperArm").checked?"OK · PAPER":"Test OK";
    if(valid){
@@ -63,7 +63,7 @@ const ASJRPaperView=(()=>{
    }
    text("paperSummary",!valid?"Broker status unknown — not an empty account":data.length?"Broker-reported positions and orders":"No positions or orders reported");
   }
-  function available(){return !!(capability&&by("paperArm").checked&&!busy&&!settingsBusy&&!uncertain&&Date.now()-received<=12000&&match(getMarket(),state));}
+  function available(){return !!(capability&&by("paperArm").checked&&!busy&&!settingsBusy&&!historyBusy&&!uncertain&&Date.now()-received<=12000&&match(getMarket(),state));}
   function canOpen(){return available()&&!getStale()&&state.can_open&&!state.pending&&!state.uncertain;}
   async function capabilityCheck(){
    try{const r=await fetch("/api/v2/paper/capability",{cache:"no-store",signal:AbortSignal.timeout(8000)}),d=await r.json();capability=r.ok&&d.enabled===true&&d.mode==="PAPER"&&d.mes_quantity===1;}
@@ -113,7 +113,7 @@ const ASJRPaperView=(()=>{
   const settings=by("settingsDialog"),keys={multipleTrades:"multiple_trades",multiplePendingOrders:"multiple_pending_orders"};
   function lockSettings(v){settingsBusy=v;by("saveSettings").disabled=v;for(const id of Object.keys(keys))by(id).disabled=v;paint();onChange?.();}
   async function settingsRequest(body){const r=await fetch("/api/visual/settings",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)}:{cache:"no-store",signal:AbortSignal.timeout(8000)});const d=await r.json();if(!r.ok||Object.values(keys).some(k=>typeof d[k]!=="boolean"))throw Error("Settings unavailable");return d;}
-  by("tradeSettings").onclick=async()=>{if(busy||dragging||settingsBusy)return;settings.showModal();lockSettings(true);text("settingsMessage","Loading existing V1 settings…");try{const d=await settingsRequest();for(const [id,k] of Object.entries(keys))by(id).checked=d[k];text("settingsMessage","Shared with V1. Existing orders are unchanged.");lockSettings(false);}catch(e){lockSettings(false);by("saveSettings").disabled=true;text("settingsMessage",String(e));}};
+  by("tradeSettings").onclick=async()=>{if(busy||dragging||settingsBusy||historyBusy)return;settings.showModal();lockSettings(true);text("settingsMessage","Loading existing V1 settings…");try{const d=await settingsRequest();for(const [id,k] of Object.entries(keys))by(id).checked=d[k];text("settingsMessage","Shared with V1. Existing orders are unchanged.");lockSettings(false);}catch(e){lockSettings(false);by("saveSettings").disabled=true;text("settingsMessage",String(e));}};
   by("closeSettings").onclick=by("cancelSettings").onclick=()=>{if(!settingsBusy)settings.close();};
   settings.addEventListener("cancel",e=>{if(settingsBusy)e.preventDefault();});
   by("saveSettings").onclick=async()=>{if(busy||settingsBusy||!confirm("Save shared paper settings? These also apply to V1."))return;const d=Object.fromEntries(Object.entries(keys).map(([id,k])=>[k,by(id).checked]));lockSettings(true);try{const saved=await settingsRequest(d);if(Object.keys(d).some(k=>saved[k]!==d[k]))throw Error("Settings response not confirmed");log("SETTINGS","Shared paper settings saved");invalidate();settings.close();}catch(e){invalidate();text("settingsMessage","Result not confirmed. Reopen settings before retrying.");}finally{lockSettings(false);if(settings.open)by("saveSettings").disabled=true;poll();}};
@@ -122,7 +122,7 @@ const ASJRPaperView=(()=>{
   by("paperRefresh").onclick=()=>{capabilityCheck();poll();};
   capabilityCheck();
   async function poll(){
-   const m=getMarket(),symbol=m?.symbol;if(document.hidden||!instruments[symbol]||controller||busy||dragging||settingsBusy)return;
+   const m=getMarket(),symbol=m?.symbol;if(document.hidden||!instruments[symbol]||controller||busy||dragging||settingsBusy||historyBusy)return;
    if(!by("blotter").open&&document.body.classList.contains("hide-trade"))return;
    if(requestSymbol!==symbol){state=null;requestSymbol=symbol;paint();}
    const own=++token,ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),8000);controller=ctl;
@@ -133,7 +133,7 @@ const ASJRPaperView=(()=>{
   function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();if(symbol&&requestSymbol!==symbol)poll();}
   timer=setInterval(poll,3000);by("blotter").addEventListener("toggle",poll);document.addEventListener("visibilitychange",()=>{if(document.hidden){invalidate();}else poll();});
   window.addEventListener("pagehide",()=>{clearInterval(timer);invalidate();});window.addEventListener("pageshow",e=>{if(e.persisted){clearInterval(timer);timer=setInterval(poll,3000);poll();}});
-  return {update,invalidate,submit,canOpen,lines,amendLine,removeLine,setDragging,get busy(){return busy||dragging||settingsBusy;}};
+  return {update,invalidate,submit,canOpen,lines,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();if(!v)poll();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
  }
  return {init,match,pnl,risk,amount:ASJRTradeAmounts};
 })();
