@@ -10,6 +10,7 @@ from .chartarchive import ChartArchive, START as ARCHIVE_START
 from .sessionprofiles import previous_profile, current_profile
 from .engine import Flow,active_profile_cache
 from .chart_analytics import enrich_vwap,enrich_range,opening_range
+from .historical_merge import candle_values,historical_candles
 from .tickbackfill import merge_tick_data
 ROOTS={"MES","MNQ"}
 ET=ZoneInfo("America/New_York")
@@ -209,12 +210,11 @@ class FuturesFill:
             groups.setdefault(t//(minutes*60)*(minutes*60),[]).append((t,b))
         live={b["time"]:b for b in s["bars"]}
         result=[]
+        historical_values=historical_candles(groups,hist,minutes)
         for t,parts in sorted(groups.items()):
             a=live.get(t,{}).copy()
             n=sum(ts in hist for ts,_ in parts)
-            a.update(time=t,open=parts[0][1]["open"],close=parts[-1][1]["close"],
-                     high=max(b["high"] for _,b in parts),low=min(b["low"] for _,b in parts),
-                     volume=sum(b["volume"] for _,b in parts),source="historical" if n==len(parts) else "mixed" if n else "captured")
+            a.update(time=t,**(historical_values.get(t) or candle_values(parts)),source="historical" if n==len(parts) else "mixed" if n else "captured")
             a.setdefault("delta",None);a.setdefault("unknown",None);a.setdefault("footprint",[])
             result.append(a)
         now=int(time.time())

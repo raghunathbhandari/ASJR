@@ -1,7 +1,9 @@
 import sqlite3
 import unittest
 from datetime import datetime,timezone
-from .engine import Flow
+from .engine import Flow,FlowSnapshotCache
+from .gapfill import merge_snapshot
+from .tickbackfill import merge_tick_data
 from .chart_analytics import series,equity_session,opening_range
 from .futuresfeed import trade_day
 from .referencefill import ReferenceFill
@@ -20,6 +22,33 @@ class ChartAnalyticsTests(unittest.TestCase):
         self.assertEqual(len(p),2)
         self.assertTrue(p[-1]["estimated"])
         self.assertAlmostEqual(p[-1]["vwap"],99.615)
+    def test_historical_merge_cache_exact_and_live_precedence(self):
+        t=1796398200//300*300
+        f=Flow(10,500,day_fn=lambda _:"fixture")
+        f.add(t+300,100.1,3,"buy")
+        rows={};ready={}
+        for i in range(5):
+            ts=t+i*60;one=Flow(10,500,day_fn=lambda _:"fixture")
+            one.add(ts,99.1+i*.1,2,"sell")
+            snap=one.full_snapshot(1);bar=snap["bars"][0]
+            rows[ts]={k:bar[k] for k in ("time","open","high","low","close","volume")}
+            ready[ts]=dict(bar=bar,volumes=snap["volumes"],trades=snap["trades"],profile=snap["profile"],bubbles=snap["bubbles"])
+        def run(m):
+            return merge_tick_data(merge_snapshot(f,rows,m,full=True),f,rows,ready,m,historical=True)
+        cache=FlowSnapshotCache()
+        for m in (1,5,15,60,240):
+            full=run(m)
+            with cache.activate(f):
+                self.assertEqual(full,run(m))
+                before=cache.memo_hits
+                self.assertEqual(full,run(m))
+                self.assertGreaterEqual(cache.memo_hits,before)
+        # A newly captured minute must replace recovered data; exact correction
+        # in same-size historical payload must invalidate cache.
+        f.add(t,101,5,"buy")
+        ready[t+60]["bar"]["footprint"][0]["sell"]=4
+        expected=run(5)
+        with cache.activate(f):self.assertEqual(expected,run(5))
     def test_smart_boundary(self):
         t=int(datetime(2026,12,8,2,0,tzinfo=timezone.utc).timestamp())
         self.assertEqual(equity_session(t-60),"2026-12-07")

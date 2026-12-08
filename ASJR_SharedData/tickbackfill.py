@@ -257,6 +257,8 @@ class TickBackfill:
             delay=self.defer(job,history_error(exc)[1])
             log_history_error("TICKFILL",symbol,kind,exc,int((time.monotonic()-started)*1000),delay)
 
+from .historical_merge import historical_footprints,footprint_values
+
 def merge_tick_data(s,flow,recovered,ready,minutes,futures=False,historical=False):
     # Only use historical ticks for minutes missing from the live tick flow.
     # Official recovered OHLCV remains authoritative for displayed candles.
@@ -285,20 +287,15 @@ def merge_tick_data(s,flow,recovered,ready,minutes,futures=False,historical=Fals
             for field in ("volume","delta","buy","sell","unknown"):
                 a[field]+=r[field]
         bubbles.extend(dict(b,source="historical") for b in d["bubbles"])
+    historical_values=historical_footprints(groups,bars,minutes)
     for key,parts in groups.items():
         b=bars.get(key)
-        if not b:
-            continue
-        fp={r["cents"]:dict(r) for r in b["footprint"]}
-        b["delta"]=(b["delta"] or 0)+sum(d["bar"]["delta"] for d in parts)
-        b["unknown"]=(b["unknown"] or 0)+sum(d["bar"]["unknown"] for d in parts)
+        if not b:continue
+        cached=historical_values.get(key)
+        b["delta"]=(b["delta"] or 0)+(cached["delta"] if cached is not None else sum(d["bar"]["delta"] for d in parts))
+        b["unknown"]=(b["unknown"] or 0)+(cached["unknown"] if cached is not None else sum(d["bar"]["unknown"] for d in parts))
         b["tick_backfilled_minutes"]=len(parts)
-        for d in parts:
-            for r in d["bar"]["footprint"]:
-                a=fp.setdefault(r["cents"],dict(cents=r["cents"],buy=0.,sell=0.,unknown=0.))
-                for side in ("buy","sell","unknown"):
-                    a[side]+=r[side]
-        b["footprint"]=[fp[k] for k in sorted(fp)]
+        b["footprint"]=cached["footprint"] if cached is not None else footprint_values(parts,b["footprint"])
     rows=[profile[k] for k in sorted(profile)]
     s.update(volumes=volumes,profile=rows,levels=value_area(rows),
              trades=s["trades"]+s["historical_trades"],

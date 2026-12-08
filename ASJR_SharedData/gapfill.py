@@ -12,6 +12,7 @@ from collections import deque
 from zoneinfo import ZoneInfo
 from .engine import Flow,day_et, session_start,active_profile_cache
 from .chart_analytics import enrich_vwap,enrich_range,opening_range,equity_session
+from .historical_merge import candle_values,historical_candles
 from .tickbackfill import TickBackfill, merge_tick_data, log_history_error
 from .referencefill import ReferenceFill, merge_chart_history
 from .chartarchive import ChartArchive, START as ARCHIVE_START
@@ -51,12 +52,11 @@ def merge_snapshot(flow, recovered, minutes, now=None, full=False):
         groups.setdefault(ts//(minutes*60)*(minutes*60),[]).append((ts,b))
     original={b["time"]:b for b in s["bars"]}
     result=[]
+    historical_values=historical_candles(groups,recovered,minutes)
     for key,parts in sorted(groups.items()):
         a=original.get(key,{}).copy()
         n=sum(ts in recovered for ts,b in parts)
-        a.update(time=key,open=parts[0][1]["open"],close=parts[-1][1]["close"],
-            high=max(b["high"] for _,b in parts),low=min(b["low"] for _,b in parts),
-            volume=sum(b["volume"] for _,b in parts),
+        a.update(time=key,**(historical_values.get(key) or candle_values(parts)),
             backfill_minutes=n,captured_minutes=len(parts)-n,
             backfill_volume=sum(b["volume"] for ts,b in parts if ts in recovered),
             source="historical" if n==len(parts) else "mixed" if n else "captured")
