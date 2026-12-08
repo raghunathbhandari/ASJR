@@ -10,12 +10,13 @@ import time
 import unittest
 from pathlib import Path
 from .collector import Collector
-from .engine import day_et
+from .engine import Flow,day_et
 from .repair_projection import replacement
 from .live_writer import LiveTickWriter
 from .december_ohlcv import manual_allowed
 from .health import ENABLE,COVERAGE_HOLD,atomic_json
 from .repair_scope import SCOPE,load_scope,next_repair
+from .reviewed_repair import REVIEWED,archive_path,project_record,load_reviewed,restore_rows,annotate
 
 class RepairTests(unittest.TestCase):
     def setUp(self):
@@ -82,6 +83,37 @@ class RepairTests(unittest.TestCase):
         atomic_json(c.runtime/SCOPE,payload)
         atomic_json(c.runtime/COVERAGE_HOLD,{"format":1,"reason":1300})
         with self.assertRaises(ValueError):load_scope(c.runtime,t+600)
+    def test_reviewed_replacement_restore_exact_frames_and_changed_evidence(self):
+        t=int(datetime(2026,12,4,15,30,tzinfo=timezone.utc).timestamp())
+        self.t=t;self.day=day_et(t);self.fixture(4)
+        root=self.c.runtime
+        atomic_json(root/COVERAGE_HOLD,{"format":1,"reason":1100})
+        hold=(root/COVERAGE_HOLD).read_bytes();hh=hashlib.sha256(hold).hexdigest()
+        atomic_json(root/SCOPE,{"format":1,"reviewed":True,"hold_sha256":hh,
+                    "ranges":[{"key":"COHR","day":self.day,"start":t,"stop":t+60}]})
+        scope=(root/SCOPE).read_bytes();sh=hashlib.sha256(scope).hexdigest()
+        proposal=project_record(root,"COHR",self.day,t,10,500,now=t+600)
+        for kind,h,raw in (("hold",hh,hold),("scope",sh,scope)):
+            path=archive_path(root,kind,h);path.write_bytes(raw);path.chmod(0o600)
+        atomic_json(root/REVIEWED,{"format":1,"reviewed":True,"entries":[proposal["proposed_record"]]})
+        records=load_reviewed(root,now=t+600)
+        original=list(self.c.db.execute("SELECT run_id,ts,price,size,side FROM ticks ORDER BY ts,id"))
+        flow=Flow(10,500);rows,repaired=restore_rows(iter(original),records,"COHR",t,t+60,flow)
+        for _,ts,p,v,side in rows:flow.add(ts,p,v,side)
+        flow.reviewed_repair_minutes=repaired
+        expected=Flow(10,500)
+        for _ in range(2):expected.add(t+1,100,2,"buy")
+        for frame in (1,5,15,60,240):
+            self.assertEqual(flow.full_snapshot(frame),expected.full_snapshot(frame))
+            snapshot=annotate(flow.full_snapshot(frame),flow,frame)
+            self.assertEqual(snapshot["reviewed_repair_minutes"],1)
+            self.assertEqual(snapshot["bars"][0]["reviewed_repair_minutes"],1)
+        self.assertEqual(len(original),1)
+        self.assertTrue((root/COVERAGE_HOLD).exists())
+        self.c.db.execute("UPDATE ticks SET size=2")
+        self.c.db.commit()
+        with self.assertRaises(ValueError):load_reviewed(root,now=t+600)
+        self.assertEqual(self.c.db.execute("SELECT count(*) FROM ticks").fetchone()[0],1)
     def test_open_minute_rejected(self):
         with self.assertRaises(ValueError):replacement(self.c.runtime,'COHR',self.day,self.t,10,500,now=self.t+30)
     def test_manual_seed_hold(self):

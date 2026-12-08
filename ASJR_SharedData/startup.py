@@ -12,6 +12,7 @@ import re
 import subprocess
 import time
 from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD
+from .reviewed_repair import REVIEWED
 
 APPROVAL="shared_import_pilot_approval.json"
 LOCK="shared_import_owner.lock"
@@ -21,7 +22,7 @@ REQUIRED=("old_bot_stopped","history_stopped","execution_reconciled","backup_ver
 
 def legacy_fenced(runtime):
     root=Path(runtime)
-    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN,COVERAGE_HOLD))
+    return any((root/name).exists() for name in (ENABLE,APPROVAL,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,REVIEWED))
 
 @contextmanager
 def owner_lease(runtime):
@@ -43,7 +44,7 @@ def select(runtime,commit=None,now=None):
     if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD)):
         raise RuntimeError("Import recovery hold; no automatic startup or rollback")
     if not (root/ENABLE).exists():
-        if (root/APPROVAL).exists():raise RuntimeError("Shared approval still present; reviewed rollback required")
+        if (root/APPROVAL).exists() or (root/REVIEWED).exists():raise RuntimeError("Shared approval or reviewed repair present; reviewed rollback required")
         return False
     if not (root.parent/"watchdog_hold").is_file():raise RuntimeError("Hold existing watchdog before manual pilot start")
     if (root/"enable_mckv2_paper_execution").exists():raise RuntimeError("Remove paper execution marker before read-only pilot")

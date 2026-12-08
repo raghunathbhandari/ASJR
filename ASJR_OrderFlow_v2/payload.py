@@ -13,6 +13,7 @@ FIELDS = (
     'previous_session_profile', 'current_session_profile', 'backfilled_minutes',
     'missing_minutes', 'tick_backfilled_minutes', 'tick_pending_minutes',
     'tick_profile_days', 'tick_coverage_by_day', 'tick_candle_only_minutes',
+    'reviewed_repair_minutes', 'repair_provenance',
 )
 
 

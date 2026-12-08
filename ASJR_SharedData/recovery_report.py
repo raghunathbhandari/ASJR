@@ -34,8 +34,13 @@ def main():
     parser.add_argument("--runtime",required=True)
     parser.add_argument("--review",nargs=6,metavar=("KEY","DAY","START","STOP","BIN","BIG"),
                         help="Read-only minute evidence; epoch seconds, explicit storage key and settings")
+    parser.add_argument('--project',nargs=5,metavar=('KEY','DAY','MINUTE','BIN','BIG'),help='Read-only proposed replacement record within reviewed scope')
     args=parser.parse_args()
-    if args.review:
+    if args.project:
+        from .reviewed_repair import project_record
+        key,day,minute,bin_cents,big=args.project
+        data=project_record(args.runtime,key,day,int(minute),int(bin_cents),float(big))
+    elif args.review:
         from .coverage_review import plan
         key,day,start,stop,bin_cents,big=args.review
         data=plan(args.runtime,key,day,int(start),int(stop),int(bin_cents),float(big))

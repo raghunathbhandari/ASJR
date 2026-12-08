@@ -6,6 +6,7 @@ from pathlib import Path
 from .startup import APPROVAL,REQUIRED,owner_lease,select,legacy_fenced
 from .health import ENABLE,UNCLEAN,COVERAGE_HOLD
 from .december_ohlcv import HISTORY_LOCK
+from .reviewed_repair import REVIEWED
 
 class StartupTests(unittest.TestCase):
     def setUp(self):
@@ -37,6 +38,10 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=1601)
         (self.live/"enable_mckv2_paper_execution").touch()
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+    def test_reviewed_repair_blocks_unreviewed_legacy_fallback(self):
+        (self.live/REVIEWED).touch()
+        self.assertTrue(legacy_fenced(self.live))
+        with self.assertRaises(RuntimeError):select(self.live)
     def test_coverage_hold_blocks_both_owners(self):
         (self.live/COVERAGE_HOLD).touch()
         self.assertTrue(legacy_fenced(self.live))

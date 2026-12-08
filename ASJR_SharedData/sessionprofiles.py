@@ -35,7 +35,7 @@ def current_profile(day,flow,ready,in_session):
             cache.memo_bypasses+=1
             return _current_profile(day,flow,ready,in_session)
         recovered.append((ts,cells))
-    key=('current',day,flow.bin_cents,tuple(live),tuple(recovered))
+    key=('current',day,flow.bin_cents,tuple(live),tuple(recovered),tuple(sorted(getattr(flow,'reviewed_repair_minutes',()))))
     return cache.memo_profile(key,weight,lambda:_current_profile(day,flow,ready,in_session))
 
 
@@ -49,6 +49,7 @@ def _current_profile(day,flow,ready,in_session):
         if not in_session(ts):continue
         live+=1
         for cents,data in fp.items():add(cents,data)
+    repaired=sum(ts in getattr(flow,'reviewed_repair_minutes',()) and in_session(ts) for ts in flow.footprint)
     recovered=0
     for ts,data in ready.items():
         if ts in flow.bars or not in_session(ts):continue
@@ -58,4 +59,5 @@ def _current_profile(day,flow,ready,in_session):
     for _,r in sorted(rows.items()):
         result.append(dict(r,volume=r["buy"]+r["sell"]+r["unknown"],delta=r["buy"]-r["sell"]))
     return dict(day=day,rows=result,levels=value_area(result),method="captured/recovered ticks",
-                live_minutes=live,recovered_minutes=recovered,coverage="not certified",step=flow.bin_cents/100)
+                live_minutes=live-repaired,recovered_minutes=recovered,coverage="not certified",step=flow.bin_cents/100,
+                **({"reviewed_repair_minutes":repaired} if repaired else {}))

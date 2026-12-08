@@ -5,13 +5,17 @@ Historical evidence is not proof of exchange completeness; operator review
 and integration into the selected-flow restore/merge remain required.
 """
 import math
+import hashlib
+import json
 import sqlite3
 import time
 from pathlib import Path
 from .engine import Flow,classify
 from .coverage_review import plan
 
-def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
+MAX_PRINTS=20000
+
+def replacement(runtime,key,day,minute,bin_cents,big_size,now=None,include_prints=False):
     now=time.time() if now is None else now
     if type(minute) is not int or minute%60 or minute+60>now:
         raise ValueError("Only closed minute")
@@ -39,6 +43,16 @@ def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
         q=next(quotes,None);previous=None
         flow=Flow(bin_cents,big_size,day_fn=lambda _:day)
         count=0
+        prints=[]
+        digest=hashlib.sha256()
+        def hash_row(row):
+            digest.update(json.dumps(row,separators=(',',':'),allow_nan=False).encode()+b'\n')
+        hash_row((key,day,minute,bin_cents,float(big_size),official))
+        captured_count=0
+        for row in db.execute("SELECT id,run_id,ts,price,size,side FROM ticks WHERE symbol=? AND kind='trade' AND ts>=? AND ts<? ORDER BY ts,id",(key,minute,minute+60)):
+            captured_count+=1
+            if captured_count>MAX_PRINTS:return dict(status='BLOCKED',reason='Captured minute exceeds review budget')
+            hash_row(('captured',*row))
         for ts,price,size in db.execute("""SELECT ts,price,size FROM gap_ticks WHERE symbol=? AND day=? AND start=? AND kind='TRADES' AND ts>=? AND ts<? ORDER BY ts,id""",(key,day,window,minute,minute+60)):
             if not all(type(x) in (int,float) and math.isfinite(x) for x in (ts,price,size)) or price<=0 or size<=0:
                 return dict(status="BLOCKED",reason="Invalid historical print")
@@ -47,6 +61,10 @@ def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
             if previous and all(type(x) in (int,float) and math.isfinite(x) for x in previous):
                 side=classify(price,previous[1],previous[2],ts-previous[0])
             flow.add(ts,price,size,side);count+=1
+            if count>MAX_PRINTS:return dict(status='BLOCKED',reason='Historical minute exceeds review budget')
+            record=(ts,price,size,side)
+            hash_row(('historical',*record))
+            if include_prints:prints.append(record)
         volume=sum(flow.volumes.values())
         if not official or not count or not all(type(x) in (int,float) and math.isfinite(x) for x in official):
             return dict(status="BLOCKED",reason="Missing or invalid official OHLCV")
@@ -55,7 +73,10 @@ def replacement(runtime,key,day,minute,bin_cents,big_size,now=None):
         bar=flow.bars[minute]
         if any(not math.isclose(bar[k],value,rel_tol=0,abs_tol=1e-8) for k,value in zip(("open","high","low","close"),official[:4])):
             return dict(status="BLOCKED",reason="Historical trade prices do not match official OHLCV")
-        return dict(status="REVIEW_REQUIRED",coverage_certified=False,raw_ticks_modified=False,marker_cleared=False,
+        result=dict(status="REVIEW_REQUIRED",coverage_certified=False,raw_ticks_modified=False,marker_cleared=False,
                     minute=minute,historical_volume=volume,projection=flow.full_snapshot(1),
+                    evidence_sha256=digest.hexdigest(),
                     reason="Matching OHLCV is necessary, not sufficient; do not sum captured and recovered prints")
+        if include_prints:result["prints"]=tuple(prints)
+        return result
     finally:db.close()

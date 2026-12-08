@@ -93,6 +93,7 @@ class Flow:
     bubbles: deque = field(default_factory=lambda: deque(maxlen=1000))
     gaps: int = 0
     day_fn: object = day_et
+    reviewed_repair_minutes: set = field(default_factory=set)
 
     def add(self, ts, price, size, side):
         if not (isfinite(price) and isfinite(size) and price > 0 and size > 0):
@@ -108,6 +109,7 @@ class Flow:
             self.bins.clear()
             self.bubbles.clear()
             self.gaps = 0
+            self.reviewed_repair_minutes.clear()
         self.first_ts = min(self.first_ts, ts)
         self.last_ts = max(self.last_ts, ts)
         self.trades += 1

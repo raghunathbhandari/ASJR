@@ -32,7 +32,10 @@ def load_scope(runtime,now):
     path=root/SCOPE
     if not path.exists() and not path.is_symlink():return ()
     hold=private_bytes(root/COVERAGE_HOLD)
-    data=json.loads(private_bytes(path))
+    return parse_scope(private_bytes(path),hold,now)
+
+def parse_scope(raw,hold,now):
+    data=json.loads(raw)
     if not isinstance(data,dict) or data.get("format")!=1 or data.get("reviewed") is not True:
         raise ValueError("Reviewed repair scope required")
     if data.get("hold_sha256")!=hashlib.sha256(hold).hexdigest():

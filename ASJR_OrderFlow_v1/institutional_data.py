@@ -12,7 +12,9 @@ def captured_tape(collector,symbol,limit=40):
         "SELECT ts,price,size,side FROM ticks WHERE symbol=? AND kind='trade' ORDER BY ts DESC,id DESC LIMIT ?",
         (key,limit)):
         if all(isinstance(v,(int,float)) and math.isfinite(v) for v in (ts,p,size)) and p>0 and size>0:
-            trades.append(dict(ts=ts,price=p,size=size,side=side if side in ("buy","sell") else "unknown"))
+            item=dict(ts=ts,price=p,size=size,side=side if side in ("buy","sell") else "unknown")
+            if (key,ts//60*60) in getattr(collector,"reviewed_repairs",{}):item["source"]="raw capture; minute replaced in chart"
+            trades.append(item)
     row=collector.db.execute("SELECT ts,received,bid,ask,bid_size,ask_size FROM ticks WHERE symbol=? AND kind='quote' ORDER BY ts DESC,id DESC LIMIT 1",(key,)).fetchone()
     quote=None
     fresh=False
