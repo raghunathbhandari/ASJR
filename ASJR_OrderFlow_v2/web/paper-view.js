@@ -48,7 +48,7 @@ const ASJRPaperView=(()=>{
    const body=by("paperRows"),data=[],armed=available();
    by("paperArm").disabled=!capability||busy||historyBusy||uncertain||!valid;
    by("clearPending").disabled=!armed||!!draft||!state?.can_clear;
-   by("okDraft").textContent=by("paperArm").checked?"OK · PAPER":"Test OK";
+   by("okDraft").textContent="OK";
    if(valid){
     for(const x of state.positions||[])data.push({cells:["Position",x.contract,x.side,Math.abs(x.quantity),x.entry,"Broker reported"],position:x});
     for(const x of state.orders||[])data.push({cells:[x.role,x.contract,x.side,x.quantity,x.price??x.kind,x.status],order:x});
@@ -71,6 +71,7 @@ const ASJRPaperView=(()=>{
   }
   function available(){return !!(capability&&by("paperArm").checked&&!busy&&!settingsBusy&&!historyBusy&&!uncertain&&Date.now()-received<=12000&&match(getMarket(),state));}
   function canOpen(){return available()&&!getStale()&&state.can_open&&!state.pending&&!state.uncertain;}
+  function openBlockReason(){const reason=!capability?"Paper execution disabled by server":!by("paperArm").checked?"Enable manual paper actions first":uncertain?"Broker outcome unresolved; reconcile in IBKR":getStale()?"Market data stale":"Fresh confirmed paper account or opening permission unavailable";return reason+" — no order sent. Draft retained.";}
   function acceptAccount(m){
    if(document.hidden||busy||!Number.isInteger(m.epoch)||!Number.isInteger(m.revision)||m.epoch<minEpoch||m.epoch<lastEpoch||m.symbol!==getMarket()?.symbol)return;
    capability=m.capability===true;
@@ -137,7 +138,7 @@ const ASJRPaperView=(()=>{
   function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();}
   document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
   window.addEventListener("pagehide",()=>invalidate());
-  return {update,invalidate,acceptAccount,submit,canOpen,lines,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
+  return {update,invalidate,acceptAccount,submit,canOpen,openBlockReason,lines,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
  }
  return {init,match,pnl,risk,amount:ASJRTradeAmounts};
 })();
