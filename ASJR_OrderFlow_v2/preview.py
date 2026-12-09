@@ -270,6 +270,10 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                 account.invalidate()
             return dict(result,account_epoch=account.epoch)
         except ValueError as exc:
+            rid=data.get('request_id') if isinstance(data,dict) else None
+            if getattr(app.state.visual,'preflight_not_sent',lambda _:False)(rid):
+                from fastapi.responses import JSONResponse
+                return JSONResponse({'detail':str(exc),'not_sent':True},status_code=409)
             raise HTTPException(409, str(exc))
         except Exception:
             LOG.exception('V2 manual paper request failed; inspect broker state')
