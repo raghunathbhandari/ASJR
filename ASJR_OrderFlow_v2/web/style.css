@@ -160,3 +160,9 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #tickerDialog .ticker-section .ticker-add-panel{margin-top:12px}
 #tickerDialog #secondaryTickerNote{display:block;font-size:11px;line-height:1.4;opacity:.75;margin-top:7px}
 #tickerDialog #secondaryTickerEntries .ticker-entry:has(>small:last-child){grid-template-columns:minmax(58px,1fr) minmax(100px,2fr)}
+
+/* Independent trading overlay: strokes and labels move together without chart rendering. */
+.working-order-line::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px dashed var(--order-color);pointer-events:none}
+.working-order-line button{position:relative;z-index:1}
+.draft-order-line[data-submitting=true]{--draft-line:var(--order-pending)}
+.draft-order-line[data-submitting=true]::before{pointer-events:none}
