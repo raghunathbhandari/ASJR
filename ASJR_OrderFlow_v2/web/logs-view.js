@@ -5,6 +5,7 @@ const ASJRLogs=(()=>{
  let activity=[],getSymbol=()=>"SYSTEM",timer=null;
  const logTabs=["trade","data","backfill","ibkr","server","health","application"];
  const serverLogs=Object.fromEntries(logTabs.filter(k=>k!=="trade"&&k!=="data").map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null,application:null}]));
+ let manualState=null,manualBusy=false,manualPolling=false;
  let activeLog="trade",logVersion=0,logController=null,dataRows=[],dataLog="",dataStatus="Not loaded";
  const ukLogTime=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
  function selectedLog(){
@@ -16,7 +17,7 @@ const ASJRLogs=(()=>{
   const out=by("activityLog"),text=selectedLog();
   if(out.textContent!==text){const follow=out.scrollHeight-out.scrollTop-out.clientHeight<24;out.textContent=text;if(follow)out.scrollTop=out.scrollHeight;}
   const isData=activeLog==="data";
-  by("dataCoverage").hidden=!isData;by("refreshDataLogs").hidden=!isData;by("clearActivity").disabled=isData;
+  by("dataCoverage").hidden=!isData;by("refreshDataLogs").hidden=!isData;by("manualCandleDownload").hidden=!isData;by("clearActivity").disabled=isData;
   if(isData){by("activityStatus").textContent=dataStatus;const body=by("dataCoverageRows");body.replaceChildren();for(const r of dataRows){const tr=document.createElement("tr");r.forEach((v,i)=>{const td=document.createElement("td");td.textContent=typeof v==="number"?ASJRChartCore.formatNumber(v):String(v);if((i===4||i===5)&&typeof v==="number")td.dataset.gaps=v>0?"yes":"no";tr.append(td);});body.append(tr);}return;}
   const s=activeLog==="trade"?null:serverLogs[activeLog];
   let status=s?s.status:"Browser trade history · records even when tab hidden";
@@ -30,6 +31,35 @@ const ASJRLogs=(()=>{
   if(activity.length>180)activity.shift();
   if(activeLog==="trade")renderLog();
  };
+ function renderManual(){
+  const s=manualState,b=by("manualCandleDownload");
+  b.disabled=manualBusy||!s?.available||s.state==="RUNNING";
+  b.textContent=s?.state==="RUNNING"?"Downloading 1m candles…":"Manual Data Downloader";
+  by("manualCandleStatus").textContent=s?"Manual downloader: "+s.state+(s.available?"":" · unavailable"):"Downloader status unavailable";
+  by("manualCandleLog").textContent=(s?.logs||[]).join("\n");
+ }
+ async function pollManual(){
+  if(!dialog.open||activeLog!=="data"||document.hidden||manualPolling||manualBusy)return;
+  manualPolling=true;
+  try{
+   const r=await fetch("/api/v2/manual-candles",{cache:"no-store"});
+   if(!r.ok)throw Error("HTTP "+r.status);
+   const next=await r.json(),wasRunning=manualState?.state==="RUNNING";
+   manualState=next;renderManual();
+   if(wasRunning&&next.state!=="RUNNING"&&dialog.open&&activeLog==="data")fetchLog(true);
+  }catch{manualState=null;renderManual();}
+  finally{manualPolling=false;}
+ }
+ async function startManual(){
+  if(manualBusy||manualPolling||!manualState?.available||manualState.state==="RUNNING")return;
+  manualBusy=true;renderManual();
+  try{
+   const r=await fetch("/api/v2/manual-candles",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+   const next=await r.json();if(!r.ok)throw Error(typeof next.detail==="string"?next.detail:"Request refused");
+   manualState=next;
+  }catch(e){manualState=null;by("manualCandleStatus").textContent=String(e);}
+  finally{manualBusy=false;renderManual();pollManual();}
+ }
  // Data coverage uses existing 1-minute snapshots only when explicitly requested.
  const etClock=new Intl.DateTimeFormat("en-GB",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
  const etParts=ms=>Object.fromEntries(etClock.formatToParts(ms).filter(p=>p.type!=="literal").map(p=>[p.type,p.value]));
@@ -85,7 +115,7 @@ const ASJRLogs=(()=>{
  }
  async function fetchLog(force=false){
   if(!dialog.open||activeLog==="trade"||document.hidden||logController)return;
-  if(activeLog==="data"){if(force===true)await fetchData();return;}
+  if(activeLog==="data"){pollManual();if(force===true)await fetchData();return;}
   const tab=activeLog,s=serverLogs[tab],token=logVersion,controller=new AbortController();
   logController=controller;
   try{
@@ -117,13 +147,14 @@ const ASJRLogs=(()=>{
  }
 
  function stop(){clearInterval(timer);timer=null;logVersion++;if(logController){logController.abort();logController=null;}by("refreshDataLogs").disabled=false;}
- function start(){stop();renderLog();fetchLog(true);timer=setInterval(fetchLog,5000);}
+ function start(){stop();renderLog();fetchLog(true);timer=setInterval(()=>{pollManual();fetchLog();},5000);}
  function init(symbol){getSymbol=symbol;by("openLogs").onclick=()=>{if(!dialog.open){dialog.showModal();start();}};by("closeLogs").onclick=()=>dialog.close();dialog.addEventListener("close",stop);
  document.querySelectorAll("[data-log-tab]").forEach(b=>{
   b.addEventListener("click",()=>chooseLog(b.dataset.logTab));
   b.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();const i=logTabs.indexOf(activeLog),next=e.key==="Home"?0:e.key==="End"?logTabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+logTabs.length)%logTabs.length;chooseLog(logTabs[next]);by("logTab-"+logTabs[next]).focus();});
  });
  by("refreshDataLogs").onclick=()=>fetchLog(true);
+ by("manualCandleDownload").onclick=startManual;
  by("clearActivity").onclick=()=>{if(activeLog==="data")return;if(activeLog==="trade"){activity=[];log("LOG","Cleared browser trade history");}else{serverLogs[activeLog].rows=[];renderLog();}};
  by("copyActivity").onclick=async()=>{try{await navigator.clipboard.writeText(selectedLog());}catch(e){by("activityStatus").textContent="Clipboard unavailable; select log text to copy";}};
  document.addEventListener("visibilitychange",()=>{if(document.hidden&&logController){logVersion++;logController.abort();logController=null;by("refreshDataLogs").disabled=false;}else if(!document.hidden&&dialog.open)fetchLog();});

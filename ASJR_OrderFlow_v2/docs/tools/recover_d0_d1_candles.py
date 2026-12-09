@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-off 7–8 Dec 2026 COHR/MNQ 1-min OHLCV repair, using existing V1 history lease.
+"""Manual D0/D-1 MES/MNQ/COHR 1-min OHLCV repair, using existing V1 history lease.
 No orders, ticks, new live subscriptions, deletes, or importer activation."""
 import asyncio
 import fcntl
@@ -8,15 +8,17 @@ import os
 import sqlite3
 import time
 from contextlib import closing
+from copy import copy
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from december_ohlcv import RUNTIME, HISTORY_LOCK, shared_fenced
 from futuresfeed import ranges
-from referencefill import ReferenceFill, schedule_sessions, smart_start, clock
+from referencefill import ReferenceFill, schedule_sessions, smart_start, clock, early_bounds
+from sessionlevels import trading_day
 from maintenance import active
 from resource_guard import GUARD
 
-DAYS=("2026-12-08","2026-12-07")
+SYMBOLS=("MES","MNQ","COHR")
 ET=ZoneInfo("America/New_York")
 UK=ZoneInfo("Europe/London")
 last_request=0.0
@@ -48,7 +50,7 @@ def valid_rows(bars,lo,hi):
     return rows
 
 def missing(db,symbol,key,lo,hi):
-    if symbol=="MNQ":
+    if symbol!="COHR":
         present={r[0] for r in db.execute("SELECT ts FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,lo,hi))}
     else:
         present={r[0] for r in db.execute("SELECT ts FROM reference_bars WHERE symbol=? AND ts>=? AND ts<? UNION SELECT ts FROM candle_backfill WHERE symbol=? AND ts>=? AND ts<?",(symbol,lo,hi,symbol,lo,hi))}
@@ -70,16 +72,21 @@ def report(db,symbol,key,day,lo,hi):
 
 async def download(ib,db,symbol,c,key,day,lo,hi,segment):
     if hi<=lo:return 0
-    # Explicitly retry the official window, even when a live-derived candle exists.
+    absent=missing(db,symbol,key,lo,hi)
+    if not absent:
+        say("COMPLETE",symbol,day,segment,"no missing candles")
+        return 0
+    # Fetch the bounded official window, but insert only initially absent minutes.
     say("REQUEST",symbol,day,segment,utc(lo).isoformat(),utc(hi).isoformat())
     bars=await paced(lambda:ib.reqHistoricalDataAsync(c,endDateTime=utc(hi),durationStr="1 D",
         barSizeSetting="1 min",whatToShow="TRADES",useRTH=False,formatDate=2,
         keepUpToDate=False,timeout=25))
     guard()
-    rows=valid_rows(bars,lo,hi)
+    needed=set(absent)&set(missing(db,symbol,key,lo,hi))
+    rows={t:v for t,v in valid_rows(bars,lo,hi).items() if t in needed}
     before=db.total_changes
     with db:
-        if symbol=="MNQ":
+        if symbol!="COHR":
             db.executemany("INSERT OR IGNORE INTO future_bars VALUES(?,?,?,?,?,?,?)",
                 [(key,t,*v[:5]) for t,v in rows.items()])
         else:
@@ -115,60 +122,72 @@ async def run():
             try:
                 await ib.connectAsync("127.0.0.1",4002,clientId=184,readonly=True,timeout=10)
                 cutoff=int(time.time())//60*60
-                for symbol in ("COHR","MNQ"):
+                for symbol in SYMBOLS:
                     try:
                         if symbol=="COHR":
                             target=Stock("COHR","SMART","USD")
                             key=symbol
                         else:
-                            info=db.execute("SELECT storage_key,expiry FROM future_contracts WHERE root='MNQ'").fetchone()
-                            if not info or not info[1].startswith("202612"):raise RuntimeError("December MNQ contract not registered")
+                            info=db.execute("SELECT storage_key,expiry FROM future_contracts WHERE root=?",(symbol,)).fetchone()
+                            if not info or not info[1] or len(info[1])<6:raise RuntimeError("Futures contract not registered")
                             key=info[0]
-                            target=Future("MNQ","202612","CME",currency="USD")
+                            target=Future(symbol,info[1],"CME",currency="USD")
                         cs=await paced(lambda:asyncio.wait_for(ib.qualifyContractsAsync(target),15))
                         if len(cs)!=1:raise RuntimeError("Contract qualification ambiguous")
                         c=cs[0]
                         if not c.conId or c.symbol!=symbol or c.currency!="USD":raise RuntimeError("Contract mismatch")
-                        if symbol=="MNQ" and (key!=f"FUT:MNQ:{c.conId}" or c.secType!="FUT"):
-                            raise RuntimeError("MNQ contract does not match stored contract")
+                        if symbol!="COHR" and (key!=f"FUT:{symbol}:{c.conId}" or c.secType!="FUT" or c.exchange!="CME"):
+                            raise RuntimeError("Futures contract does not match stored contract")
                         if symbol=="COHR" and (c.secType!="STK" or c.exchange!="SMART"):
                             raise RuntimeError("Unexpected COHR contract")
+                        today=trading_day(cutoff,symbol!="COHR")
                         sched=await paced(lambda:asyncio.wait_for(ib.reqHistoricalScheduleAsync(c,10,
-                            endDateTime=utc(clock("2026-12-08",17)),useRTH=symbol=="COHR"),25))
+                            endDateTime=utc(cutoff),useRTH=symbol=="COHR"),25))
+                        sessions=schedule_sessions(sched) if symbol=="COHR" else ranges(sched,cutoff,limit=10)
+                        prior=max((d for d,a,b in sessions if d<today),default=None)
+                        if not prior:
+                            say("UNVERIFIED",symbol,today,"No confirmed prior session")
+                            failures+=1
+                        days=(today,prior) if prior else (today,)
                         if symbol=="COHR":
-                            sessions=[s for s in schedule_sessions(sched) if s[0] in DAYS]
-                            if {d for d,a,b in sessions}==set(DAYS):
-                                # Correct the D-1 calendar mapping only with actual broker evidence.
-                                guard()
-                                ReferenceFill(db).record_calendar(symbol,DAYS[0],sched)
-                                say("CALENDAR","COHR","Broker confirms both trading dates")
-                            else:
-                                say("UNVERIFIED","COHR","Broker schedule does not confirm both dates; no calendar change")
-                                failures+=1
-                        else:
-                            sessions=[s for s in ranges(sched,cutoff,limit=10) if s[0] in DAYS]
-                        for day in DAYS:
+                            guard()
+                            ReferenceFill(db).record_calendar(symbol,today,sched)
+                        for day in days:
                             windows=[(a,b) for d,a,b in sessions if d==day]
-                            if not windows:
+                            segments=[]
+                            if symbol=="COHR":
+                                if day>="2026-12-07":
+                                    ea,eb=early_bounds(day)
+                                    segments.append(("early",ea,eb))
+                                if windows:
+                                    for a,b in windows:
+                                        segments.extend([("rth",a,b),("pre",smart_start(day),a),("post",b,clock(day,20))])
+                                elif day==today and cutoff<=clock(day,9,30):
+                                    # Before RTH the schedule can omit today's session. Try only the
+                                    # elapsed overnight window; no invented candles or calendar writes.
+                                    say("UNVERIFIED",symbol,day,"Current RTH schedule pending; overnight only")
+                                    segments.append(("pre",smart_start(day),clock(day,9,30)))
+                                else:
+                                    say("UNVERIFIED",symbol,day,"No confirmed broker session")
+                                    failures+=1
+                            elif windows:
+                                segments=[("CME",a,b) for a,b in windows]
+                            else:
                                 say("UNVERIFIED",symbol,day,"No confirmed broker session")
                                 failures+=1
-                                continue
-                            for a,b in windows:
-                                if symbol=="COHR":
-                                    segments=[("rth",a,b),("pre",smart_start(day),a),("post",b,clock(day,20))]
-                                else:
-                                    segments=[("CME",a,b)]
-                                for seg,lo,hi in segments:
-                                    hi=min(hi,cutoff)
-                                    if hi<=lo:continue
-                                    # Requests bounded to the confirmed two dates and closed minutes.
-                                    try:
-                                        await download(ib,db,symbol,c,key,day,lo,hi,seg)
-                                    except Exception as exc:
-                                        guard()
-                                        if not ib.isConnected():raise
-                                        say("FAILED",symbol,day,seg,type(exc).__name__,str(exc))
-                                        failures+=1
+                            for seg,lo,hi in segments:
+                                hi=min(hi,cutoff)
+                                if hi<=lo:continue
+                                try:
+                                    request_contract=copy(c) if seg=="early" else c
+                                    if seg=="early":request_contract.exchange="EARLY"
+                                    remaining=await download(ib,db,symbol,request_contract,key,day,lo,hi,seg)
+                                    if remaining:failures+=1
+                                except Exception as exc:
+                                    guard()
+                                    if not ib.isConnected():raise
+                                    say("FAILED",symbol,day,seg,type(exc).__name__,str(exc))
+                                    failures+=1
                     except Exception as exc:
                         guard()
                         if not ib.isConnected():raise
@@ -176,7 +195,7 @@ async def run():
                         failures+=1
             finally:
                 ib.disconnect()
-            say("FINISHED",f"failed_or_unverified_requests={failures}",
+            say("FINISHED",f"incomplete_or_failed_windows={failures}",
                 "Absent minutes may be no-trade minutes; check Data Logs after cache refresh.")
             return 1 if failures else 0
 

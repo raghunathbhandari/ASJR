@@ -19,6 +19,7 @@ import transaction_report
 from activity_events import ActivityEvents,TABS
 from diagnostics import runtime_checks,report as diagnostic_report
 from maintenance import schedule as maintenance_schedule
+from manual_candles import ManualCandles
 from recovery import resolve as resolve_issues,runtime_resolve
 import time
 
@@ -58,6 +59,7 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
     runtime_lock=asyncio.Lock()
     resolve_lock=asyncio.Lock()
     runtime_resolve_lock=asyncio.Lock()
+    manual_candles=ManualCandles(runtime,disabled=demo or shared_read_only)
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -86,6 +88,7 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
         try:
             yield
         finally:
+            await manual_candles.stop()
             maintenance_task.cancel()
             with suppress(asyncio.CancelledError):
                 await maintenance_task
@@ -131,6 +134,21 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
             return captured_tape(request.app.state.collector,symbol)
         except ValueError as exc:
             raise HTTPException(400,str(exc))
+
+    @app.get("/api/v2/manual-candles")
+    async def manual_candles_status():
+        return manual_candles.status()
+
+    @app.post("/api/v2/manual-candles")
+    async def manual_candles_start(request:Request):
+        require_browser_json(request,https_host)
+        try:
+            if await request.json()!={}:raise ValueError("No parameters accepted")
+            if not (Path(runtime)/"enable_mckv2_preview").is_file():raise ValueError("V2 preview disabled")
+            manual_candles.start(request.app.state.collector)
+        except ValueError as exc:
+            raise HTTPException(409,str(exc))
+        return manual_candles.status()
 
     @app.get("/api/state")
     async def state(request:Request,symbol:str="",minutes:int=5,view:str="v1"):
