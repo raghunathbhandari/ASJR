@@ -4,6 +4,7 @@ const ASJROrderHandles=(()=>{
  const formatPrice=n=>Number.isFinite(n)?priceNumbers.format(n):'—';
  const count=n=>Number.isFinite(n)?n.toLocaleString('en-GB',{maximumFractionDigits:2,useGrouping:true}):'—';
  function snap(price,step,tiers=[]){if(!Number.isFinite(price)||!Number.isFinite(step)||step<=0||price<=0||price>=1e7)return null;const valid=Array.isArray(tiers)&&tiers.length&&tiers.every(t=>Number.isFinite(t.edge)&&Number.isFinite(t.step)&&t.step>0);if(!valid){const v=Number((Math.round(price/step)*step).toFixed(8));return v>0&&v<1e7?v:null;}let best=null;for(let i=0;i<tiers.length;i++){const t=tiers[i],upper=tiers[i+1]?.edge??1e7;if(price<t.edge&&i>0&&price<tiers[i-1].edge)continue;const candidate=Number((t.edge+Math.max(0,Math.round((price-t.edge)/t.step))*t.step).toFixed(8));if(candidate>=t.edge&&candidate<upper&&candidate>0&&candidate<1e7&&(best===null||Math.abs(price-candidate)<Math.abs(price-best)))best=candidate;}return best;}
+ function orderLabel(row){return row.role==="POSITION"?(row.side||"")+" POSITION":row.role==="ENTRY"?(row.side||"")+" "+(row.kind==="LMT"?"LIMIT":row.kind==="MKT"?"MARKET":"ENTRY"):row.role;}
  function same(a,b){return !!a&&!!b&&a.key===b.key&&a.conId===b.conId&&a.price===b.price&&a.quantity===b.quantity&&a.role===b.role&&a.symbol===b.symbol;}
  function create(layer,adapter,onDrag){
   const nodes=new Map();let scale=null,drag=null,raised=null;
@@ -33,7 +34,7 @@ const ASJROrderHandles=(()=>{
     }
     node.row=row;node.line.dataset.role=row.role;node.line.dataset.pending=String(["PendingSubmit","ApiPending","PendingCancel"].includes(row.status));node.line.style.zIndex=(drag?.row.key||raised)===row.key?"100":"1";node.line.dataset.pnl=row.pnlValue>0?'positive':row.pnlValue<0?'negative':'flat';const y=scale?.y(row.price);
     node.line.style.display=Number.isFinite(y)&&y>=5&&y<=scale.floor-5?"flex":"none";
-    if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=row.role+" "+count(row.remaining??row.quantity)+" · "+formatPrice(row.price)+(row.amount?" | "+row.amount:"")+(node.line.dataset.pending==="true"?" · PENDING":"");}
+    if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=orderLabel(row).trim()+" "+count(row.remaining??row.quantity)+" · "+formatPrice(row.price)+(row.amount?" | "+row.amount:"")+(node.line.dataset.pending==="true"?" · PENDING":"");}
     const crowded=rows.some(other=>other.key!==row.key&&Number.isFinite(scale?.y(other.price))&&Math.abs(scale.y(other.price)-y)<24);
     node.line.style.justifyContent=crowded?(row.role==="TP"?"flex-start":row.role==="SL"?"flex-end":"center"):"center";node.line.style.width=Math.max(0,scale?.axis||0)+"px";node.handle.disabled=!row.editable;node.remove.hidden=!row.removable;node.remove.disabled=!!drag;node.remove.setAttribute("aria-label",row.role==="POSITION"?"Close position":"Cancel "+row.role);
    }
@@ -94,6 +95,6 @@ const ASJROrderHandles=(()=>{
   }
   return {paint,cancel};
  }
- return {create,createDraft,snap,same};
+ return {create,createDraft,snap,same,orderLabel};
 })();
 if(typeof module!=="undefined")module.exports=ASJROrderHandles;
