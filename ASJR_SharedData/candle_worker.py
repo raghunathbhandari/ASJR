@@ -124,6 +124,7 @@ class CandleWorker:
         self.dropped=0
         self.invalid=0
         self.stored=0
+        self.accept_updates=True
 
     def apply_registry(self,registry):
         if not isinstance(registry,Registry):raise ValueError("Validated registry required")
@@ -183,7 +184,7 @@ class CandleWorker:
 
     def _update(self,key,bars,has_new):
         entry=self.active.get(key)
-        if entry is None or entry[0] is not bars or key not in self.desired:return
+        if not self.accept_updates or entry is None or entry[0] is not bars or key not in self.desired:return
         if getattr(bars,"contract",None) is not None and bars.contract.conId!=key:
             self.errors[key]="CONTRACT MISMATCH";return
         if not bars:return
@@ -196,8 +197,6 @@ class CandleWorker:
             closed=self._valid(bars[-2])
             if closed and closed.ts<b.ts and closed.ts+60<=self.clock():
                 self._enqueue(key,closed,"stream")
-        if previous and previous.ts<b.ts and previous.ts+60<=self.clock():
-            self._enqueue(key,previous,"stream")
         self.developing[key]=b
         self.updated[key]=self.clock()
         if self.errors.get(key) not in ("CONTRACT MISMATCH","QUEUE FULL; recovery required"):
@@ -256,7 +255,7 @@ class CandleWorker:
                 bars=await ib.reqHistoricalDataAsync(contract,endDateTime="",durationStr="1 D",
                     barSizeSetting="1 min",whatToShow="TRADES",useRTH=False,
                     formatDate=2,keepUpToDate=True,timeout=25)
-                if epoch!=self.epoch or self.desired.get(key)!=meta or not ib.isConnected():
+                if epoch!=self.epoch or not self.accept_updates or self.desired.get(key)!=meta or not ib.isConnected():
                     if ib.isConnected():ib.cancelHistoricalData(bars)
                     return False
                 if getattr(bars,"contract",None) is not None and bars.contract.conId!=key:

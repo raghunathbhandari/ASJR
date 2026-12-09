@@ -19,6 +19,8 @@ from .maintenance import active as maintenance_active
 from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
 from .health import PORT_HOLD, COVERAGE_HOLD, latch_port, latch_coverage, publish, heartbeat
 from .reviewed_repair import load_reviewed,restore_rows,annotate
+from .ticker_registry import RegistryStore
+from .multi_ticker_import import MultiTickerImport
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -68,6 +70,22 @@ class Collector:
         self.limit = int(os.getenv("OF_ACTIVE_LIMIT","2"))
         if not 1 <= self.limit <= 2:
             raise ValueError("OF_ACTIVE_LIMIT must be 1 or 2 for V1")
+        self.multi=None
+        registry_store=RegistryStore(self.runtime)
+        # Private explicit registry opt-in inside the already fenced shared candidate.
+        # No automatic creation/migration or change to the legacy V1 importer.
+        if not demo and os.path.lexists(registry_store.path):
+            try:
+                registry=registry_store.load()
+                if self.gapfill is None or len(registry.desired_ticks())>self.limit:
+                    raise ValueError("Shared history and verified primary capacity required")
+                self.multi=MultiTickerImport(self,registry)
+                self.enabled,self.futures=self.multi.primary_settings()
+                self.watchlist=list(self.enabled)
+                self.selected=next(iter(registry.desired_ticks()),self.watchlist[0])
+            except BaseException:
+                self.db.close()
+                raise
         self.bin_cents = int(os.getenv("OF_BIN_CENTS","10"))
         self.big_size = float(os.getenv("OF_BIG_SHARES","500"))
         if self.bin_cents <= 0 or not math.isfinite(self.big_size) or self.big_size <= 0:
@@ -148,14 +166,22 @@ class Collector:
         return self.flows[s]
 
     def desired(self):
+        if self.multi is not None:return list(self.multi.registry.desired_ticks())
         ordered=[self.selected]+[s for s in self.watchlist if s!=self.selected]
         return [s for s in ordered if self.enabled.get(s,False)][:self.limit]
 
     def watchlist_state(self):
-        return dict(watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),selected=self.selected,
+        state=dict(watchlist=self.watchlist,enabled=self.enabled.copy(),futures=self.futures.copy(),selected=self.selected,
                     desired=self.desired(),active=list(self.active),limit=self.limit)
+        if self.multi is not None:
+            state["multi_ticker"]=self.multi.registry.to_dict()
+            state["candle_health"]=self.multi.metrics()
+        return state
 
     def reload(self):
+        if self.multi is not None:
+            self.multi.reload()
+            return
         try:
             settings,types=read_watchlist_settings(self.path,True)
             if settings!=self.enabled or types!=self.futures:
@@ -194,6 +220,7 @@ class Collector:
         self.watch_error=""
 
     def save_watchlist(self,settings,types=None):
+        if self.multi is not None:raise ValueError("Use reviewed multi-ticker registry; legacy changes disabled")
         types=self.futures if types is None else types
         tmp=None
         try:
@@ -354,6 +381,9 @@ class Collector:
 
     def on_error(self,req_id,code,msg,contract):
         LOG.warning("IBKR %s req=%s %s",code,req_id,msg)
+        if self.multi is not None:
+            if code in (1100,1101,1102,1300,10197):self.multi.connectivity(code)
+            if self.multi.broker_error(req_id,code,msg,contract):return
         if code in (2107,2108):
             return  # Normal inactive farm notifications.
         if code in (1100,1101,1102,1300):
@@ -552,6 +582,7 @@ class Collector:
                     self.connection_error=''
                 LOG.info("Collector socket connected")
                 self.ib.reqMarketDataType(1)
+                if self.multi is not None:self.multi.connected()
                 if self.gapfill:
                     gap_task=asyncio.create_task(self.gapfill.run(self))
                     self.gap_task=gap_task
@@ -564,6 +595,8 @@ class Collector:
                         await self.reconcile()
                     if self.state=='CONNECTED' and any(self.last_trade.values()):self.reconnect_attempts=0
                     self.db.commit()
+                    if self.multi is not None and self.state=="CONNECTED" and not maintenance_active():
+                        self.multi.maintenance()
                     await asyncio.sleep(.5)
                 self.mark_capture_gap("socket_interrupted")
                 if not self.port_blocked:self.state="DISCONNECTED"
@@ -590,6 +623,11 @@ class Collector:
                 if self.ib and self.ib.isConnected():
                     self.ib.disconnect()
                 self.db.commit()
+                if self.multi is not None:
+                    self.multi.disconnected()
+                    # Flush already accepted closed bars; never flush a developing bar.
+                    while self.multi.worker.pending:
+                        self.multi.worker.flush()
             self._writer_check()
             self.reconnect_attempts=min(5,self.reconnect_attempts+1)
             await asyncio.sleep(min(300,20*2**(self.reconnect_attempts-1)))

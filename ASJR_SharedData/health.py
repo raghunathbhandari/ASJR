@@ -28,6 +28,7 @@ EVIDENCE={
     "Unclean live persistence; coverage unverified","Importer not connected",
     "Historical request failure","Importer stopped unexpectedly",
     "Interrupted capture; coverage review required",
+    "Secondary candle persistence fault","Secondary candle import degraded",
 }
 
 def atomic_json(path,data):
@@ -117,6 +118,13 @@ def snapshot(owner,stopped=False,now=None):
         status,evidence="PASS","Importer ready"
     else:
         status,evidence="WARN","Importer idle or paused"
+    multi=getattr(owner,"multi",None)
+    candle=multi.metrics() if multi is not None else {}
+    if status not in ("FAIL","SKIP") and candle.get("write_fault"):
+        status,evidence="FAIL","Secondary candle persistence fault"
+    elif status=="PASS" and any(candle.get(k) for k in ("registry_error","calendar_pending","stale_open","errors","recovery_windows")):
+        status,evidence="WARN","Secondary candle import degraded"
+    safe_candle={k:candle[k] for k in ("configured","active","pending_rows","recovery_windows","dropped","invalid","stored","write_fault","calendar_pending","stale_open","errors","registry_error") if type(candle.get(k)) in (int,bool)}
     # Explicit fixed fields only; no symbols, prices, account, raw exception text.
     fields=("accepted","committed","rejected","pending","capacity","oldest_ms","last_commit","last_commit_ms","persistence_p95_ms")
     safe={k:writer[k] for k in fields if type(writer.get(k)) in (int,float) and math.isfinite(writer[k])}
@@ -126,7 +134,7 @@ def snapshot(owner,stopped=False,now=None):
     safe_processing={k:processing[k] for k in fields if type(processing.get(k)) in (int,float) and math.isfinite(processing[k])}
     wake=getattr(owner,"health_wake_lag_ms",None)
     if type(wake) in (int,float) and math.isfinite(wake):safe_processing["health_wake_lag_ms"]=wake
-    return dict(format=1,ts=now,status=status,evidence=evidence,writer=safe,history=safe_history,history_processing=safe_processing)
+    return dict(format=1,ts=now,status=status,evidence=evidence,writer=safe,history=safe_history,history_processing=safe_processing,candle=safe_candle)
 
 def publish(owner,stopped=False):
     atomic_json(owner.runtime/HEALTH,snapshot(owner,stopped))

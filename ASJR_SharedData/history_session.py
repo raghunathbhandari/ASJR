@@ -135,7 +135,7 @@ class HistorySession:
             self.close()
             raise
 
-    async def _request(self,name,args,kwargs,weight=1):
+    async def _request(self,name,args,kwargs,weight=1,external=None):
         if self.busy or self.blocked() or self.upstream_lost or not self.allowed() or self.delay(weight)>0 or self.ib is None or not self.ib.isConnected():
             raise HistoryDeferred("Historical request deferred")
         self._save_pacing()
@@ -146,7 +146,7 @@ class HistorySession:
         self.calls+=1
         epoch=self.epoch
         try:
-            result=await getattr(self.ib,name)(*args,**kwargs)
+            result=await external() if external is not None else await getattr(self.ib,name)(*args,**kwargs)
             if epoch!=self.epoch or self.upstream_lost or self.blocked():
                 self.close()
                 raise ConnectionError('Historical response invalidated by connectivity event')
@@ -169,6 +169,10 @@ class HistorySession:
         finally:
             self.busy=False
             self.last_use=self.clock()
+
+    async def external_request(self,operation):
+        """Live client's initial historical stream consumes the same lease/pacing budget."""
+        return await self._request("external",(),{},1,external=operation)
 
     async def reqHistoricalTicksAsync(self,*args,**kwargs):
         kind=kwargs.get("whatToShow",args[4] if len(args)>4 else None)

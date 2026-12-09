@@ -314,6 +314,7 @@ class GapFill:
     async def _run_history(self,collector,session):
         from .maintenance import active as maintenance_active
         from .resource_guard import GUARD
+        prefer_secondary=True
         while True:
             if collector.state!='CONNECTED' or maintenance_active() or GUARD.sample():
                 session.close()
@@ -323,6 +324,24 @@ class GapFill:
             if self.live_pressure(collector) or session.delay()>0:
                 await asyncio.sleep(1)
                 continue
+            multi=getattr(collector,"multi",None)
+            if multi is not None and multi.pacing_pending:
+                session.next_due=max(session.next_due,session.clock()+600)
+                multi.pacing_pending=False
+                continue
+            # Fair alternation when both groups have work; one scheduler and
+            # one durable request budget. No independent history task.
+            if multi is not None and prefer_secondary:
+                self.running_task=asyncio.create_task(multi.step(session))
+                try:
+                    outcome=await asyncio.gather(self.running_task,return_exceptions=True)
+                    if isinstance(outcome[0],Exception):raise outcome[0]
+                    if outcome[0] is True:
+                        prefer_secondary=False
+                        await asyncio.sleep(1)
+                        continue
+                finally:self.running_task=None
+            prefer_secondary=True
             started=time.perf_counter()
             try:
                 try:work=self.next_work(collector)
@@ -334,7 +353,8 @@ class GapFill:
                 await asyncio.sleep(1)
                 continue
             if work is None:
-                await asyncio.sleep(5)
+                # Next iteration may service secondary even when primary is idle.
+                await asyncio.sleep(1 if multi is not None else 5)
                 continue
             symbol,contract,flow,is_future,future_key,kind,payload=work
             async def recover_one():

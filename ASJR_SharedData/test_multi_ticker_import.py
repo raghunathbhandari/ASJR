@@ -1,0 +1,74 @@
+"""Offline integration tests, no IBKR socket."""
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from datetime import datetime, timezone
+from .multi_ticker_import import MultiTickerImport,session_plan
+from .ticker_registry import Registry, RegistryStore, QualifiedStock
+from .referencefill import clock
+from .history_session import HistorySession,HistoryDeferred
+from .test_history_session import Fake
+from .collector import Collector
+
+class MultiTests(unittest.IsolatedAsyncioTestCase):
+    def test_calendar_holiday_and_cutoff(self):
+        now=clock("2026-12-09",10)
+        sessions=[("2026-12-07",clock("2026-12-07",4),clock("2026-12-07",20)),
+                  ("2026-12-09",clock("2026-12-09",4),clock("2026-12-09",20))]
+        plan=session_plan(101,sessions,now)
+        self.assertEqual(plan["previous"],"2026-12-07")
+        self.assertTrue(plan["open"])
+        self.assertEqual(plan["windows"][-1].stop,now)
+        holiday=session_plan(101,sessions[:1],now)
+        self.assertFalse(holiday["current_known"])
+        self.assertFalse(holiday["open"])
+
+    async def test_external_initial_request_uses_same_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t=[1000.]
+            s=HistorySession(tmp,Fake,clock=lambda:t[0])
+            try:
+                self.assertTrue(await s.ensure())
+                async def start():return "started"
+                self.assertEqual(await s.external_request(start),"started")
+                self.assertEqual(s.calls,1)
+                with self.assertRaises(HistoryDeferred):await s.reqHistoricalDataAsync()
+                t[0]+=25
+                self.assertEqual(await s.reqHistoricalDataAsync(),[2])
+            finally:s.close()
+
+    def test_registry_opt_in_and_chart_selection_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);runtime=root/"runtime";runtime.mkdir()
+            watch=root/"watch.csv";watch.write_text("ticker,enabled,futures\\nMES,1,1\\nCOHR,1,0\\nMNQ,0,1\\n".replace("\\n","\n"))
+            r=Registry.defaults().add_secondary(QualifiedStock("NVDA",101,"NASDAQ","0.01"))
+            store=RegistryStore(runtime);store.initialize(r)
+            owner=Collector(watch,runtime)
+            try:
+                self.assertEqual(owner.desired(),["MES","COHR"])
+                owner.select("MNQ")
+                self.assertEqual(owner.desired(),["MES","COHR"])
+                self.assertEqual(list(owner.multi.worker.desired),[101])
+                with self.assertRaises(ValueError):owner.set_enabled("COHR",False)
+                store.update(0,lambda x:x.set_primary("COHR",False).set_primary("MNQ",True))
+                owner.multi.reload()
+                self.assertEqual(owner.desired(),["MES","MNQ"])
+                self.assertEqual(list(owner.multi.worker.desired),[101])
+            finally:owner.close()
+
+    def test_connectivity_clears_freshness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                o=SimpleNamespace(runtime=Path(tmp),db=db,reconnect_required=False,port_blocked=False,ib=None)
+                m=MultiTickerImport(o,Registry.defaults())
+                m.worker.updated[101]=123
+                m.connectivity(1100)
+                self.assertFalse(m.worker.updated)
+                self.assertFalse(m.worker.accept_updates)
+                m.connectivity(1102)
+                self.assertTrue(m.worker.accept_updates)
+                self.assertFalse(m.worker.updated)
+            finally:db.close()
