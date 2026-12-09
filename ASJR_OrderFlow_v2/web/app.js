@@ -39,7 +39,7 @@ function reconnectFrames(){
 }
 function panelsForFrame(tf){return chartIds.filter(id=>panelTf[id]===tf);}
 function status(text){if($('status').textContent!==text){$('status').textContent=text;ASJRLogs.log('FEED',text);}}
-function restartFeed(){for(const b of $('watchRows').querySelectorAll('.watch-row'))b.disabled=true;historyPending=false;stale=true;state=null;frameStates.clear();frameWaiting.clear();lastVWAPState=null;vwapPoints=[];resetSelection();workspaceTools?.refreshReview();paperView?.invalidate();$('ticker').disabled=true;$('buyDraft').disabled=$('sellDraft').disabled=$('okDraft').disabled=true;for(const id of chartIds){panels[id]?.clear();$(id+'Tf').textContent=tfName(panelTf[id])+' · waiting';candleReadout(id,[]);$(id+'Readout').querySelector('.bar-info').textContent='Waiting for data';}rows('quoteRows',[]);rows('tape',[]);$('quoteState').textContent='Waiting';$('coverage').textContent='Waiting for matching market data';$('instrument').textContent='Awaiting feed';$('lastPrice').textContent='Last —';clearTimeout(timer);const previous=ws;ws=null;previous?.close();delay=1000;connect();}
+function restartFeed(){for(const b of $('watchRows').querySelectorAll('.watch-row'))b.disabled=true;historyPending=false;stale=true;state=null;frameStates.clear();frameWaiting.clear();lastVWAPState=null;vwapPoints=[];resetSelection();workspaceTools?.refreshReview();paperView?.invalidate();$('ticker').disabled=true;$('buyDraft').disabled=$('sellDraft').disabled=$('okDraft').disabled=true;for(const id of chartIds){$(id+'Tf').textContent=tfName(panelTf[id])+' · waiting';candleReadout(id,[]);$(id+'Readout').querySelector('.bar-info').textContent='Waiting for data';}rows('quoteRows',[]);rows('tape',[]);$('quoteState').textContent='Waiting';$('coverage').textContent='Waiting for matching market data';$('instrument').textContent='Awaiting feed';$('lastPrice').textContent='Last —';clearTimeout(timer);const previous=ws;ws=null;previous?.close();delay=1000;connect();}
 function historyButtons(){const states=chartIds.map(panelState).filter(Boolean),known=states.filter(s=>Number.isInteger(s.history_total));const more=known.some(s=>s.history_shown<s.history_total&&!s.history_byte_limited);$('loadHistory').disabled=historyPending||!more||historyLimit>=10000||!!draft||!!paperView?.busy;$('resetHistory').disabled=historyPending||historyLimit===500||!!draft||!!paperView?.busy;$('historyWindow').textContent=known.length?known.map(s=>tfName(s.timeframe)+': '+count(s.history_shown)+'/'+count(s.history_total)+(s.history_byte_limited?' (byte limit)':'')).filter((v,i,a)=>a.indexOf(v)===i).join(' · '):'Waiting for chart history';}
 function changeHistory(value){if(selecting||draft||paperView?.busy||historyPending)return;const next=Math.max(500,Math.min(10000,value));if(next===historyLimit)return;
  // Growing or shrinking the shared history window must not blank the charts.
@@ -48,21 +48,22 @@ function changeHistory(value){if(selecting||draft||paperView?.busy||historyPendi
 }
 function requestOlder(id){const s=panelState(id);if(!s||frameWaiting.has(panelTf[id])||s.history_byte_limited||!Number.isInteger(s.history_total)||s.history_shown>=s.history_total||historyLimit>=10000)return;changeHistory(historyLimit+500);}
 $('loadHistory').onclick=()=>changeHistory(historyLimit+500);$('resetHistory').onclick=()=>changeHistory(500);
-function changeFrames(ids,m){if(!timeframes.includes(m)||ids.every(id=>panelTf[id]===m)){tfButtons();return;}if(selecting||paperView?.busy){tfButtons();$('draftStatus').textContent='Finish current action before changing timeframe.';return;}const changed=ids.filter(id=>panelTf[id]!==m),mainChanged=changed.includes('footprint');
+function changeFrames(ids,m){if(!timeframes.includes(m)||ids.every(id=>panelTf[id]===m)){tfButtons();return;}if(selecting||historyPending||paperView?.busy){tfButtons();$('draftStatus').textContent='Finish current action before changing timeframe.';return;}const changed=ids.filter(id=>panelTf[id]!==m),mainChanged=changed.includes('footprint');
  if(mainChanged&&draft&&!confirm('Discard the unsent local draft?')){tfButtons();return;}
  if(mainChanged&&draft)discardDraft('Timeframe changed.');
- const before=requestedFrames().sort((a,b)=>a-b).join(',');
+ const previousFrames=requestedFrames(),before=[...previousFrames].sort((a,b)=>a-b).join(',');
  for(const id of changed){panelTf[id]=m;save('tf.'+id,String(m));delete picked[id];}
  // Existing frames remain available. Only a newly requested timeframe waits.
  const cached=frameStates.get(m);
- if(!sameInstrument(cached,state))frameWaiting.add(m);
+ if(!previousFrames.includes(m)||!sameInstrument(cached,state))frameWaiting.add(m);
  if(mainChanged){if(sameInstrument(cached,state))state=cached;stale=!sameInstrument(cached,state)||frameWaiting.has(m)||!ASJRChartCore.mark(cached||{})?.fresh;}
  for(const id of changed){syncPanelMode(id);if(!panelState(id))panels[id]?.clear();}
  tfButtons();dirty(changed,mainChanged);
- if(before!==requestedFrames().sort((a,b)=>a-b).join(','))reconnectFrames();}
+ const wanted=requestedFrames();for(const tf of [...frameStates.keys()])if(!wanted.includes(tf)){frameStates.delete(tf);frameWaiting.delete(tf);}
+ if(before!==[...wanted].sort((a,b)=>a-b).join(','))reconnectFrames();}
 for(const b of document.querySelectorAll('[data-tf]'))b.onclick=()=>changeFrames(chartIds,Number(b.dataset.tf));
 for(const e of document.querySelectorAll('[data-panel-tf]'))e.onchange=()=>changeFrames([e.dataset.panelTf],Number(e.value));
-async function selectTicker(symbol){if(paperView?.busy||selecting||!state||!symbol||symbol===state.symbol){if(state&&!selecting)$('ticker').value=state.symbol;return;}const previous=state.symbol;if(draft&&!confirm('Discard the unsent local draft?')){$('ticker').value=previous;return;}selecting=true;$('ticker').disabled=true;stale=true;dirty();status('Selecting '+symbol+'…');try{const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);try{const response=await fetch('/api/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol}),signal:controller.signal});if(!response.ok||(await response.json()).selected!==symbol)throw Error('Selection not confirmed');}finally{clearTimeout(timeout);}discardDraft('Ticker changed.');awaitingTicker=symbol;awaitingSince=Date.now();restartFeed();}catch{discardDraft('Ticker selection not confirmed.');awaitingTicker=null;restartFeed();status('Selection uncertain — checking current ticker');}finally{selecting=false;if(state)$('ticker').disabled=false;}}
+async function selectTicker(symbol){if(paperView?.busy||selecting||!state||!symbol||symbol===state.symbol){if(state&&!selecting)$('ticker').value=state.symbol;return;}const previous=state.symbol;if(draft&&!confirm('Discard the unsent local draft?')){$('ticker').value=previous;return;}selecting=true;$('ticker').disabled=true;stale=true;renderTrading();status('Selecting '+symbol+'…');try{const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);try{const response=await fetch('/api/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol}),signal:controller.signal});if(!response.ok||(await response.json()).selected!==symbol)throw Error('Selection not confirmed');}finally{clearTimeout(timeout);}discardDraft('Ticker changed.');awaitingTicker=symbol;awaitingSince=Date.now();restartFeed();}catch{discardDraft('Ticker selection not confirmed.');awaitingTicker=null;restartFeed();status('Selection uncertain — checking current ticker');}finally{selecting=false;if(state)$('ticker').disabled=false;}}
 $('ticker').onchange=()=>selectTicker($('ticker').value);
 function theme(){document.body.dataset.theme=$('theme').value;const colors=ASJRChartCore.paletteFor($('theme').value,$('scheme').value),p=colors.pos,n=colors.neg;for(const panel of Object.values(panels))panel.setPalette($('theme').value,$('scheme').value);document.body.style.setProperty('--pos',p);document.body.style.setProperty('--neg',n);for(const [name,value] of Object.entries({'--dom-bid':colors.posBar,'--dom-bid-text':colors.stripPosText,'--dom-ask':colors.negBar,'--dom-ask-text':colors.stripNegText}))document.body.style.setProperty(name,value);save('theme',$('theme').value);save('scheme',$('scheme').value);if(state)renderTrading();}
 $('theme').value=get('theme','dark');if(!$('theme').value)$('theme').value='dark';$('scheme').value=get('scheme','monk');if(!$('scheme').value)$('scheme').value='monk';$('theme').onchange=$('scheme').onchange=theme;theme();
@@ -125,7 +126,7 @@ function renderTrading(){
  renderOrderLayers();
 }
 function renderPanelHeader(id){
- const s=panelState(id),unfresh=panelStale(id);$(id+'Tf').textContent=tfName(panelTf[id])+(id==='vwap'?(panelTf[id]>=1440?' · VWAP unavailable':(state?.data_mode==='candles'?' · OHLCV estimate':' · captured-session estimate')):'')+(!s?' · waiting':unfresh?' · stale':'');
+ const s=panelState(id),unfresh=panelStale(id);panels[id]?.setTransportStale(unfresh);$(id+'Tf').textContent=tfName(panelTf[id])+(id==='vwap'?(panelTf[id]>=1440?' · VWAP unavailable':(state?.data_mode==='candles'?' · OHLCV estimate':' · captured-session estimate')):'')+(!s?' · waiting':unfresh?' · stale':'');
 }
 function renderPanel(id){
  const s=panelState(id),unfresh=panelStale(id);renderPanelHeader(id);
@@ -229,7 +230,7 @@ function connect(){
    sequences.set(tf,next);
    if(selecting)return;
    if(awaitingTicker&&next.data.symbol!==awaitingTicker&&Date.now()-awaitingSince<15000){status('Waiting for selected ticker…');return;}
-   const old=frameStates.get(tf),wasWaiting=frameWaiting.has(tf);
+   const wasWaiting=frameWaiting.has(tf),wasHistoryPending=historyPending;
    frameStates.set(tf,next.data);frameWaiting.delete(tf);if(historyPending&&!frames.some(m=>frameWaiting.has(m)))historyPending=false;
    let identityChanged=false;
    if(tf===panelTf.footprint){
@@ -238,11 +239,14 @@ function connect(){
     state=next.data;stale=!ASJRChartCore.mark(state)?.fresh;delay=1000;
     status(stale?'Data stale / waiting'+(state.source_error_code?' · IBKR '+state.source_error_code:''):'Receiving');
    }
-   dirty(identityChanged?chartIds:panelsForFrame(tf),tf===panelTf.footprint||identityChanged);
+   // Watchlist/account-adjacent-only patches must not redraw chart graphics.
+   const metaOnly=m.type==='patch'&&!m.bars&&!wasWaiting&&
+    [...Object.keys(m.set||{}),...(m.remove||[])].every(k=>['watch_rows','multi_ticker','candle_health','trade_ready'].includes(k));
+   dirty(identityChanged?chartIds:metaOnly?[]:panelsForFrame(tf),tf===panelTf.footprint||identityChanged||wasHistoryPending!==historyPending);
   }else if(m.type==='waiting'){
    frameWaiting.add(tf);
    if(tf===panelTf.footprint){stale=true;status('API waiting — retrying');}
-   for(const id of panelsForFrame(tf))renderPanelHeader(id);if(tf===panelTf.footprint)renderWorkspace();historyButtons();
+   for(const id of panelsForFrame(tf))renderPanelHeader(id);if(tf===panelTf.footprint&&state)renderWorkspace();historyButtons();
   }else if(m.type==='heartbeat'){
    if(sequences.get(tf)?.revision!==m.revision)throw Error('Heartbeat mismatch');
   }else throw Error('Invalid stream message');
