@@ -1,0 +1,134 @@
+"""Routine release of an already activated, verified shared PAPER runtime.
+
+No repeat registry migration, no order submission, no LIVE activation.
+One minute owner handover; the existing durable historical request ledger
+remains authoritative and is never reset. A fault leaves evidence intact.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import time
+
+from .activate_secondary_pilot import (
+    ROOT, RUNTIME, PAPER, WATCH, HISTORY, require, evidence, probe_chart,
+    paper_verified, check_health, stopped, history_lease, backup_runtime,
+)
+from .secondary_activation_check import api
+from .startup import owner_lease, select, REQUIRED, APPROVAL
+from .health import ENABLE, UNCLEAN, PORT_HOLD, COVERAGE_HOLD, atomic_json
+from .history_session import pacing_deadline
+from .ticker_registry import Registry, RegistryStore
+
+OWNER_COOLDOWN=60
+HARD_HOLDS=(PORT_HOLD,COVERAGE_HOLD,"shared_import_recovery_approval.json",
+            "secondary_candle_persistence_hold.json")
+
+def installed_approval():
+    p=RUNTIME/APPROVAL
+    require(p.is_file() and not p.is_symlink() and not p.stat().st_mode&0o077,
+            "Existing private shared PAPER approval required")
+    with p.open() as stream:raw=stream.read(16385)
+    require(len(raw)<=16384,"Invalid installed approval")
+    d=json.loads(raw)
+    require(isinstance(d,dict) and d.get("mode")=="PAPER" and
+            all(d.get(k) is True for k in REQUIRED) and
+            re.fullmatch(r"[0-9a-f]{40}",d.get("commit","")) is not None,
+            "Existing shared PAPER installation not verified")
+    for name in (ENABLE,PAPER,WATCH,HISTORY,"ticks.sqlite","multi_ticker_registry.json"):
+        p=RUNTIME/name
+        require(p.is_file() and not p.is_symlink(),"Missing or invalid runtime file: "+name)
+    for name in HARD_HOLDS:
+        require(not os.path.lexists(RUNTIME/name),"Existing recovery hold: "+name)
+    return d
+
+def online(old):
+    probe_chart()
+    v=api("/api/v2/version")
+    require(v.get("commit")==old["commit"],"Running owner differs from installed approval")
+    m=api("/api/v2/tickers")
+    t=api("/api/v2/trading-mode")
+    require(m.get("available") is True and t.get("active_mode")=="PAPER" and
+            t.get("paper_enabled") is True and t.get("live_enabled") is False,
+            "Existing shared PAPER service not active")
+    Registry.from_dict(m["registry"])
+    h=api("/api/diagnostics",{})
+    rows={r["name"]:r for r in h["checks"]}
+    check_health(rows)
+    p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
+    require(paper_verified(p),"Close positions and working orders; zero unresolved required")
+    return v
+
+def restart_approval(old,actual,stopped_at,ci_commit,now):
+    # Migration evidence is retained; the caller must positively revalidate
+    # the current clean stop, backup, account, CI source and pacing ledger.
+    require(old.get("mode")=="PAPER" and all(old.get(k) is True for k in REQUIRED),
+            "Prior migration evidence missing")
+    require(now-stopped_at>=OWNER_COOLDOWN,"Owner cooldown not completed")
+    d=dict(old)
+    d.update(commit=actual,mode="PAPER",shared_restart=True,
+             last_history_stopped_epoch=stopped_at,approved_epoch=now,
+             reviewed_ci_commit=ci_commit)
+    return d
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--ci-commit",required=True,help="Reviewed successful release code SHA")
+    a=p.parse_args()
+    os.umask(0o077)
+    actual=evidence(a.ci_commit)
+    old=installed_approval()
+    online(old)
+    # A normal running writer has an unclean-until-drained marker.
+    # Do not remove it; require its actual clean shutdown below.
+    pacing_deadline(RUNTIME,required=True)
+    print("PAPER RELEASE | preserve existing registry and account; 60s owner handover",flush=True)
+    require(evidence(a.ci_commit)==actual,"Source changed")
+    require(installed_approval()==old,"Installed approval changed")
+    # Final fresh broker reconciliation immediately before shutdown.
+    require(paper_verified(api("/api/v2/trading-mode/validate",{"mode":"PAPER"})),
+            "Fresh PAPER reconciliation failed")
+    subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","off"],cwd=ROOT,check=True)
+    with owner_lease(RUNTIME):
+        stopped()
+        require(not os.path.lexists(RUNTIME/UNCLEAN),"Live writer did not drain cleanly")
+        require(installed_approval()==old,"Installed approval changed")
+        stopped_at=time.time()
+        with history_lease():
+            pacing_deadline(RUNTIME,required=True)
+            registry=RegistryStore(RUNTIME).load()
+            backup_runtime()
+            print("HANDOFF | 60s owner cooldown; historical pacing retained",flush=True)
+            while time.time()-stopped_at<OWNER_COOLDOWN:
+                time.sleep(min(5,max(0,OWNER_COOLDOWN-(time.time()-stopped_at))))
+                stopped()
+            stopped()
+            require(not os.path.lexists(RUNTIME/UNCLEAN),"Unclean writer marker present")
+            require(installed_approval()==old,"Installed approval changed")
+            require(evidence(a.ci_commit)==actual,"Source changed during release")
+            require(RegistryStore(RUNTIME).load()==registry,"Registry changed during stop")
+            atomic_json(RUNTIME/APPROVAL,restart_approval(old,actual,stopped_at,a.ci_commit,time.time()))
+        require(select(RUNTIME,commit=actual),"Shared startup gate did not approve")
+    subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","start"],cwd=ROOT,check=True)
+    for _ in range(24):
+        try:
+            v=api("/api/v2/version")
+            m=api("/api/v2/tickers")
+            t=api("/api/v2/trading-mode")
+            if (v.get("commit")==actual and m.get("available") is True and
+                t.get("active_mode")=="PAPER" and t.get("paper_enabled") is True and
+                t.get("live_enabled") is False and Registry.from_dict(m["registry"])==registry and
+                paper_verified(api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))):
+                print("PAPER ACTIVE | routine release complete; registry preserved",flush=True)
+                return 0
+        except (OSError,ValueError):pass
+        time.sleep(5)
+    raise RuntimeError("Post-start PAPER readiness not confirmed; inspect private logs")
+
+if __name__=="__main__":
+    try:raise SystemExit(main())
+    except (Exception,KeyboardInterrupt) as exc:
+        print("BLOCKED |",type(exc).__name__,str(exc))
+        print("No automatic rollback or marker clearance. Inspect state before retrying.")
+        raise SystemExit(1)
