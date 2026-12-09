@@ -32,7 +32,7 @@ const ASJRPaperView=(()=>{
  function risk(d,symbol,quantity=1,meta=null){const instrument=spec(symbol,meta||d);if(!d||!instrument)return null;const [step,multiplier]=instrument;if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
  if(typeof document==="undefined")return {match,pnl,risk,amount:ASJRTradeAmounts};
  function init(getMarket,getDraft,getStale,log,onChange){
-  const by=id=>document.getElementById(id),fmt=ASJRChartCore.formatPrice,count=ASJRChartCore.formatNumber;let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
+  const by=id=>document.getElementById(id),fmt=n=>ASJRChartCore.formatPrice(n,getMarket()?.data_mode==='candles'),count=ASJRChartCore.formatNumber;let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
   const text=(id,v)=>{const e=by(id);if(e.textContent!==v)e.textContent=v;};
   let audio=null;
   function prepareSound(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!audio)audio=new A();if(audio.state==="suspended")audio.resume().catch(()=>{});}catch{}}
@@ -88,6 +88,7 @@ const ASJRPaperView=(()=>{
    try{
     const r=await fetch("/api/v2/paper/order",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(request),signal:AbortSignal.timeout(60000)});
     const d=await r.json();log("API RESPONSE","HTTP "+r.status+" · "+(d.outcome||"No confirmed outcome")+" · "+elapsed());ticketLog(r.ok?"pending":"blocked","HTTP "+r.status+" | "+(d.outcome||d.detail||"No confirmed outcome")+" | "+elapsed()+" | "+request.request_id);
+    if(r.status===409&&d.not_sent===true){message(d.detail||"Order not sent; adjust and confirm again.");ticketLog("blocked","NOT SENT — "+(d.detail||"Preflight rejected"));return false;}
     if(!r.ok||!["acknowledged","pending"].includes(d.outcome))throw Error("No confirmed response");
     if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();const result=d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged — not a fill confirmation";message(result);ticketLog(d.outcome==="pending"?"pending":"ack",result+" | "+request.request_id);beep(d.outcome==="acknowledged");return true;
    }catch(e){
