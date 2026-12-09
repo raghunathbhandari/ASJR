@@ -35,6 +35,18 @@ class AccountTest(unittest.TestCase):
         d.liquidHours="unverified"
         self.assertFalse(market_session_open(d,datetime(2026,11,27,16,tzinfo=timezone.utc)))
 
+    def test_outside_rth_close_policy_requires_confirmed_price(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from paper_account import close_policy
+        c=N(secType="STK",currency="USD",exchange="SMART")
+        v=N(ib=None,paper_market=N(rules=AsyncMock(return_value=N(price=lambda x:x))))
+        result=asyncio.run(close_policy(v,c,244.25))
+        self.assertEqual(result,dict(orderType="LMT",lmtPrice=244.25,tif="GTC",outsideRth=True))
+        for price in (True,0,-1,float("nan"),"244.25"):
+            with self.assertRaises(ValueError):asyncio.run(close_policy(v,c,price))
+        with self.assertRaises(ValueError):asyncio.run(close_policy(v,N(secType="FUT"),244.25))
+
     def test_operator_review_keeps_original_rows(self):
         import sqlite3
         from paper_account import dismiss_stale
