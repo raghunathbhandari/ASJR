@@ -66,14 +66,17 @@ def levels(side,entry,tp,sl,symbol="MES"):
         raise ValueError("TP and SL must be on correct sides of entry")
     return entry,tp,sl
 
-def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES"):
-    entry,tp,sl=levels(side,entry,tp,sl,symbol)
+def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES",rules=None):
+    if rules is None:entry,tp,sl=levels(side,entry,tp,sl,symbol)
+    else:
+        values=rules.bracket(side,kind,n,entry,tp,sl)
+        entry,tp,sl=(float(values[k]) for k in ("entry","tp","sl"))
     qty(n)
     if symbol=='MES' and n!=1:raise ValueError('MES opening quantity is fixed at 1 contract')
     if kind not in ("LIMIT","MARKET"):raise ValueError("Choose LIMIT or MARKET")
     a,b,c=ids
     opposite="SELL" if side=="BUY" else "BUY"
-    common=dict(account=account,totalQuantity=n,outsideRth=symbol!="COHR")
+    common=dict(account=account,totalQuantity=n,outsideRth=symbol in ("MES","MNQ"))
     return [
       Order(orderId=a,action=side,orderType="LMT" if kind=="LIMIT" else "MKT",
             tif="GTC" if kind=="LIMIT" else "DAY",transmit=False,orderRef=ref+":ENTRY",
@@ -114,11 +117,11 @@ def clear_candidates(positions,orders):
     return [t for t in orders if owned(t) and role(t,None) in ("ENTRY","TP","SL")
             and t.orderStatus.status not in TERMINAL]
 
-def matching_completed(t,completed,account):
+def matching_completed(t,completed,account,is_supported=supported):
     """A completed record may supersede a local cache only with exact identity."""
-    if not owned(t) or t.order.account!=account or not supported(t.contract):return None
+    if not owned(t) or t.order.account!=account or not is_supported(t.contract):return None
     for x in completed:
-        if (not supported(x.contract) or x.contract.conId!=t.contract.conId
+        if (not is_supported(x.contract) or x.contract.conId!=t.contract.conId
             or x.order.account!=account or x.order.orderRef!=t.order.orderRef
             or x.orderStatus.status not in TERMINAL):continue
         perm=getattr(t.order,"permId",0)
@@ -126,12 +129,12 @@ def matching_completed(t,completed,account):
         if owned(x) or same_perm:return x
     return None
 
-def terminal_cache_filter(orders,broker_orders,completed,account):
+def terminal_cache_filter(orders,broker_orders,completed,account,is_supported=supported):
     # A currently reported nonterminal broker order takes precedence over history.
     fresh={(t.contract.conId,t.order.orderRef) for t in broker_orders
            if t.orderStatus.status not in TERMINAL}
     return [t for t in orders if (t.contract.conId,t.order.orderRef) in fresh
-            or not matching_completed(t,completed,account)]
+            or not matching_completed(t,completed,account,is_supported)]
 
 def order_price(o):
     return o.lmtPrice if o.orderType=="LMT" else o.auxPrice if o.orderType=="STP" else None
@@ -143,11 +146,12 @@ def can_modify(t,p):
                  or (r=="TP" and t.order.orderType=="LMT")
                  or (r=="SL" and t.order.orderType=="STP")))
 
-def modified_order(t,p,orders,value):
+def modified_order(t,p,orders,value,price_validator=None):
     """Amend one existing order; never recreate or detach a bracket."""
     if not can_modify(t,p):raise ValueError("Order not editable")
     symbol=t.contract.symbol
-    v=tick(value,symbol)
+    validate=price_validator or (lambda v:tick(v,symbol))
+    v=validate(value)
     o=copy.copy(t.order)
     r=role(t,p)
     def same_bracket(x):
@@ -169,7 +173,7 @@ def modified_order(t,p,orders,value):
             or parent.orderStatus.filled!=0
             or o.action!=("SELL" if parent.order.action=="BUY" else "BUY")):
             raise ValueError("Attached limit parent not confirmed; inspect IBKR")
-        entry=tick(parent.order.lmtPrice,symbol)
+        entry=validate(parent.order.lmtPrice)
         above=(r=="TP")== (parent.order.action=="BUY")
         if not (v>entry if above else v<entry):
             raise ValueError("Exit must be on correct side of pending entry")
@@ -213,6 +217,11 @@ class VisualTrading:
         self.last_connect=-1e9
         self.connection_issue=""
         self.db=None
+        self.paper_market=None
+        self._rules={}
+        if self.enabled and getattr(collector,"multi",None) is not None:
+            from ASJR_SharedData.paper_market import PaperMarket
+            self.paper_market=PaperMarket()
         if self.enabled:
             self.db=sqlite3.connect(Path(runtime)/"visual_requests.sqlite")
             self.db.execute("CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, action TEXT, state TEXT, ts REAL)")
@@ -230,15 +239,50 @@ class VisualTrading:
         if self.ib:self.ib.disconnect()
         if self.db:self.db.close()
 
+    def secondary(self,symbol):
+        multi=getattr(self.collector,"multi",None)
+        return multi.secondary(symbol) if getattr(self,"paper_market",None) is not None and multi is not None else None
+
+    def supports_symbol(self,symbol):
+        return isinstance(symbol,str) and (symbol in INSTRUMENTS or self.secondary(symbol) is not None)
+
+    def supports_contract(self,c):
+        if supported(c):return True
+        meta=self.secondary(c.symbol)
+        return bool(meta and c.secType=="STK" and c.currency=="USD" and c.conId==meta.con_id)
+
+    def instrument(self,symbol):
+        meta=self.secondary(symbol)
+        if meta is None:return instrument(symbol)
+        rule=getattr(self,"_rules",{}).get(meta.con_id)
+        step=float(rule.tiers[0][1]) if rule else float(meta.min_tick)
+        return step,1
+
+    def entry_feed_ready(self,symbol):
+        meta=self.secondary(symbol)
+        if meta is None:return True
+        multi=self.collector.multi
+        return multi.secondary_status(meta.con_id,multi.clock()) in ("LIVE","BACKFILLING")
+
+    async def contract_rules(self,contract,symbol):
+        if getattr(self,"paper_market",None) is None:return None
+        rules=await self.paper_market.rules(self.ib,contract,self.secondary(symbol))
+        self._rules[contract.conId]=rules
+        return rules
+
     def chart_contract(self,symbol="MES"):
-        instrument(symbol)
+        self.instrument(symbol)
+        meta=self.secondary(symbol)
+        if meta is not None:
+            from ASJR_SharedData.multi_ticker_import import stock_contract
+            return meta.con_id,meta.symbol,stock_contract(meta)
         future=symbol!="COHR"
         if (not self.collector.enabled.get(symbol,False)
             or bool(self.collector.futures.get(symbol,False))!=future):
             return None,None,None
         active=self.collector.active.get(symbol)
         c=active[0] if active else None
-        if not (c and supported(c) and c.symbol==symbol and c.conId>0):c=None
+        if not (c and self.supports_contract(c) and c.symbol==symbol and c.conId>0):c=None
         if future:
             info=self.collector.future_fill.info(symbol)
             cid=int(info[0].rsplit(":",1)[-1]) if info else None
@@ -254,6 +298,8 @@ class VisualTrading:
         self.last_connect=time.monotonic()
         if self.ib:self.ib.disconnect()
         self.account=None
+        if getattr(self,"paper_market",None) is not None:
+            self.paper_market.clear();self._rules.clear()
         self.ib=IB()
         self.ib.RaiseRequestErrors=True
         try:
@@ -287,11 +333,13 @@ class VisualTrading:
             self.ib.disconnect();self.account=None
             raise ValueError("Broker reconciliation unavailable; no order sent")
         if not self.ib.isConnected():raise ValueError("Paper connection lost")
+        if getattr(self,"paper_market",None) is not None and self.ib.managedAccounts()!=[self.account]:
+            raise ValueError("Single DU paper account required")
         self.broker_orders=list(orders)  # fresh openOrder responses, separate from local cached trades
-        ps=[p for p in positions if p.account==self.account and supported(p.contract) and p.position]
-        ts={key(t):t for t in orders if supported(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
+        ps=[p for p in positions if p.account==self.account and self.supports_contract(p.contract) and p.position]
+        ts={key(t):t for t in orders if self.supports_contract(t.contract) and t.order.account in ("",self.account) and t.orderStatus.status not in TERMINAL}
         for t in self.ib.openTrades():
-            if owned(t) and supported(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
+            if owned(t) and self.supports_contract(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
                 ts[key(t)]=t
         return ps,list(ts.values())
 
@@ -299,7 +347,7 @@ class VisualTrading:
         """Positive evidence only. Absence of an order does not prove its outcome."""
         evidence={}
         for t in list(history)+list(ts):
-            if owned(t) and t.order.account==self.account and supported(t.contract):
+            if owned(t) and t.order.account==self.account and self.supports_contract(t.contract):
                 evidence[t.order.orderRef]=t.orderStatus.status
         for rid,action,old in self.db.execute(
                 "SELECT id,action,state FROM requests WHERE state IN ('sending','uncertain','pending')").fetchall():
@@ -314,7 +362,7 @@ class VisualTrading:
                 target=self.db.execute("SELECT ref,conid,price FROM request_prices WHERE id=?",(rid,)).fetchone()
                 if target and any(self.matches_price(x,*target) for x in broker_orders):
                     self.finish(rid,"acknowledged")
-                elif target and any(owned(x) and supported(x.contract) and x.order.account==self.account
+                elif target and any(owned(x) and self.supports_contract(x.contract) and x.order.account==self.account
                                     and x.order.orderRef==target[0] and x.contract.conId==target[1]
                                     and x.orderStatus.status in TERMINAL for x in history):
                     self.finish(rid,"resolved_terminal")
@@ -324,7 +372,7 @@ class VisualTrading:
                     self.finish(rid,"acknowledged")
 
     def matches_price(self,t,ref,cid,price):
-        return (owned(t) and t.order.account==self.account and supported(t.contract)
+        return (owned(t) and t.order.account==self.account and self.supports_contract(t.contract)
                 and t.contract.conId==cid and t.order.orderRef==ref
                 and t.orderStatus.status in WORKING and order_price(t.order)==price)
 
@@ -351,7 +399,7 @@ class VisualTrading:
         """Only infer from positively identified owned broker order references."""
         groups={}
         for t in trades:
-            if not (owned(t) and supported(t.contract) and t.order.account==self.account):
+            if not (owned(t) and self.supports_contract(t.contract) and t.order.account==self.account):
                 continue
             ref=t.order.orderRef
             if re.fullmatch(r"ASJRVT:[a-f0-9-]{36}:(ENTRY|TP|SL|CLOSE)",ref):
@@ -378,7 +426,7 @@ class VisualTrading:
         query=("SELECT r.state FROM requests r LEFT JOIN request_scopes s ON r.id=s.id "
                "WHERE r.state IN ('sending','uncertain','pending')")
         args=[]
-        if symbol is not None:
+        if symbol is not None and getattr(self,"paper_market",None) is None:
             query+=" AND (s.symbol=? OR s.symbol IS NULL OR s.symbol NOT IN ('MES','MNQ','COHR'))"
             args.append(symbol)
         if action is not None:
@@ -411,10 +459,10 @@ class VisualTrading:
         # against an exact owned reference, account and contract before using it.
         trusted=[]
         for x in completed:
-            if owned(x) and x.order.account==self.account and supported(x.contract):
+            if owned(x) and x.order.account==self.account and self.supports_contract(x.contract):
                 trusted.append(x)
         for t in history+ts:
-            x=matching_completed(t,completed,self.account)
+            x=matching_completed(t,completed,self.account,self.supports_contract)
             if x and not owned(x):
                 # Copy identity only for reconciliation; never use this copy to send orders.
                 evidence=copy.copy(x)
@@ -422,13 +470,13 @@ class VisualTrading:
                 evidence.order.clientId=CLIENT
                 trusted.append(evidence)
         # Preserve the last observed terminal record even when the local cache is stale.
-        ts=terminal_cache_filter(ts,self.broker_orders,trusted,self.account)
+        ts=terminal_cache_filter(ts,self.broker_orders,trusted,self.account,self.supports_contract)
         def summary(trades):
             return [dict(id=t.order.orderId,client=t.order.clientId,
                          conId=t.contract.conId,ref=t.order.orderRef,
                          permId=getattr(t.order,"permId",0),status=t.orderStatus.status,
                          filled=t.orderStatus.filled)
-                    for t in trades if supported(t.contract) and t.order.account==self.account
+                    for t in trades if self.supports_contract(t.contract) and t.order.account==self.account
                     and (t.order.orderRef or "").startswith(PREFIX)]
         self.reconcile_diagnostics=dict(broker_open=summary(self.broker_orders),
             local_cache=summary(history),broker_completed=summary(completed),completed_ok=completed_ok)
@@ -437,13 +485,13 @@ class VisualTrading:
         return ps,ts
 
     def state(self,ps,ts,symbol="MES"):
-        step,multiplier=instrument(symbol)
+        step,multiplier=self.instrument(symbol)
         cid,name,c=self.chart_contract(symbol)
         sp,st=self.scope(ps,ts,symbol)
         p=sp[0] if len(sp)==1 else None
         def position_info(x):
             return dict(conId=x.contract.conId,contract=x.contract.localSymbol,
-                        quantity=float(x.position),entry=float(x.avgCost)/instrument(x.contract.symbol)[1],
+                        quantity=float(x.position),entry=float(x.avgCost)/self.instrument(x.contract.symbol)[1],
                         side="BUY" if x.position>0 else "SELL")
         position=position_info(p) if p else None
         same=all(x.contract.conId==cid for x in sp+st)
@@ -473,6 +521,7 @@ class VisualTrading:
         elif uncertain:message="Prior "+symbol+" or unscoped request unresolved — inspect IBKR"
         elif pending:message="PENDING — awaiting broker acknowledgement"
         elif not c:message="Enable "+symbol+" and wait for contract resolution"
+        elif not self.entry_feed_ready(symbol):message="Fresh enabled candle stream required for new entry"
         elif sp or st:message=symbol+" already has a position or working order"
         elif not multiple and (ps or ts):message="Single-trade mode: another pilot order/position exists"
         elif other_pending:message="Multiple pending orders OFF: another entry or unresolved request exists"
@@ -481,7 +530,7 @@ class VisualTrading:
             return dict(order_info(t,tp),editable=can_modify(t,tp) and not self.modification_unresolved(t.contract.symbol))
         return dict(mode="PAPER",connected=True,symbol=symbol,tick=step,multiplier=multiplier,contract=name,conId=cid,position=position,
                     multiple_trades=multiple,multiple_pending_orders=multiple_pending,positions=[position_info(x) for x in ps],orders=[info(t) for t in ts],message=message,
-                    can_open=bool(c and not sp and not st and not unresolved and not other_pending and (multiple or not (ps or ts))),
+                    can_open=bool(c and self.entry_feed_ready(symbol) and not sp and not st and not unresolved and not other_pending and (multiple or not (ps or ts))),
                     can_manage=bool(same and len(sp)<=1 and not external),
                     can_clear=bool(not ps and not any(not owned(t) for t in ts) and (self.unresolved() or any(owned(t) for t in ts))),
                     clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),
@@ -490,7 +539,7 @@ class VisualTrading:
 
     async def get(self,symbol="MES"):
         from maintenance import active,blocked_message
-        instrument(symbol)
+        self.instrument(symbol)
         if active():
             return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],message=blocked_message())
         async with self.lock:
@@ -554,7 +603,7 @@ class VisualTrading:
             # Reconciled just before entry; missing evidence remains blocked.
             state=self.state(ps,ts,symbol)
             return {"accepted":state["can_open"],"outcome":"pending" if state["uncertain"] or state["pending"] else "acknowledged","state":state}
-        fresh={key(t):t for t in self.broker_orders if owned(t) and supported(t.contract)
+        fresh={key(t):t for t in self.broker_orders if owned(t) and self.supports_contract(t.contract)
                and t.order.account==self.account and t.orderStatus.status not in TERMINAL}
         parents=[t for t in group if role(t,None)=="ENTRY"]
         if not parents:
@@ -582,7 +631,7 @@ class VisualTrading:
                 # Parent absence alone is not proof of cancellation. Require positive status.
                 completed=list(await asyncio.wait_for(self.ib.reqCompletedOrdersAsync(apiOnly=True),5))
                 known=list(self.ib.trades())+completed
-                if not all(any(owned(x) and supported(x.contract) and x.order.account==self.account
+                if not all(any(owned(x) and self.supports_contract(x.contract) and x.order.account==self.account
                                and x.order.orderRef==t.order.orderRef and x.contract.conId==t.contract.conId
                                and x.orderStatus.status in ("Cancelled","ApiCancelled")
                                and float(x.orderStatus.filled)==0 for x in known) for t in parents):
@@ -615,7 +664,7 @@ class VisualTrading:
         if not isinstance(d,dict):raise ValueError("JSON object required")
         a,rid=d.get("action"),d.get("request_id")
         symbol=d.get("symbol","MES")
-        instrument(symbol)
+        self.instrument(symbol)
         if a=="open" and symbol=="MES" and (type(d.get("quantity")) is not int or d["quantity"]!=1):
             raise ValueError("MES opening quantity is fixed at 1 contract")
         async with self.lock:
@@ -632,8 +681,32 @@ class VisualTrading:
             p=ps[0] if len(ps)==1 else None
             if a=="open":
                 if not state["can_open"]:raise ValueError(state["message"] or "One active bracket per ticker; check paper trading settings")
+                rules=await self.contract_rules(c,symbol)
+                if rules is not None:
+                    if self.collector.selected!=symbol or not self.entry_feed_ready(symbol):
+                        raise ValueError("Selected instrument or market feed changed")
+                    market=self.collector.snapshot(symbol,5)
+                    if market.get("status")!="RECEIVING" or market.get("demo") or market.get("error"):
+                        raise ValueError("Fresh broker market data required")
+                    age=market.get("age")
+                    if type(age) not in (int,float) or not math.isfinite(age) or not 0<=age<=30:
+                        raise ValueError("Market data stale")
+                    if self.secondary(symbol) is not None and market.get("con_id")!=cid:
+                        raise ValueError("Chart contract changed")
+                    bid,ask=await self.paper_market.quote(self.ib,c)
+                    rules.bracket(d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"))
+                    if d.get("kind")=="MARKET":
+                        mark=ask if d.get("side")=="BUY" else bid
+                        if not (d["sl"]<mark<d["tp"] if d["side"]=="BUY" else d["tp"]<mark<d["sl"]):
+                            raise ValueError("Market quote moved outside bracket; adjust and confirm again")
+                    if self.collector.selected!=symbol or self.chart_contract(symbol)[0]!=cid or not self.entry_feed_ready(symbol):
+                        raise ValueError("Instrument changed while checking quote")
+                    # Recheck account after the awaited quote, never trust a stale flat state.
+                    ps,ts=await self.reconciled()
+                    state=self.state(ps,ts,symbol)
+                    if not state["can_open"]:raise ValueError(state["message"] or "Broker state changed")
                 orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
-                               d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol)
+                               d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol,rules=rules)
             elif a in ("modify","cancel","close"):
                 if a in ("cancel","close") and d.get("confirmed") is not True:
                     raise ValueError("Explicit cancellation/close confirmation required")
@@ -659,11 +732,15 @@ class VisualTrading:
                                     and x.contract.conId==cid and x.order.account==self.account),None)
                         if not fresh:raise ValueError("Order not confirmed open by IBKR")
                         t=fresh
-                        v=tick(d.get("price"),symbol)
-                        if tick(d.get("expected_price"),symbol)!=order_price(t.order):
+                        rules=await self.contract_rules(c,symbol)
+                        validate=(lambda v:float(rules.price(v))) if rules else (lambda v:tick(v,symbol))
+                        v=validate(d.get("price"))
+                        if validate(d.get("expected_price"))!=order_price(t.order):
                             raise ValueError("Order price changed; refresh and drag again")
-                        o=modified_order(t,p,self.broker_orders,v)
+                        o=modified_order(t,p,self.broker_orders,v,validate)
             else:raise ValueError("Unknown action")
+            if a=="open" and getattr(self,"paper_market",None) is not None and (self.collector.selected!=symbol or self.chart_contract(symbol)[0]!=cid or not self.entry_feed_ready(symbol)):
+                raise ValueError("Instrument changed; confirm again")
             if a=="open" and active():
                 LOG.warning("Paper order blocked: scheduled IBKR maintenance")
                 raise ValueError(blocked_message())
