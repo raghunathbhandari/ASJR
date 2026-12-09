@@ -1,9 +1,9 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.37 consolidated regression: verify SharedData calendar and downloader compatibility fixes.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.39 verify ticker manager UI and selection preservation.
 on:
   workflow_dispatch:
   push:
-    branches: [develop/orderflow-mode-switch]
+    branches: [main, develop/orderflow-mode-switch]
     paths:
       - '.github/workflows/asjr_orderflow_v2_validate.yml'
 permissions:
