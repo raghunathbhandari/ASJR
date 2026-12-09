@@ -50,8 +50,16 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={'width':1920,'height':1000})
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
-    page.route('**/*',lambda route:route.abort())
-    page.set_content(markup)
+    # Serve the fixture through an intercepted loopback origin. about:blank has
+    # opaque origin and denies real localStorage; no network request is sent.
+    fixture_url='http://localhost:8765/__browser_fixture__'
+    def fixture_route(route):
+        if route.request.url==fixture_url and route.request.is_navigation_request():
+            route.fulfill(status=200,content_type='text/html',body=markup)
+        else:
+            route.abort()
+    page.route('**/*',fixture_route)
+    page.goto(fixture_url)
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
