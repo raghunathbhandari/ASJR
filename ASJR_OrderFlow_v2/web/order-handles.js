@@ -86,9 +86,9 @@ const ASJROrderHandles=(()=>{
     // Use separate label lanes only when nearby price levels would overlap.
     const crowded=fields.some(other=>other!==field&&Number.isFinite(scale.y(draft[other]))&&Math.abs(scale.y(draft[other])-y)<24);
     node.handle.style.left=crowded?({entry:"50%",tp:"18%",sl:"82%"}[field]):"50%";
-    node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.handle.disabled=fixed;
+    node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.line.dataset.submitting=String(!!draft.submitting);node.handle.disabled=fixed;
     const a=amounts?.amount(draft.side,draft.entry,field==="entry"?getMark():draft[field],draft.quantity,multiplier);
-    node.handle.textContent=(field==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":"")+": "+count(draft.quantity)+" - ":field.toUpperCase()+": ")+formatPrice(draft[field])+(Number.isFinite(a)?" | "+(field==="entry"?"Est. ":"")+amounts.text(a):"");
+    node.handle.textContent=(field==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":"")+": "+count(draft.quantity)+" - ":field.toUpperCase()+": ")+formatPrice(draft[field])+(Number.isFinite(a)?" | "+(field==="entry"?"Est. ":"")+amounts.text(a):"")+(draft.submitting?" · PENDING":"");
    }
   }
   return {paint,cancel};
