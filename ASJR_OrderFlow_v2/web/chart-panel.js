@@ -82,8 +82,8 @@ function create(host,overlay,options={}){
    if(key!==bandDataKey){for(let i=0;i<bands.length;i++)bands[i].setData(points.filter(p=>num(p[bandKeys[i]])).map(p=>({time:p.time,value:p[bandKeys[i]]})));bandDataKey=key;}
    for(const band of bands)band.applyOptions({visible:show});
   }
-  const refs=settings.showReferenceLines===false?[]:core.referenceLabels(s,palette),rk=JSON.stringify(refs);
-  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=refs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:true,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
+  const refs=settings.showReferenceLines===false?[]:core.referenceLabels(s,palette),rk=JSON.stringify([refs,labelsVisible]);
+  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=refs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
   const m=core.mark(s);if(m){const color=palette.close,opts={price:m.price,color,lineStyle:1,lineWidth:1,lineVisible:true,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:core.contrast(color,"#ffffff")>=core.contrast(color,"#111315")?"#ffffff":"#111315",title:transportStale||!m.fresh?"STALE":""};if(markLine)markLine.applyOptions(opts);else markLine=series.createPriceLine(opts);}else if(markLine){series.removePriceLine(markLine);markLine=null;}
   if(changed)fit();schedule();
  }

@@ -167,6 +167,9 @@ with sync_playwright() as p:
     expect(page.locator('#footprintReadout .bar-info')).to_contain_text('Selected')
     page.click('[data-candle=footprint][data-step="0"]')
     page.locator('#mainMenu summary').click()
+    page.locator('#mainMenu').evaluate("e=>document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))")
+    assert not page.locator('#mainMenu').evaluate('e=>e.open')
+    page.locator('#mainMenu summary').click()
     page.select_option('#theme','light')
     page.select_option('#scheme','purple-green')
     assert page.locator('body').get_attribute('data-theme')=='light'

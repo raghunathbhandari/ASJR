@@ -10,7 +10,7 @@ FIELDS = (
     'volume_unit', 'watchlist', 'enabled', 'futures', 'selected', 'active',
     'desired', 'big_trade_min', 'first_ts', 'last_ts', 'trades', 'volumes',
     'bars', 'profile', 'levels', 'bubbles', 'gaps', 'bin_cents',
-    'reference_levels', 'reference_status', 'reference_day',
+    'reference_levels', 'reference_status', 'reference_day', 'reference_target_day',
     'reference_provisional', 'reference_chart_bars', 'swing_profile',
     'previous_session_profile', 'current_session_profile', 'backfilled_minutes',
     'missing_minutes', 'tick_backfilled_minutes', 'tick_pending_minutes',

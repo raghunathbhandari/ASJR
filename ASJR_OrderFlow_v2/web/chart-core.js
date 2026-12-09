@@ -153,7 +153,7 @@ const ASJRLabels=(()=>{
   ctx.save();ctx.globalAlpha=1;ctx.font="11px system-ui";ctx.textBaseline="middle";
   const edge=right-5;
   for(const r of labels){
-   const text=r.name+"  "+formatPrice(r.price);
+   const text=r.current?r.name+"  "+formatPrice(r.price):r.name;
    const width=ctx.measureText(text).width+10;
    const left=edge-width;
    ctx.strokeStyle=r.color;ctx.globalAlpha=.7;ctx.lineWidth=1;ctx.beginPath();
@@ -245,7 +245,7 @@ const ASJRVP=(()=>{
  }
  function levels(s){
   const refs=s.reference_levels||{},fixed=Number.isFinite(refs.poc_est);
-  const result=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:{...(s.levels||{})};
+  const result=fixed?{vah_est:refs.vah_est,val_est:refs.val_est,poc_est:refs.poc_est}:s.reference_target_day?{}:{...(s.levels||{})};
   for(const k of ["pdh","pdl","ovh","ovl","orh","orl","rthh","rthl"])if(Number.isFinite(refs[k]))result[k]=refs[k];
   return Object.fromEntries(Object.entries(result).filter(([,v])=>Number.isFinite(v)));
  }
