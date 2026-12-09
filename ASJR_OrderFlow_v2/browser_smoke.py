@@ -72,7 +72,7 @@ with sync_playwright() as p:
        if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
        if(u.pathname==='/api/v2/tickers'&&method==='GET')return json({available:false});
-       if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES'],enabled:{MES:true},desired:['MES'],selected:'MES',futures:{MES:true}});
+       if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES','AMD'],enabled:{MES:true,AMD:false},desired:['MES'],selected:'MES',futures:{MES:true,AMD:false}});
        if(u.pathname==='/api/v2/manual-candles'){
         if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
         return json({state:window.manualState||'IDLE',available:true,logs:window.manualState?['Fixture downloader started']:[]});
@@ -300,7 +300,12 @@ with sync_playwright() as p:
     page.click('#closeSettings')
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     page.click('#addTicker')
-    expect(page.locator('#tickerEntries')).to_contain_text('MES')
+    expect(page.locator('#primaryTickerEntries')).to_contain_text('MES')
+    expect(page.locator('#secondaryTickerEntries')).to_contain_text('AMD')
+    expect(page.locator('#primaryTickerEntries')).not_to_contain_text('AMD')
+    expect(page.locator('#secondaryTickerEntries')).not_to_contain_text('MES')
+    expect(page.locator('#saveTicker')).to_be_disabled()
+    expect(page.locator('#secondaryTickerNote')).to_contain_text('Secondary candle service is not active')
     page.click('#cancelTicker')
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     page.locator('#mainMenu [data-health-check]').click()
