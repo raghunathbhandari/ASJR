@@ -1,6 +1,6 @@
-"""First shared-import READ_ONLY pilot, one interactive VPS operation.
+"""First shared-import PAPER test cutover, one VPS operation.
 
-Does not submit orders, clear holds, or enable LIVE. Existing startup.select
+Preserves existing PAPER execution; does not submit orders or clear holds. Existing startup.select
 remains authoritative. Operator attests the coverage/watchdog/CI evidence
 that cannot be established automatically. Never automatically roll back.
 """
@@ -153,11 +153,11 @@ def main():
     markers()
     result=online()
     print("PLAN |",result,flush=True)
-    print("READ_ONLY pilot: PAPER order entry will be disabled. AMD remains disabled; Add available.\n"
+    print("PAPER test: existing PAPER execution stays enabled. AMD remains disabled; Add available.\n"
           "Confirm no other operators or manual/history jobs, no maintenance, prior coverage reviewed,\n"
           "private Gateway/firewall and watchdog wiring reviewed, and CI passed for the specified commit.\n"
           "Existing startup gates remain. No automatic rollback. Historical handoff requires 600 seconds.",flush=True)
-    require(input("Type START READ_ONLY only if you verified every review item above: ").strip()=="START READ_ONLY","Not approved")
+    require(input("Type START PAPER to confirm the review items above: ").strip()=="START PAPER","Not approved")
     require(evidence(a.ci_commit)==actual,"Source changed")
     markers()
     require(online()==result,"Current configuration changed")
@@ -179,13 +179,11 @@ def main():
         require(evidence(a.ci_commit)==actual,"Source changed during cutover")
         RegistryStore(RUNTIME).initialize(migration_registry(meta))
         # Record the explicitly reviewed evidence only after real local checks.
-        # Keep original PAPER marker in the verified private backup.
-        archived=RUNTIME.parent/("paper-marker-before-read-only-"+str(time.time_ns()))
-        (RUNTIME/PAPER).rename(archived)
+        # Preserve the existing PAPER marker and its verified backup.
         approval=dict(old_bot_stopped=True,history_stopped=True,execution_reconciled=True,
                       backup_verified=True,release_ci_passed=True,coverage_reviewed=True,
                       no_maintenance=True,watchdog_wiring_ready=True,operator_approval=True,
-                      mode="READ_ONLY",commit=actual,last_history_stopped_epoch=stopped_at,
+                      mode="PAPER",commit=actual,last_history_stopped_epoch=stopped_at,
                       approved_epoch=time.time(),reviewed_ci_commit=a.ci_commit)
         require(all(approval.get(k) is True for k in REQUIRED),"Required evidence incomplete")
         atomic_json(RUNTIME/APPROVAL,approval)
@@ -197,11 +195,15 @@ def main():
             v=api("/api/v2/version")
             m=api("/api/v2/tickers")
             t=api("/api/v2/trading-mode")
-            if v.get("commit")==actual and m.get("available") is True and t.get("paper_enabled") is False:
+            if v.get("commit")==actual and m.get("available") is True and t.get("paper_enabled") is True and t.get("active_mode")=="PAPER":
                 reg=Registry.from_dict(m["registry"])
                 require(reg.desired_ticks()==("MES","COHR") and any(s.instrument.symbol=="AMD" and not s.enabled for s in reg.secondary),
                         "Unexpected active registry")
-                print("READ_ONLY ACTIVE | Secondary Add available; PAPER execution disabled. Verify real feed and acceptance before enabling orders.")
+                p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
+                if not (p.get("valid") is True and p.get("account_verified") is True and all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved"))):
+                    time.sleep(5)
+                    continue
+                print("PAPER ACTIVE | Secondary Add available; verified flat PAPER account. Test secondary feed and chart readiness in the UI.")
                 return 0
         except (OSError,ValueError):pass
         time.sleep(5)
