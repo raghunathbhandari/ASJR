@@ -12,6 +12,7 @@ from datetime import datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from engine import Flow, FlowSnapshotCache, classify, day_et
+from sessionlevels import SessionLevels
 from gapfill import GapFill
 from december_ohlcv import floor_for
 from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
@@ -417,11 +418,22 @@ class Collector:
         if cache is None:
             cache=self._v2_aggregate_cache=FlowSnapshotCache()
         with cache.activate(self.flow(s)):
-            return self.snapshot(s,minutes)
+            state=self.snapshot(s,minutes)
+        if not self.demo and (self.futures.get(s,False) or self.gapfill):
+            levels=getattr(self,"_v2_session_levels",None)
+            if levels is None:levels=self._v2_session_levels=SessionLevels(self.db)
+            future=self.futures.get(s,False)
+            key=self.storage_key(s)
+            schedules=self.future_fill.schedules.get(key,(0,[]))[1] if future else None
+            asof=None if self.enabled.get(s,False) else self.saved_asof(s,self.flow(s))
+            state.update(levels.snapshot(s,key,future,self.flow(s),asof,schedules))
+        return state
 
     def clear_v2_cache(self):
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is not None:cache.clear()
+        levels=getattr(self,"_v2_session_levels",None)
+        if levels is not None:levels.cache.clear()
 
     def v2_cache_metrics(self):
         cache=getattr(self,"_v2_aggregate_cache",None)

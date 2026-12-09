@@ -82,8 +82,7 @@ function create(host,overlay,options={}){
    if(key!==bandDataKey){for(let i=0;i<bands.length;i++)bands[i].setData(points.filter(p=>num(p[bandKeys[i]])).map(p=>({time:p.time,value:p[bandKeys[i]]})));bandDataKey=key;}
    for(const band of bands)band.applyOptions({visible:show});
   }
-  const refs=settings.showReferenceLines===false?[]:core.referenceLabels(s,palette),rk=JSON.stringify([refs,labelsVisible]);
-  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=refs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
+  // Reference lines are scoped on draw to the visible trading date, not the packet's latest date.
   const m=core.mark(s);if(m){const color=palette.close,opts={price:m.price,color,lineStyle:1,lineWidth:1,lineVisible:true,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:core.contrast(color,"#ffffff")>=core.contrast(color,"#111315")?"#ffffff":"#111315",title:transportStale||!m.fresh?"STALE":""};if(markLine)markLine.applyOptions(opts);else markLine=series.createPriceLine(opts);}else if(markLine){series.removePriceLine(markLine);markLine=null;}
   if(changed)fit();schedule();
  }
@@ -94,6 +93,15 @@ function create(host,overlay,options={}){
   const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=chartMode==="renko"||!showDeltaStrip?bottom:bottom-28;if(right<60||floor<40)return;
   ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+latest.timeframe+"m",right/2,floor/2,right*.78);ctx.restore();
   legend.row=legend.mode=legend.delta=legend.bubbles="";
+  const range=chart.timeScale().getVisibleLogicalRange();
+  const ix=range?Math.max(0,Math.min(displayBars.length-1,Math.floor(range.to))):displayBars.length-1;
+  const atRight=ix>=displayBars.length-1;
+  const viewBar=displayBars[ix],scope=core.sessionScope(latest,atRight?null:(viewBar?.sourceTime??viewBar?.time));
+  const historical=scope.reference_target_day!==latest.reference_target_day;
+  const allRefs=lastSettings.showReferenceLines===false?[]:core.referenceLabels(scope,palette);
+  const rk=JSON.stringify([allRefs,labelsVisible]);
+  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=allRefs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
+  if(latest.session_levels)legend.mode="Levels "+scope.reference_target_day+(historical?" · historical session summary (not replay)":" · live session")+(scope.session_summary?"":" · unavailable")+(scope.reference_provisional?.length?" · * provisional":"");
  const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode="Completed source closes only";legend.delta=showDeltaStrip?"No per-brick delta":"";}return;}
  const y0=series.priceToCoordinate(mark),y1=series.priceToCoordinate(mark+base/100);
@@ -109,7 +117,7 @@ function create(host,overlay,options={}){
  legend.mode=chartMode==="footprint"?"Grey dot = unknown side · outline = bar POC":chartMode==="renko"?"Synthetic bricks · 2-brick reversal · real market levels":chartMode==="balloon"?"Circle size = trade size · colour = inferred side":"Gold dot = restored historical OHLC";
  legend.delta=!showDeltaStrip?"":chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
- if(showProfile)core.profiles.profiles(ctx,series,latest,right,floor,palette);
+ if(showProfile&&!historical)core.profiles.profiles(ctx,series,latest,right,floor,palette);
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
  const short=fmt; // Full grouped values, no K abbreviation.
  ctx.save();ctx.beginPath();ctx.rect(0,0,edge,floor);ctx.clip();
@@ -190,7 +198,7 @@ function create(host,overlay,options={}){
   // Native price tag plus an explicit full-width market-price line above custom graphics.
   const market=core.mark(latest),marketY=market?series.priceToCoordinate(market.price):null;
   if(num(marketY)&&marketY>=0&&marketY<=floor){ctx.save();ctx.strokeStyle=palette.close;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(0,marketY);ctx.lineTo(right,marketY);ctx.stroke();ctx.restore();}
-  const refs=labelsVisible&&lastSettings.showReferenceLines!==false?core.referenceLabels(latest,palette):[];
+  const refs=labelsVisible?allRefs:[];
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
   if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=['PendingSubmit','ApiPending','PendingCancel'].includes(r.status)?(theme==='light'?'#8b6418':'#d1b879'):r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:r.pnlValue>0?palette.pos:r.pnlValue<0?palette.neg:(getComputedStyle(document.body).getPropertyValue('--text').trim()||palette.pos);ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();/* Working-order DOM layer owns labels; canvas only draws confirmed price lines. */}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});

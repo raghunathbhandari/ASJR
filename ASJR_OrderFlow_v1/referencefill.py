@@ -26,6 +26,18 @@ def smart_start(day):
         return clock((datetime.fromisoformat(day).date()-timedelta(days=1)).isoformat(),21)
     return clock(day,4)
 
+def reference_target(now):
+    d=datetime.fromtimestamp(now,ET)
+    day=d.date().isoformat()
+    next_day=(d.date()+timedelta(days=1)).isoformat()
+    if next_day>="2026-12-07" and d.weekday() in (0,1,2,3,6) and d.hour>=(18 if d.weekday()==6 else 20):
+        return next_day
+    return day
+
+def early_bounds(day):
+    prev=(datetime.fromisoformat(day).date()-timedelta(days=1)).isoformat()
+    return clock(prev,18 if datetime.fromisoformat(day).weekday()==0 else 20),smart_start(day)
+
 def overnight_bounds(day):
     """Overnight belongs to the following trading date, not the last RTH date."""
     d=datetime.fromisoformat(day).date()
@@ -114,7 +126,7 @@ class ReferenceFill:
 
     def anchor(self,symbol,now=None):
         now=int(time.time()) if now is None else int(now)
-        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day=reference_target(now)
         row=self.db.execute("SELECT anchor_day FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,day)).fetchone()
         if row and row[0]<day and datetime.fromisoformat(day).weekday()>=5:
             return row[0],min(now,clock(row[0],23,59)+59)
@@ -142,7 +154,7 @@ class ReferenceFill:
 
     def plan(self,symbol,now=None):
         now=int(time.time()) if now is None else int(now)
-        calendar_day=datetime.fromtimestamp(now,ET).date().isoformat()
+        calendar_day=reference_target(now)
         day,now=self.anchor(symbol,now)
         checked=self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone()
         session=self.session(symbol,day)
@@ -156,6 +168,11 @@ class ReferenceFill:
         if day<'2026-12-07':
             windows.extend([("overnight",day,on0,min(on1,now//300*300)),
                             ("overnight",prev,pn0,pn1)])
+        if day>="2026-12-07":
+            for d in (day,prev):
+                if d<"2026-12-07":continue
+                ea,eb=early_bounds(d)
+                windows.append(("early",d,ea,min(eb,now//300*300)))
         end=min(clock(day,9,30),now//300*300)
         if end>smart_start(day):
             windows.insert(2,("pre",day,smart_start(day),end))
@@ -174,7 +191,7 @@ class ReferenceFill:
         return day,pending
 
     def next_job(self,symbol,now=None,min_day=None):
-        calendar_day=datetime.fromtimestamp(int(time.time()) if now is None else int(now),ET).date().isoformat()
+        calendar_day=reference_target(int(time.time()) if now is None else int(now))
         check=self.db.execute("SELECT anchor_day FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone()
         if not check or (check[0]<calendar_day and datetime.fromisoformat(calendar_day).weekday()<5):
             if time.monotonic()>=self.retry.get((symbol,"schedule",calendar_day),0):
@@ -203,11 +220,11 @@ class ReferenceFill:
                 return
             # At most one day's minute bars; save only the requested D-1/D0 segment.
             request_contract=contract
-            if seg=="overnight":
+            if seg in ("overnight","early"):
                 # IBKR documents direct OVERNIGHT routing for overnight market data.
                 # Copy, never mutate the live SMART contract.
                 request_contract=copy(contract)
-                request_contract.exchange="OVERNIGHT"
+                request_contract.exchange="EARLY" if seg=="early" else "OVERNIGHT"
             bars=await ib.reqHistoricalDataAsync(request_contract,endDateTime=utc(hi),
                 durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",
                 useRTH=seg=="rth",formatDate=2,keepUpToDate=False,timeout=25)
