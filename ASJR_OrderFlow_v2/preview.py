@@ -86,7 +86,8 @@ class PreviewHub:
         start = time.monotonic()
         try:
             symbol = collector.selected
-            if symbol not in collector.watchlist:
+            selectable=getattr(collector,'selectable',lambda s:s in collector.watchlist)
+            if not selectable(symbol):
                 raise ValueError('No selected ticker')
             state = getattr(collector, 'snapshot_v2', collector.snapshot)(symbol, self.minutes)
             tape = (shared_tape or self.tape)(collector, symbol, limit=40)

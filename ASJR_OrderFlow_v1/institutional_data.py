@@ -3,6 +3,10 @@ import math
 import time
 
 def captured_tape(collector,symbol,limit=40):
+    multi=getattr(collector,"multi",None)
+    if multi is not None and multi.secondary(symbol) is not None:
+        return dict(symbol=symbol,contract=None,trades=[],quote=None,quote_fresh=False,
+                    depth="Candle-only; no L1 quote",demo=False)
     if symbol not in collector.watchlist:
         raise ValueError("Unknown watchlist ticker")
     key=collector.storage_key(symbol)

@@ -2,6 +2,7 @@
 const ASJRWorkspaceTools=(()=>{
  const finite=Number.isFinite, qty=n=>finite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:2}):"—", signed=n=>finite(n)?(n>0?"+":"")+qty(n):"—";
  function ladder(s){
+  if(s.data_mode==="candles")return [];
   const step=s.volume_unit==="contracts"?.25:.01,q=s.tape?.quote,mark=s.bars?.at(-1)?.close,mid=q&&finite(q.bid)&&finite(q.ask)&&q.bid>0&&q.bid<=q.ask?(q.bid+q.ask)/2:mark;
   if(!finite(mid))return [];
   const valid=q&&finite(q.bid)&&finite(q.ask)&&q.bid>0&&q.ask>=q.bid,center=Math.round(mid/step),bid=valid&&finite(q.bid_size)&&q.bid_size>=0?Math.round(q.bid/step):null,ask=valid&&finite(q.ask_size)&&q.ask_size>=0?Math.round(q.ask/step):null;

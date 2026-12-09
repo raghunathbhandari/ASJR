@@ -179,6 +179,8 @@ class Collector:
         if self.multi is not None:
             state["multi_ticker"]=self.multi.registry.to_dict()
             state["candle_health"]=self.multi.metrics()
+            state["watchlist"]=self.multi.all_symbols()
+            state["enabled"].update({x.instrument.symbol:x.enabled for x in self.multi.registry.secondary})
         return state
 
     def reload(self):
@@ -193,8 +195,11 @@ class Collector:
         except (OSError, ValueError, AttributeError) as exc:
             self.watch_error = str(exc)[:200] # retain previous valid list
 
+    def selectable(self,s):
+        return s in self.watchlist or (self.multi is not None and self.multi.secondary(s) is not None)
+
     def select(self,s):
-        if s not in self.watchlist:
+        if not self.selectable(s):
             raise ValueError("Symbol not in Today's Watchlist")
         self.selected = s
 
@@ -638,6 +643,9 @@ class Collector:
             await asyncio.sleep(min(300,20*2**(self.reconnect_attempts-1)))
 
     def snapshot_v2(self,s,minutes):
+        if self.multi is not None and self.multi.secondary(s) is not None:
+            state=self.multi.chart_state(s,minutes)
+            return dict(state,**self.watchlist_state())
         # Called synchronously by optional V2 hub on the existing collector owner.
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is None:
@@ -660,6 +668,8 @@ class Collector:
         return result
 
     def snapshot(self,s,minutes):
+        if self.multi is not None and self.multi.secondary(s) is not None:
+            return dict(self.multi.chart_state(s,minutes),**self.watchlist_state())
         if s not in self.watchlist:
             raise ValueError("Unknown watchlist ticker")
         now=time.monotonic()
@@ -700,6 +710,9 @@ class Collector:
                     age=age,error=('Live persistence unconfirmed' if status=='IMPORT ERROR' else 'Interrupted capture; coverage review required' if status=='COVERAGE UNVERIFIED' else self.errors.get(s,"") or self.connection_error),watch_error=self.watch_error,
                     **(self.future_fill.snapshot(self.storage_key(s),flow,minutes,self.gapfill.tickfill if self.gapfill else None, floor_for(s,self.runtime) if self.gapfill else None) if is_future else self.gapfill.snapshot(s,flow,minutes,now=asof) if self.gapfill else flow.snapshot(minutes)))
 
+        if self.multi is not None:
+            result.update(self.watchlist_state())
+            result["data_mode"]="ticks"
         return annotate(result,flow,minutes)
 
     def close(self):

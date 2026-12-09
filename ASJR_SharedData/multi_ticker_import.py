@@ -14,6 +14,7 @@ from .candle_worker import CandleStore, CandleWorker, RecoveryWindow
 from .referencefill import schedule_sessions, clock
 from .history_session import HistoryDeferred
 from .health import atomic_json
+from .secondary_chart import SecondaryCharts
 
 ET=ZoneInfo("America/New_York")
 CALENDAR_REFRESH=1800
@@ -73,6 +74,18 @@ class MultiTickerImport:
         self.pacing_pending=False
         self.paused=False
         self.turn=0
+        self.charts=SecondaryCharts(self)
+
+    def secondary(self,symbol):
+        return next((x.instrument for x in self.registry.secondary if x.instrument.symbol==symbol),None)
+
+    def all_symbols(self):
+        return [p.symbol for p in self.registry.primary]+[x.instrument.symbol for x in self.registry.secondary]
+
+    def chart_state(self,symbol,minutes):
+        meta=self.secondary(symbol)
+        if meta is None:raise ValueError("Unknown secondary ticker")
+        return self.charts.snapshot(meta,minutes,self.clock())
 
     def primary_settings(self):
         return ({p.symbol:p.enabled for p in self.registry.primary},
@@ -95,7 +108,9 @@ class MultiTickerImport:
         self.registry=r
         self.worker.apply_registry(r)
         settings,types=self.primary_settings()
+        selected=self.owner.selected
         self.owner.apply_watchlist(settings,types)
+        if self.secondary(selected) is not None:self.owner.selected=selected
         for k in list(self.calendar):
             if k not in self.worker.desired:self.calendar.pop(k,None)
         for k in list(self.calendar_retry):
