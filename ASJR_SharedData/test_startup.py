@@ -47,6 +47,26 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
         (self.live/"multi_ticker_registry.json").touch()
         self.assertTrue(select(self.live,commit="a"*40,now=700))
+    def test_routine_shared_paper_restart_60s_preserves_history_reservation(self):
+        self.approve()
+        path=self.live/APPROVAL
+        d=json.loads(path.read_text())
+        d.update(mode="PAPER",shared_restart=True,last_history_stopped_epoch=100,approved_epoch=150)
+        path.write_text(json.dumps(d))
+        (self.live/"enable_mckv2_paper_execution").touch()
+        (self.live/"multi_ticker_registry.json").touch()
+        from .history_session import HistoryDeferred,pacing_deadline
+        with self.assertRaises(HistoryDeferred):select(self.live,commit="a"*40,now=160)
+        ledger=self.live/"shared_history_pacing.json"
+        ledger.write_text(json.dumps(dict(format=1,owner="fixture",written=90,blocked_until=690)))
+        ledger.chmod(0o600)
+        with self.assertRaisesRegex(RuntimeError,"Owner cooldown"):select(self.live,commit="a"*40,now=159.9)
+        self.assertTrue(select(self.live,commit="a"*40,now=160))
+        self.assertEqual(pacing_deadline(self.live,now=160,required=True),(690,"fixture"))
+        d["shared_restart"]=False
+        path.write_text(json.dumps(d))
+        with self.assertRaisesRegex(RuntimeError,"Owner cooldown"):select(self.live,commit="a"*40,now=160)
+
     def test_recovery_approval_blocks_normal_startup(self):
         (self.live/RECOVERY_APPROVAL).touch()
         self.assertTrue(legacy_fenced(self.live))
