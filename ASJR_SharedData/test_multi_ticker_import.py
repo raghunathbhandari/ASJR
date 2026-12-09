@@ -133,3 +133,49 @@ class MultiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(m.registry.desired_ticks(),("MES",))
                 with self.assertRaises(ValueError):m.command(dict(action="primary",revision=0,symbol="MNQ",enabled=True))
             finally:db.close()
+
+    def test_watchlist_freshness_requires_current_active_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                now=clock("2026-12-09",10)
+                o=SimpleNamespace(runtime=Path(tmp),db=db,state="CONNECTED")
+                r=Registry.defaults().add_secondary(QualifiedStock("NVDA",101,"NASDAQ","0.01"))
+                m=MultiTickerImport(o,r)
+                m.plans[101]={"open":True}
+                m.worker.updated[101]=now
+                m.worker.developing[101]=SimpleNamespace(ts=now)
+                self.assertEqual(m.secondary_status(101,now),"SUBSCRIBING")
+                m.worker.active[101]=(None,None,r.secondary[0].instrument)
+                self.assertEqual(m.secondary_status(101,now),"LIVE")
+                m.worker.developing[101]=SimpleNamespace(ts=now-180)
+                self.assertEqual(m.secondary_status(101,now),"WAITING / STALE")
+                m.worker.developing[101]=SimpleNamespace(ts=now)
+                m.paused=True
+                self.assertEqual(m.secondary_status(101,now),"WAITING / STALE")
+                m.paused=False;m.registry_error=True
+                self.assertEqual(m.secondary_status(101,now),"ERROR / UNVERIFIED")
+            finally:db.close()
+
+    def test_primary_change_reference_exact_prior_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                now=clock("2026-12-09",10)
+                end=clock("2026-12-08",13)
+                key="FUT:MES:123"
+                o=SimpleNamespace(runtime=Path(tmp),db=db,
+                    future_fill=SimpleNamespace(schedules={key:(0,[
+                        ("2026-12-08",clock("2026-12-07",18),end),
+                        ("2026-12-09",clock("2026-12-08",18),clock("2026-12-09",17))])}))
+                m=MultiTickerImport(o,Registry.defaults())
+                db.executescript("CREATE TABLE future_bars(storage_key TEXT,ts INTEGER,close REAL); CREATE TABLE reference_sessions(symbol TEXT,target_day TEXT,rth_end INTEGER); CREATE TABLE reference_bars(symbol TEXT,ts INTEGER,close REAL);")
+                db.execute("INSERT INTO reference_sessions VALUES(?,?,?)",("COHR","2026-12-09",end))
+                db.execute("INSERT INTO reference_bars VALUES(?,?,?)",("COHR",end-120,100))
+                self.assertIsNone(m._primary_close("COHR","COHR",now))
+                db.execute("INSERT INTO reference_bars VALUES(?,?,?)",("COHR",end-60,101))
+                self.assertEqual(m._primary_close("COHR","COHR",now)[:2],(101,end))
+                db.execute("INSERT INTO future_bars VALUES(?,?,?)",(key,end-60,6050))
+                self.assertEqual(m._primary_close("MES",key,now)[:2],(6050,end))
+                self.assertIsNone(m._primary_close("MES","FUT:MES:unresolved",now))
+            finally:db.close()
