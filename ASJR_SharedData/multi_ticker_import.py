@@ -9,12 +9,14 @@ import asyncio
 import os
 import time
 import sqlite3
+import math
 from .ticker_registry import RegistryStore, PRIMARY_FUTURES, PRIMARY, QualifiedStock, symbol_key
 from .candle_worker import CandleStore, CandleWorker, RecoveryWindow
 from .referencefill import schedule_sessions, clock
 from .history_session import HistoryDeferred
 from .health import atomic_json
 from .secondary_chart import SecondaryCharts
+from .sessionlevels import trading_day
 
 ET=ZoneInfo("America/New_York")
 CALENDAR_REFRESH=1800
@@ -179,6 +181,41 @@ class MultiTickerImport:
             return True
         return False
 
+    def _primary_close(self,s,key,now):
+        """Exact last minute of a broker-known prior session, not settlement."""
+        future=s in PRIMARY_FUTURES
+        target=trading_day(now,future)
+        if future:
+            if key.endswith(":unresolved"):return None
+            sessions=self.owner.future_fill.schedules.get(key,(0,[]))[1]
+            dates=sorted({d for d,_,_ in sessions})
+            if target not in dates or dates.index(target)==0:return None
+            prev=dates[dates.index(target)-1]
+            end=max(b for d,_,b in sessions if d==prev)
+            row=self.owner.db.execute("SELECT close FROM future_bars WHERE storage_key=? AND ts=?",(key,end-60)).fetchone()
+            basis="Prior CME session last minute close; estimate, not settlement"
+        else:
+            session=self.owner.db.execute("SELECT rth_end FROM reference_sessions WHERE symbol=? AND target_day=?",(s,target)).fetchone()
+            if not session:return None
+            end=session[0]
+            row=self.owner.db.execute("SELECT close FROM reference_bars WHERE symbol=? AND ts=?",(s,end-60)).fetchone()
+            basis="Prior broker-calendar RTH last minute close; estimate"
+        if end>now or not row or row[0] is None or not math.isfinite(row[0]) or row[0]<=0:return None
+        return row[0],end,basis
+
+    def secondary_status(self,k,now):
+        """A recent callback alone is not evidence of a current market bar."""
+        if k not in self.worker.desired:return "DISABLED"
+        if self.registry_error or self.worker.write_fault or k in self.worker.errors:return "ERROR / UNVERIFIED"
+        if self.paused or self.owner.state!="CONNECTED" or not self.worker.accept_updates:return "WAITING / STALE"
+        if k not in self.worker.active:return "SUBSCRIBING"
+        if not self.plans.get(k,{}).get("open"):return "CLOSED / UNVERIFIED"
+        bar=self.worker.developing.get(k)
+        updated=self.worker.updated.get(k)
+        if (bar is None or updated is None or not 0<=now-updated<=30
+                or not 0<=now-bar.ts<120):return "WAITING / STALE"
+        return "BACKFILLING" if any(w.con_id==k for w in self.worker.windows) else "LIVE"
+
     def watch_rows(self):
         now=self.clock()
         if self.watch_cache is not None and self.mono()<self.watch_due:return self.watch_cache
@@ -187,9 +224,12 @@ class MultiTickerImport:
             s=p.symbol;key=self.owner.storage_key(s)
             trade=self.owner.db.execute("SELECT ts,price FROM ticks WHERE symbol=? AND kind='trade' ORDER BY ts DESC,id DESC LIMIT 1",(key,)).fetchone()
             age=None if trade is None else max(0,now-trade[0])
-            ready=bool(p.enabled and self.owner.state=="CONNECTED" and s in self.owner.active and len(self.owner.active[s][1])==2 and age is not None and age<=30)
+            ready=bool(p.enabled and not self.registry_error and not self.paused and self.owner.state=="CONNECTED" and s in self.owner.active and len(self.owner.active[s][1])==2 and age is not None and age<=30)
+            reference=self._primary_close(s,key,now)
+            change=(trade[1]/reference[0]-1)*100 if reference and trade and trade[0]>=reference[1] and trade[1] is not None and math.isfinite(trade[1]) and trade[1]>0 else None
             rows.append(dict(symbol=s,mode="ticks",enabled=p.enabled,price=trade[1] if trade else None,age=age,
-                change_pct=None,status="DISABLED" if not p.enabled else "LIVE" if ready else "WAITING / STALE",trade_ready=False))
+                change_pct=change,change_basis=reference[2] if reference else "Prior session close unavailable",
+                status="DISABLED" if not p.enabled else "LIVE" if ready else "WAITING / STALE",trade_ready=False))
         for entry in self.registry.secondary:
             meta=entry.instrument;k=meta.con_id
             bar=self.worker.developing.get(k)
@@ -204,10 +244,7 @@ class MultiTickerImport:
                 # when nominal close minute is actually stored; early closes not certified.
                 prior=self.owner.db.execute("SELECT close FROM secondary_candles WHERE con_id=? AND ts=?",(k,clock(prev,15,59))).fetchone()
             change=(price/prior[0]-1)*100 if price is not None and prior and prior[0]>0 else None
-            status=("DISABLED" if not entry.enabled else "ERROR" if k in self.worker.errors or self.worker.write_fault else
-                    "BACKFILLING" if any(w.con_id==k for w in self.worker.windows) else
-                    "LIVE" if plan.get("open") and age is not None and age<=30 else
-                    "CLOSED / UNVERIFIED" if not plan.get("open") else "WAITING / STALE")
+            status=self.secondary_status(k,now)
             rows.append(dict(symbol=meta.symbol,mode="candles",enabled=entry.enabled,price=price,age=age,
                 change_pct=change,change_basis="Available prior 15:59 ET close; estimate",status=status,trade_ready=False))
         self.watch_cache=rows
@@ -234,12 +271,15 @@ class MultiTickerImport:
                 raise ValueError("Primary stream limit exceeded")
         except (ValueError,OSError,TypeError):
             self.registry_error=True
+            self.watch_due=0
             return
+        if self.registry_error:self.watch_due=0
         self.registry_error=False
         if r==self.registry:return
         self._apply(r)
 
     def connectivity(self,code):
+        self.watch_due=0
         if code in (1100,1101,1300,10197):
             self.paused=True
             self.worker.accept_updates=False
@@ -252,11 +292,13 @@ class MultiTickerImport:
             self.next_check=0
 
     def connected(self):
+        self.watch_due=0
         self.paused=False
         self.worker.accept_updates=True
         self.next_check=0
 
     def disconnected(self):
+        self.watch_due=0
         if self.owner.ib and self.owner.ib.isConnected():
             raise RuntimeError("Old live socket not confirmed disconnected")
         self.worker.disconnected()
@@ -271,6 +313,7 @@ class MultiTickerImport:
         if code==10225 or code in (101,162,200,354,420,10089,10167,10186,10189):
             for key,(bars,_,_) in self.worker.active.items():
                 if getattr(bars,"reqId",None)==req_id:
+                    self.watch_due=0
                     self.reset_ids.add(req_id)
                     self.worker.errors[key]="BROKER "+str(code)
                     self.worker.updated.pop(key,None)
