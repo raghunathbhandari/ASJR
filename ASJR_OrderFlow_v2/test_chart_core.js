@@ -16,3 +16,13 @@ const tests={
  "Renko ignores incomplete source bars"(){const bars=[{time:0,close:100},{time:60,close:104},{time:120,close:110}];const b=core.modes.renko(bars,60,2,.25,150);assert.equal(b.at(-1).close,104);assert.ok(b.every(r=>r.sourceTime<=150));}
 };
 for(const [name,test] of Object.entries(tests)){test();console.log("PASS "+name);}
+
+// Additional analysis fixtures (no broker/network).
+{
+ const a=core.analysis,bar={time:1765267200,open:100,high:100.75,low:100,close:100.75,volume:128,footprint:[{cents:10000,buy:10,sell:2,unknown:0},{cents:10025,buy:30,sell:3,unknown:0},{cents:10050,buy:30,sell:3,unknown:0},{cents:10075,buy:45,sell:5,unknown:0}]};
+ assert.equal(a.stats(bar).delta,102);assert.equal(a.stats(bar).volume,128);assert.equal(a.stats({footprint:[]}),null);
+ assert.equal(a.features(bar,25,10,true).stack.size,3);
+ assert.equal(a.profileLevels([{price:100,volume:10},{price:101,volume:80},{price:102,volume:10}]).poc,101);
+ const s={timeframe:1,volume_unit:"contracts",bars:[bar,{...bar,time:bar.time+60,footprint:[]},{...bar,time:bar.time+120}]};const cv=a.cvd(s);assert.equal(cv[0].value,102);assert.equal(cv[1].value,null);assert.equal(cv[2].value,204);assert.equal(cv[2].partial,true);
+ console.log("PASS additional analysis observed-only fixtures");
+}

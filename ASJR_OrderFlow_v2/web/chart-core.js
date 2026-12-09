@@ -244,6 +244,91 @@ const ASJRVP=(()=>{
  return {totals,ranges,nodes};
 })();
 
+// Optional analysis: observed footprint bins only, no additional feeds or fabricated volume.
+const analysis=(()=>{
+ const finite=Number.isFinite,keys=["tickVP","imbalance","cvd","nodes","splitVP","stats","candidates","largeTrades"],barMemo=new WeakMap(),stateMemo=new WeakMap();
+ function stats(b){
+  const t=ASJRVP.totals(b);if(!t||t.volume<=0)return null;
+  const known=t.buy+t.sell;
+  return {...t,deltaPct:known?100*t.delta/known:null,ratio:t.sell>0?t.buy/t.sell:null,oneSided:t.sell===0&&t.buy>0,coverage:finite(b.volume)&&b.volume>0?100*t.volume/b.volume:null};
+ }
+ function features(b,bin,min,closed){
+  const old=barMemo.get(b),key=bin+"/"+min+"/"+closed;if(old?.key===key)return old.result;
+  const t=stats(b),out={stack:new Map(),candidate:[],stats:t};
+  if(t&&Number.isInteger(bin)&&bin>0){
+   const rows=[...t.rows].sort((a,b)=>a.cents-b.cents),map=new Map(rows.map(r=>[r.cents,r]));
+   for(const side of ["buy","sell"]){
+    let run=[],prev=null;
+    const flush=()=>{if(run.length>=3)for(const n of run)out.stack.set(n,side);run=[];};
+    for(const r of rows){
+     const other=map.get(r.cents+(side==="buy"?-bin:bin)),opp=side==="buy"?"sell":"buy";
+     // Require observed adjacent level and nonzero opposing volume; absent is not zero.
+     if(prev!==null&&r.cents!==prev+bin)flush();
+     if(other&&other[opp]>0&&r[side]>=min&&r[side]>=3*other[opp]&&r.unknown===0&&other.unknown===0)run.push(r.cents);else flush();
+     prev=r.cents;
+    }flush();
+   }
+   // Conservative closed-bar candidates, never trade instructions. Require near-complete captured volume.
+   const range=b.high-b.low,lo=rows[0],hi=rows.at(-1),nearLow=lo&&Math.abs(lo.cents/100-b.low)<=bin/100,nearHigh=hi&&Math.abs(hi.cents/100-b.high)<=bin/100;
+   if(closed&&range>0&&t.coverage>=99&&t.coverage<=101&&t.unknown===0&&rows.length>=3){
+    if(nearLow&&lo.sell>=min&&lo.sell>=3*Math.max(1,lo.buy)&&(b.close-b.low)/range>=.65)out.candidate.push("Abs? low");
+    if(nearHigh&&hi.buy>=min&&hi.buy>=3*Math.max(1,hi.sell)&&(b.high-b.close)/range>=.65)out.candidate.push("Abs? high");
+    const vol=r=>r.buy+r.sell+r.unknown;
+    if(nearLow&&rows[1].cents===lo.cents+bin&&vol(rows[1])>=min&&vol(lo)>0&&vol(lo)<=.25*vol(rows[1])&&(b.close-b.low)/range>=.65)out.candidate.push("Exh? low");
+    if(nearHigh&&rows.at(-2).cents===hi.cents-bin&&vol(rows.at(-2))>=min&&vol(hi)>0&&vol(hi)<=.25*vol(rows.at(-2))&&(b.high-b.close)/range>=.65)out.candidate.push("Exh? high");
+   }
+  }
+  barMemo.set(b,{key,result:out});return out;
+ }
+ function profileLevels(rows){
+  const sorted=rows.filter(r=>finite(r.price)&&finite(r.volume)&&r.volume>0).sort((a,b)=>a.price-b.price);
+  if(!sorted.length)return null;
+  const total=sorted.reduce((s,r)=>s+r.volume,0);
+  let p=0;for(let i=1;i<sorted.length;i++)if(sorted[i].volume>sorted[p].volume)p=i;
+  let l=p,h=p,sum=sorted[p].volume;
+  while(sum<.7*total&&(l>0||h<sorted.length-1)){
+   if(h===sorted.length-1||(l>0&&sorted[l-1].volume>=sorted[h+1].volume))sum+=sorted[--l].volume;else sum+=sorted[++h].volume;
+  }
+  return {poc:sorted[p].price,val:sorted[l].price,vah:sorted[h].price,total};
+ }
+ function loadedProfile(s,day){
+  const session=s.session_levels?.[day],start=session?.start,end=session?.asof??session?.end;
+  if(!finite(start)||!finite(end))return null;
+  const bins=new Map();let count=0,expectedVolume=0,capturedVolume=0;
+  const secs=Number(s.timeframe)*60;
+  for(const b of s.bars||[]){
+   // Never attribute a bar crossing a session boundary to the wrong date.
+   if(!finite(b.time)||b.time<start||b.time>=end||b.time+secs>session.end)continue;
+   if(finite(b.volume)&&b.volume>=0)expectedVolume+=b.volume;
+   const t=stats(b);if(!t)continue;count++;capturedVolume+=t.volume;
+   for(const r of t.rows){const v=bins.get(r.cents)||{price:r.cents/100,buy:0,sell:0,unknown:0};for(const k of ["buy","sell","unknown"])v[k]+=r[k];bins.set(r.cents,v);}
+  }
+  const rows=[...bins.values()].map(r=>({...r,volume:r.buy+r.sell+r.unknown,delta:r.buy-r.sell})).sort((a,b)=>a.price-b.price);
+  return {day,rows,levels:profileLevels(rows),coverage:"loaded captured bins; partial",count,expectedVolume,capturedVolume};
+ }
+ function profiles(s,day){
+  let cache=stateMemo.get(s);if(!cache){cache={profiles:new Map()};stateMemo.set(s,cache);}
+  if(cache.profiles.has(day))return cache.profiles.get(day);
+  const prior=s.session_levels?.[day]?.prior_day|| (day===s.reference_target_day?s.reference_day:null);
+  const raw=s.current_session_profile;
+  const current=raw?.day===day&&Array.isArray(raw.rows)?{...raw,levels:profileLevels(raw.rows),coverage:"captured/recovered bins; not certified"}:loadedProfile(s,day);
+  const result={current,prior:prior?loadedProfile(s,prior):null};
+  if(cache.profiles.size>=4)cache.profiles.clear();cache.profiles.set(day,result);return result;
+ }
+ function cvd(s){
+  let cache=stateMemo.get(s);if(!cache){cache={profiles:new Map()};stateMemo.set(s,cache);}if(cache.cvd)return cache.cvd;
+  let day=null,sum=0,partial=false,last=null;const out=[];
+  for(const b of s.bars||[]){
+   if(!finite(b.time))continue;
+   const d=sessionKey(b.time,s.volume_unit==="contracts");if(d!==day){day=d;sum=0;partial=false;last=null;}
+   const t=stats(b);const gap=last!==null&&b.time-last>Number(s.timeframe)*60;last=b.time;
+   if(gap||!t||t.coverage===null||Math.abs(t.coverage-100)>1||t.unknown>0)partial=true;
+   if(t)sum+=t.delta;
+   out.push({time:b.time,day,value:t?sum:null,partial,break:gap||!t});
+  }cache.cvd=out;return out;
+ }
+ return {keys,stats,features,profileLevels,loadedProfile,profiles,cvd};
+})();
  function paletteFor(theme,scheme){
   return directionalColors(Object.hasOwn(PALETTES,theme)?theme:"dark",Object.hasOwn(CANDLE_SCHEMES,scheme)?scheme:"green-red");
  }
@@ -281,6 +366,6 @@ const ASJRVP=(()=>{
   const fresh=s.status==="RECEIVING"&&!s.demo&&Number.isFinite(s.age)&&s.age<=30&&Number.isFinite(s.last_ts)&&now-s.last_ts<=30&&s.last_ts<=now+5;
   return {price,fresh,label:fresh?ASJRLabels.remaining(s,Number(s.timeframe||s.chart_tf||5)*60,now)||"LAST":"STALE"};
  }
- return {formatPrice,formatNumber,parsePrice,paletteFor,levels,referenceLabels,sessionScope,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP};
+ return {formatPrice,formatNumber,parsePrice,paletteFor,levels,referenceLabels,sessionScope,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP,analysis};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartCore;

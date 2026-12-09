@@ -104,3 +104,5 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 .ref-check{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:10px;cursor:pointer;color:var(--text)}.ref-check input{width:14px;height:14px;margin:0;accent-color:var(--pos)}
 
 #mainMenu:not([open])>nav{display:none!important}
+
+#analysisDialog{width:min(430px,94vw)}.analysis-option{display:flex;align-items:flex-start;gap:9px;padding:7px 0;border-bottom:1px solid var(--border)}.analysis-option input{margin-top:3px}.analysis-option small{display:block;margin-top:2px;color:var(--text);opacity:.75;font-size:11px}.analysis-note{font-size:11px;line-height:1.4}.analysis-threshold{display:flex;align-items:center;gap:8px;padding:9px 0;flex-wrap:wrap}.analysis-threshold input{width:145px;max-width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);padding:5px}#openAnalysis[aria-pressed=true]{color:var(--pos);border-color:var(--pos)}
