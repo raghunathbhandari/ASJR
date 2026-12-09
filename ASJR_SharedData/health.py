@@ -28,6 +28,7 @@ EVIDENCE={
     "Unclean live persistence; coverage unverified","Importer not connected",
     "Historical request failure","Importer stopped unexpectedly",
     "Interrupted capture; coverage review required",
+    "Capture resumed; historical gap unverified",
     "Secondary candle persistence fault","Secondary candle import degraded",
 }
 
@@ -124,6 +125,8 @@ def snapshot(owner,stopped=False,now=None):
         status,evidence="FAIL","Secondary candle persistence fault"
     elif status=="PASS" and any(candle.get(k) for k in ("registry_error","calendar_pending","stale_open","errors","recovery_windows")):
         status,evidence="WARN","Secondary candle import degraded"
+    if status=="PASS" and (runtime/"shared_import_capture_gap_notice.json").is_file():
+        status,evidence="WARN","Capture resumed; historical gap unverified"
     safe_candle={k:candle[k] for k in ("configured","active","pending_rows","recovery_windows","dropped","invalid","stored","write_fault","calendar_pending","stale_open","errors","registry_error") if type(candle.get(k)) in (int,bool)}
     # Explicit fixed fields only; no symbols, prices, account, raw exception text.
     fields=("accepted","committed","rejected","pending","capacity","oldest_ms","last_commit","last_commit_ms","persistence_p95_ms")
@@ -143,7 +146,10 @@ async def heartbeat(owner):
     due=time.monotonic()
     while True:
         owner.health_wake_lag_ms=round(max(0.,time.monotonic()-due)*1000,2)
-        try:publish(owner)
+        try:
+            from .recovered_capture import auto_recover
+            if auto_recover(owner):LOG.warning("SHARED IMPORT | capture resumed; historical gap unverified; evidence archived")
+            publish(owner)
         except OSError:LOG.error("SHARED IMPORT | health heartbeat write failed")
         due=time.monotonic()+5
         await asyncio.sleep(5)
