@@ -31,6 +31,20 @@ function seriesChange(before,after){
  if(before.at(-1).time!==after[before.length-1]?.time)return "reset";
  return after.length===before.length&&sameOHLC(before.at(-1),after.at(-1))?"none":"tail";
 }
+// Main chart never inherits a persisted "lines off" setting. Labels are independent.
+function referencePresentation(scope,palette,settings={},always=false){
+ const lines=always||settings.showReferenceLines!==false?core.referenceLabels(scope,palette):[];
+ return {lines,labels:settings.labelsVisible===false?[]:lines};
+}
+function drawReferenceStrokes(ctx,series,refs,right,floor){
+ ctx.save();
+ for(const r of refs){
+  const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;
+  ctx.strokeStyle=r.color;ctx.lineWidth=r.lineWidth;ctx.setLineDash(r.lineStyle===2?[5,5]:r.lineStyle===1?[2,3]:[]);
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();
+ }
+ ctx.restore();
+}
 function create(host,overlay,options={}){
  const L=options.library||globalThis.LightweightCharts;if(!L)throw Error("Existing V1 chart library unavailable");
  let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={},brokerLines=[];
@@ -98,9 +112,10 @@ function create(host,overlay,options={}){
   const atRight=ix>=displayBars.length-1;
   const viewBar=displayBars[ix],scope=core.sessionScope(latest,atRight?null:(viewBar?.sourceTime??viewBar?.time));
   const historical=scope.reference_target_day!==latest.reference_target_day;
-  const allRefs=lastSettings.showReferenceLines===false?[]:core.referenceLabels(scope,palette);
+  const presentation=referencePresentation(scope,palette,lastSettings,options.alwaysReferenceLines===true);
+  const allRefs=presentation.lines;
   const rk=JSON.stringify([allRefs,labelsVisible]);
-  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=allRefs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
+  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=allRefs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,lineVisible:!options.alwaysReferenceLines,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
   if(latest.session_levels)legend.mode="Levels "+scope.reference_target_day+(historical?" · historical session summary (not replay)":" · live session")+(scope.session_summary?"":" · unavailable")+(scope.reference_provisional?.length?" · * provisional":"");
  const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode=[legend.mode,"Completed source closes only"].filter(Boolean).join(" · ");legend.delta=showDeltaStrip?"No per-brick delta":"";}return;}
@@ -195,16 +210,19 @@ function create(host,overlay,options={}){
  ctx.restore();
  if(chartMode==="footprint"&&half<64)legend.row+=" · zoom in for numbers";
 
+  // Main chart lines are explicitly painted above custom footprint/profile graphics.
+  // Axis tags remain native and independently toggleable; no duplicate native strokes.
+  if(options.alwaysReferenceLines)drawReferenceStrokes(ctx,series,allRefs,right,floor);
   // Native price tag plus an explicit full-width market-price line above custom graphics.
   const market=core.mark(latest),marketY=market?series.priceToCoordinate(market.price):null;
   if(num(marketY)&&marketY>=0&&marketY<=floor){ctx.save();ctx.strokeStyle=palette.close;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(0,marketY);ctx.lineTo(right,marketY);ctx.stroke();ctx.restore();}
-  const refs=labelsVisible?allRefs:[];
+  const refs=presentation.labels;
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
   if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=['PendingSubmit','ApiPending','PendingCancel'].includes(r.status)?(theme==='light'?'#8b6418':'#d1b879'):r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:r.pnlValue>0?palette.pos:r.pnlValue<0?palette.neg:(getComputedStyle(document.body).getPropertyValue('--text').trim()||palette.pos);ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();/* Working-order DOM layer owns labels; canvas only draws confirmed price lines. */}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
  return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
-return {create,seriesChange,validBars,visibleBars};
+return {create,seriesChange,validBars,visibleBars,referencePresentation,drawReferenceStrokes};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartPanel;

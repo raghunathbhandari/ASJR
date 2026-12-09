@@ -172,6 +172,7 @@ with sync_playwright() as p:
     page.click('[data-candle=footprint][data-step="0"]')
     page.click('#mainLabelsToggle')
     expect(page.locator('#mainLabelsToggle')).to_have_text('Labels OFF')
+    assert page.evaluate("""()=>{const c=ASJRChartCore,p=ASJRChartPanel.referencePresentation({reference_levels:{pdh:102,pdl:99}},c.paletteFor('dark','monk'),{showReferenceLines:false,labelsVisible:false},true);return p.lines.length===2&&p.labels.length===0;}""")
     page.click('#mainLabelsToggle')
     expect(page.locator('#mainLabelsToggle')).to_have_text('Labels ON')
     page.locator('#mainMenu summary').click()

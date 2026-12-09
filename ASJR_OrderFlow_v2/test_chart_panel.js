@@ -5,3 +5,13 @@ const panel=require("./web/chart-panel.js");
 const a={time:1,open:1,high:3,low:1,close:2},b={...a,time:2},c={...a,time:3};
 for(const [x,y,z] of [[[],[a],"reset"],[[a],[a],"none"],[[a],[{...a,close:3}],"tail"],[[a,b],[a,b,c],"tail"],[[a,b],[{...a,close:3},b],"reset"],[[a,b],[b],"reset"]])assert.equal(panel.seriesChange(x,y),z);
 console.log("PASS 6 series update cases");
+
+const core=global.ASJRChartCore,palette=core.paletteFor("dark","monk"),scope={reference_levels:{pdh:102,pdl:99}};
+const mainOn=panel.referencePresentation(scope,palette,{showReferenceLines:false,labelsVisible:true},true);
+const mainOff=panel.referencePresentation(scope,palette,{showReferenceLines:false,labelsVisible:false},true);
+assert.equal(mainOn.lines.length,2);assert.deepEqual(mainOff.lines,mainOn.lines);assert.equal(mainOff.labels.length,0);
+assert.equal(panel.referencePresentation(scope,palette,{showReferenceLines:false},false).lines.length,0);
+const strokes=[],ctx={save(){},restore(){},setLineDash(){},beginPath(){},moveTo(x,y){strokes.push([x,y]);},lineTo(x,y){strokes.push([x,y]);},stroke(){}};
+panel.drawReferenceStrokes(ctx,{priceToCoordinate:p=>p-90},mainOff.lines,300,100);
+assert.equal(strokes.length,4);assert.deepEqual(strokes[1],[300,12]);
+console.log("PASS main reference lines stay visible with labels off; subchart lines independent");
