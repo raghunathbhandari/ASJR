@@ -303,6 +303,36 @@ class VisualTrading:
         if not (c and c.secType=="STK" and c.exchange=="SMART"):return None,None,None
         return c.conId,symbol,c
 
+    async def validate_trading_mode(self, requested):
+        """Explicit preflight only. Never switches ports, submits or cancels orders."""
+        if requested not in ("PAPER","LIVE"):
+            raise ValueError("Choose PAPER or LIVE")
+        if requested=="LIVE":
+            return dict(valid=False,account_verified=False,switch_ready=False,
+                        blockers=["LIVE execution adapter not implemented or approved",
+                                  "Separate live gateway, exact account, journal and risk validation required"])
+        if not self.enabled:
+            return dict(valid=False,account_verified=False,switch_ready=False,
+                        blockers=["PAPER execution is disabled"])
+        async with self.lock:
+            try:
+                from paper_account import broker
+                positions,orders=await broker(self)
+                if self.ib.managedAccounts()!=[self.account] or not re.fullmatch(r"DU[0-9]+",self.account or ""):
+                    raise ValueError("PAPER account not verified")
+                local_working=[t for t in self.ib.openTrades() if t.orderStatus.status not in TERMINAL]
+                unresolved=len(self.unresolved())
+                blockers=[]
+                if positions:blockers.append("Account has open positions")
+                if orders or local_working:blockers.append("Account has working orders")
+                if unresolved:blockers.append("Unresolved order requests")
+                return dict(valid=not blockers,account_verified=True,switch_ready=False,
+                            positions=len(positions),working_orders=max(len(orders),len(local_working)),
+                            unresolved=unresolved,blockers=blockers)
+            except Exception:
+                return dict(valid=False,account_verified=False,switch_ready=False,
+                            blockers=["Fresh PAPER account reconciliation unavailable"])
+
     async def connect(self):
         if not self.enabled:raise ValueError("Paper execution disabled; LIVE not enabled in V1")
         if self.ib and self.ib.isConnected() and self.account:return
