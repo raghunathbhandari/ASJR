@@ -15,3 +15,10 @@ const strokes=[],ctx={save(){},restore(){},setLineDash(){},beginPath(){},moveTo(
 panel.drawReferenceStrokes(ctx,{priceToCoordinate:p=>p-90},mainOff.lines,300,100);
 assert.equal(strokes.length,4);assert.deepEqual(strokes[1],[300,12]);
 console.log("PASS main reference lines stay visible with labels off; subchart lines independent");
+
+assert.equal(panel.referenceAxisOptions(mainOff,palette,true).length,0);
+assert.equal(panel.referenceAxisOptions(mainOn,palette,true).length,2);
+assert.ok(panel.referenceAxisOptions(mainOn,palette,true).every(o=>o.axisLabelVisible&&!o.lineVisible));
+const subOff=panel.referencePresentation(scope,palette,{showReferenceLines:true,labelsVisible:false},false);
+assert.ok(panel.referenceAxisOptions(subOff,palette,false).every(o=>!o.axisLabelVisible&&o.lineVisible));
+console.log("PASS reference axis objects removed with main labels off");

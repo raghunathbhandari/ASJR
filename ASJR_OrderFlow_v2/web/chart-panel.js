@@ -36,6 +36,12 @@ function referencePresentation(scope,palette,settings={},always=false){
  const lines=always||settings.showReferenceLines!==false?core.referenceLabels(scope,palette):[];
  return {lines,labels:settings.labelsVisible===false?[]:lines};
 }
+function referenceAxisOptions(presentation,palette,always){
+ // With main labels OFF there are no reference price-line objects at all.
+ // Main horizontal strokes are entirely separate from these native axis tags.
+ const refs=always?presentation.labels:presentation.lines;
+ return refs.map(r=>({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,lineVisible:!always,axisLabelVisible:presentation.labels.includes(r),axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));
+}
 function drawReferenceStrokes(ctx,series,refs,right,floor){
  ctx.save();
  for(const r of refs){
@@ -56,6 +62,11 @@ function create(host,overlay,options={}){
  const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
  const candleColors=up=>{const fill=up?palette.up:palette.down;return {fill,outline:theme==="light"&&fill==="#f2f4f5"?"#59666f":theme==="light"&&fill==="#e8c64d"?"#94721b":fill};};
  function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
+ function setReferenceLabels(on){
+  labelsVisible=!!on;lastSettings={...lastSettings,labelsVisible};
+  if(options.alwaysReferenceLines&&!labelsVisible){for(const l of priceLines)series.removePriceLine(l);priceLines=[];refKey="";}
+  schedule();
+ }
  function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  let linked=false;
@@ -114,8 +125,8 @@ function create(host,overlay,options={}){
   const historical=scope.reference_target_day!==latest.reference_target_day;
   const presentation=referencePresentation(scope,palette,lastSettings,options.alwaysReferenceLines===true);
   const allRefs=presentation.lines;
-  const rk=JSON.stringify([allRefs,labelsVisible]);
-  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=allRefs.map(r=>series.createPriceLine({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,lineVisible:!options.alwaysReferenceLines,axisLabelVisible:labelsVisible,axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));refKey=rk;}
+  const axisOptions=referenceAxisOptions(presentation,palette,options.alwaysReferenceLines===true),rk=JSON.stringify(axisOptions);
+  if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=axisOptions.map(r=>series.createPriceLine(r));refKey=rk;}
   if(latest.session_levels)legend.mode="Levels "+scope.reference_target_day+(historical?" · historical session summary (not replay)":" · live session")+(scope.session_summary?"":" · unavailable")+(scope.reference_provisional?.length?" · * provisional":"");
  const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode=[legend.mode,"Completed source closes only"].filter(Boolean).join(" · ");legend.delta=showDeltaStrip?"No per-brick delta":"";}return;}
@@ -218,11 +229,15 @@ function create(host,overlay,options={}){
   if(num(marketY)&&marketY>=0&&marketY<=floor){ctx.save();ctx.strokeStyle=palette.close;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(0,marketY);ctx.lineTo(right,marketY);ctx.stroke();ctx.restore();}
   const refs=presentation.labels;
   const fresh=core.mark(latest)?.fresh&&!transportStale;core.labels.draw(ctx,chart,series,fresh?latest:{...latest,status:"ERROR"},refs,right,Math.min(floor,bottom),latest.timeframe*60);
+  // Reflect the renderer's last completed reference paint for acceptance diagnostics.
+  overlay.dataset.referenceLines=String(allRefs.length);
+  overlay.dataset.referenceLabels=String(refs.length);
+  overlay.dataset.referenceAxisTags=String(axisOptions.filter(r=>r.axisLabelVisible).length);
   if(brokerLines.length){ctx.save();ctx.font='11px system-ui';ctx.textAlign='left';for(const r of brokerLines){const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;ctx.strokeStyle=['PendingSubmit','ApiPending','PendingCancel'].includes(r.status)?(theme==='light'?'#8b6418':'#d1b879'):r.role==='SL'?palette.neg:r.role==='TP'?palette.pos:r.pnlValue>0?palette.pos:r.pnlValue<0?palette.neg:(getComputedStyle(document.body).getPropertyValue('--text').trim()||palette.pos);ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([4,3]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();/* Working-order DOM layer owns labels; canvas only draws confirmed price lines. */}ctx.restore();}
   options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars});
  }
- return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
+ return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,setReferenceLabels,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
-return {create,seriesChange,validBars,visibleBars,referencePresentation,drawReferenceStrokes};
+return {create,seriesChange,validBars,visibleBars,referencePresentation,referenceAxisOptions,drawReferenceStrokes};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartPanel;
