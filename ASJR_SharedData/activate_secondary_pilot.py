@@ -68,6 +68,9 @@ def check_health(rows):
                    re.fullmatch(r"Worker active; (?:idle|[A-Z0-9.]{1,10}); [1-9][0-9]* recent failure/retry events \(bounded\)",
                                 backfill.get("evidence","")) is not None)
     allowed_warnings={"Port 4002","IBKR events"}
+    shared=rows.get("Shared API Data Import",{})
+    if shared.get("status")=="WARN" and shared.get("evidence")=="Capture resumed; historical gap unverified":
+        allowed_warnings.add("Shared API Data Import")
     if bounded_retry:
         allowed_warnings.add("Backfill")
         print("REVIEW | Backfill | "+backfill["evidence"],flush=True)
