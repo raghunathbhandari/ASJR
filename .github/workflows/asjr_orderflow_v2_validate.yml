@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.39 verify ticker manager UI and selection preservation.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.39 verify fixed subchart readout and daily/weekly line separation.
 on:
   workflow_dispatch:
   push:
