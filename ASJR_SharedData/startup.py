@@ -49,7 +49,6 @@ def select(runtime,commit=None,now=None):
         if (root/APPROVAL).exists() or (root/REVIEWED).exists():raise RuntimeError("Shared approval or reviewed repair present; reviewed rollback required")
         return False
     if not (root.parent/"watchdog_hold").is_file():raise RuntimeError("Hold existing watchdog before manual pilot start")
-    if (root/"enable_mckv2_paper_execution").exists():raise RuntimeError("Remove paper execution marker before read-only pilot")
     if not (root/"ticks.sqlite").is_file():raise RuntimeError("Existing database required")
     approval=root/APPROVAL
     if approval.is_symlink() or not approval.is_file() or approval.stat().st_mode&0o077:
@@ -57,8 +56,11 @@ def select(runtime,commit=None,now=None):
     with approval.open() as f:raw=f.read(16385)
     if len(raw)>16384:raise RuntimeError("Pilot approval invalid")
     data=json.loads(raw)
-    if not isinstance(data,dict) or data.get("mode")!="READ_ONLY" or any(data.get(k) is not True for k in REQUIRED):
+    if not isinstance(data,dict) or data.get("mode") not in ("READ_ONLY","PAPER") or any(data.get(k) is not True for k in REQUIRED):
         raise RuntimeError("Pilot evidence missing")
+    paper=(root/"enable_mckv2_paper_execution").is_file()
+    if paper!=(data["mode"]=="PAPER"):raise RuntimeError("PAPER marker and approved mode must match")
+    if paper and not (root/"multi_ticker_registry.json").is_file():raise RuntimeError("Explicit ticker registry required for PAPER pilot")
     actual=checked_commit() if commit is None else commit
     if data.get("commit")!=actual or not re.fullmatch(r"[0-9a-f]{40}",actual):
         raise RuntimeError("Pilot approval does not match deployment")
