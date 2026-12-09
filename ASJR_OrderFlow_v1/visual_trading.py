@@ -118,7 +118,7 @@ def role(t,p):
 def can_cancel(t,p):
     r=role(t,p)
     return (owned(t) and t.orderStatus.status in CANCELLABLE
-            and (r in ("TP","SL") or (r=="ENTRY" and not p)))
+            and (r in ("TP","SL","CLOSE") or (r=="ENTRY" and not p)))
 
 def cancellation_group(t,p,orders):
     if not can_cancel(t,p):raise ValueError("Order not cancellable")
@@ -926,7 +926,7 @@ class VisualTrading:
                     allowed=CANCELLABLE if a=="cancel" else WORKING
                     if not t or t.orderStatus.status not in allowed:raise ValueError("Order not "+("cancellable" if a=="cancel" else "editable"))
                     r=role(t,p)
-                    if r not in ("ENTRY","TP","SL"):raise ValueError("Unsupported order")
+                    if r not in ("ENTRY","TP","SL","CLOSE") or (r=="CLOSE" and a!="cancel"):raise ValueError("Unsupported order")
                     if r=="ENTRY" and p:raise ValueError("Partial entry fill; manage in IBKR or close position")
                     if a=="cancel":
                         if d.get("expected_role")!=r:raise ValueError("Order role changed; confirm again")
