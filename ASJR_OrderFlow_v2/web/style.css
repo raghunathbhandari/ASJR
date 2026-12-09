@@ -187,3 +187,12 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #toggleTrade .trade-toggle-icon{width:15px;height:15px;flex:none}
 #toggleTrade[aria-pressed=true]{border-color:var(--pos)}
 @media(max-width:800px){#toggleTrade{font-size:11px;min-height:32px;padding:4px 6px}}
+
+/* V2.0.56: persistent last-action feedback, independent of feed status. */
+#actionFeedback{display:flex;flex:none;align-items:center;gap:8px;padding:4px 8px;background:var(--panel);border-bottom:1px solid var(--border);font-size:12px;line-height:1.35}
+#actionFeedback[hidden]{display:none}
+#actionFeedbackText{flex:1;min-width:0;overflow-wrap:anywhere}
+#actionFeedback[data-tone=pending]{border-left:3px solid var(--order-pending)}
+#actionFeedback[data-tone=success]{border-left:3px solid var(--pos)}
+#actionFeedback[data-tone=warning]{border-left:3px solid var(--neg)}
+#dismissActionFeedback{padding:0 6px;flex:none}
