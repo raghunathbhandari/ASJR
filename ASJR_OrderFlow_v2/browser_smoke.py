@@ -502,6 +502,28 @@ with sync_playwright() as p:
     assert page.evaluate("window.savedTp===document.querySelector('#workingOrderLayer [data-role=TP]')&&window.fixtureSocket===window.mockSocket&&window.chartChanges.length===0"),page.evaluate('window.chartChanges')
     assert page.evaluate("window.requests.filter(r=>r.path==='/api/v2/paper/order').length===1&&window.requests.find(r=>r.path==='/api/v2/paper/order').fixture===true")
     capture(page,'04-order-overlay-handoff')
+    # Releasing a TP/SL drag is the confirmation: no dialog, no missing line,
+    # same DOM node at the proposed price until broker acknowledgement.
+    page.evaluate("""()=>{
+      window.confirm=()=>{throw Error('Unexpected amendment confirmation')};
+      const before=window.fetch;
+      window.fetch=(input,options={})=>{
+        const request=options.body?JSON.parse(options.body):{};
+        if(new URL(String(input),location.href).pathname!=='/api/v2/paper/order'||request.action!=='modify')return before(input,options);
+        if(request.confirmed!==true||request.order_id!==101||request.expected_price!==102.25||request.price!==102.5)throw Error('Bad modify fixture');
+        window.requests.push({path:'/api/v2/paper/order',method:'POST',fixture:true});
+        return new Promise(resolve=>{window.resolveAmend=()=>resolve(new Response(JSON.stringify({outcome:'acknowledged',account_epoch:2,state:{...window.fixtureBroker,orders:window.fixtureBroker.orders.map(o=>o.id===101?{...o,price:102.5}:o)}}),{headers:{'Content-Type':'application/json'}}))});
+      };
+      paperView.amendLine(paperView.lines().find(r=>r.role==='TP'),102.5);
+    }""")
+    expect(page.locator('#workingOrderLayer [data-role=TP] button').first).to_contain_text('PENDING')
+    expect(page.locator('#workingOrderLayer [data-role=TP] button').first).to_contain_text('102.50')
+    expect(page.locator('#workingOrderLayer .working-order-line')).to_have_count(3)
+    assert page.evaluate("window.savedTp===document.querySelector('#workingOrderLayer [data-role=TP]')&&window.chartChanges.length===0")
+    page.evaluate("window.resolveAmend()")
+    expect(page.locator('#workingOrderLayer [data-role=TP] button').first).not_to_contain_text('PENDING')
+    expect(page.locator('#workingOrderLayer [data-role=TP] button').first).to_contain_text('102.50')
+    assert page.evaluate("window.savedTp===document.querySelector('#workingOrderLayer [data-role=TP]')&&window.fixtureSocket===window.mockSocket&&window.chartChanges.length===0")
     assert page.evaluate('window.unexpected.length===0'),page.evaluate('window.unexpected')
     assert not errors,errors
     browser.close()
