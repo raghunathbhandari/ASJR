@@ -4,6 +4,7 @@ Historical day summaries are end-of-session context, NOT point-in-time replay.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import time
+import math
 from swingprofile import full_swing_profile
 
 ET=ZoneInfo("America/New_York")
@@ -40,7 +41,7 @@ def prior_weekday(day):
 
 def valid_rows(rows):
     return {int(t):(float(h),float(l),float(v)) for t,h,l,v in rows
-            if t%60==0 and h>=l>0 and v>=0}
+            if t%60==0 and all(math.isfinite(x) for x in (h,l,v)) and h>=l>0 and v>=0}
 
 def extrema(rows):
     return (max(r[0] for r in rows),min(r[1] for r in rows)) if rows else None
@@ -126,9 +127,9 @@ class SessionLevels:
             rows=valid_rows(self.db.execute("SELECT ts,high,low,volume FROM reference_bars WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff)))
             # Historical reference bars take precedence over partially captured minutes.
             for t,h,l,v in self.db.execute("SELECT ts,high,low,volume FROM candle_backfill WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff)):
-                if h>=l>0 and v>=0:rows.setdefault(t,(h,l,v))
+                if t%60==0 and all(math.isfinite(x) for x in (h,l,v)) and h>=l>0 and v>=0:rows.setdefault(t,(h,l,v))
         for t,b in flow.bars.items():
-            if lower<=t<cutoff and b["high"]>=b["low"]>0 and b["volume"]>=0:rows.setdefault(t,(b["high"],b["low"],b["volume"]))
+            if lower<=t<cutoff and t%60==0 and all(math.isfinite(b[k]) for k in ("high","low","volume")) and b["high"]>=b["low"]>0 and b["volume"]>=0:rows.setdefault(t,(b["high"],b["low"],b["volume"]))
         days=sorted({trading_day(t,future) for t in rows}|{target})
         # Do not silently skip a missing weekday and use an older day's levels.
         sets=make_sets(rows,days[-MAX_DAYS:],target,cutoff,future,calendar,prior,windows)

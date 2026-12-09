@@ -17,7 +17,7 @@ const ASJRLogs=(()=>{
   if(out.textContent!==text){const follow=out.scrollHeight-out.scrollTop-out.clientHeight<24;out.textContent=text;if(follow)out.scrollTop=out.scrollHeight;}
   const isData=activeLog==="data";
   by("dataCoverage").hidden=!isData;by("refreshDataLogs").hidden=!isData;by("clearActivity").disabled=isData;
-  if(isData){by("activityStatus").textContent=dataStatus;const body=by("dataCoverageRows");body.replaceChildren();for(const r of dataRows){const tr=document.createElement("tr");r.forEach((v,i)=>{const td=document.createElement("td");td.textContent=String(v);if((i===4||i===5)&&typeof v==="number")td.dataset.gaps=v>0?"yes":"no";tr.append(td);});body.append(tr);}return;}
+  if(isData){by("activityStatus").textContent=dataStatus;const body=by("dataCoverageRows");body.replaceChildren();for(const r of dataRows){const tr=document.createElement("tr");r.forEach((v,i)=>{const td=document.createElement("td");td.textContent=typeof v==="number"?ASJRChartCore.formatNumber(v):String(v);if((i===4||i===5)&&typeof v==="number")td.dataset.gaps=v>0?"yes":"no";tr.append(td);});body.append(tr);}return;}
   const s=activeLog==="trade"?null:serverLogs[activeLog];
   let status=s?s.status:"Browser trade history · records even when tab hidden";
   if(s?.health){const h=s.health;status+=" | Collector: "+h.connection+" | Streams: "+(h.active.join(", ")||"none")+" | Paper: "+(h.paper_connected?"connected":"not connected")+" | Uptime: "+Math.floor(h.uptime_seconds/60)+"m";}
@@ -41,20 +41,20 @@ const ASJRLogs=(()=>{
   for(let i=0;i<3;i++){const p=etParts(guess),seen=Date.parse(p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":00Z");guess+=target-seen;}
   return guess/1000;
  }
- function sessionDay(now,future){const p=etParts(now*1000);let d=p.year+"-"+p.month+"-"+p.day;if(Number(p.hour)>=(future?18:21))d=shiftDay(d,1);while(!weekday(d))d=shiftDay(d,-1);return d;}
- function sessionWindow(day,future){return [etStamp(shiftDay(day,-1),future?18:21),etStamp(day,future?17:20)];}
+ function sessionDay(now,future){const p=etParts(now*1000);let d=p.year+"-"+p.month+"-"+p.day;if(Number(p.hour)>=(future||new Date(d+"T00:00:00Z").getUTCDay()===0?18:20))d=shiftDay(d,1);while(!weekday(d))d=shiftDay(d,-1);return d;}
+ function sessionWindow(day,future){return [etStamp(shiftDay(day,-1),future||new Date(day+"T00:00:00Z").getUTCDay()===1?18:20),etStamp(day,future?17:20)];}
  function missingRanges(missing){const groups=[];for(const t of missing){const last=groups.at(-1);if(last&&last[1]+60===t)last[1]=t;else groups.push([t,t]);}return groups.map(([a,b])=>ukLogTime(a*1000)+(a===b?"":" → "+ukLogTime(b*1000))).join("\n");}
  function candleCoverage(symbol,d,now){
   if(!Array.isArray(d.bars)||d.symbol!==symbol||d.demo)throw Error("No matching non-demo 1-minute snapshot");
-  const future=symbol!=="COHR",d0=sessionDay(now,future),d1=d.day===d0&&typeof d.reference_day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d.reference_day)&&d.reference_day<d0?d.reference_day:priorDay(d0);
+  const future=symbol!=="COHR",d0=d.reference_target_day||sessionDay(now,future),d1=typeof d.reference_day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d.reference_day)&&d.reference_day<d0?d.reference_day:priorDay(d0);
   const valid=new Map();for(const b of d.bars)if(Number.isInteger(b.time)&&b.time%60===0&&[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close))valid.set(b.time,b);
   const count=ASJRChartCore.formatNumber;
   const output=[],lines=[symbol+" | Stream: "+(d.status||"UNKNOWN")+" | snapshot day "+(d.day||"unknown")];
   for(const [name,day] of [["D0",d0],["D-1",d1]]){
-   const [lo,end]=sessionWindow(day,future),hi=Math.min(end,Math.floor(now/60)*60),rlo=etStamp(day,9,30),rhi=etStamp(day,16);
+   const set=d.session_levels?.[day], [lo,end]=set?[set.start,set.end]:sessionWindow(day,future),hi=Math.min(end,Math.floor(now/60)*60),rlo=etStamp(day,9,30),rhi=etStamp(day,16);
    const missing=[];let expected=0,available=0,rthGaps=0;
    for(let t=lo;t<hi;t+=60){expected++;if(valid.has(t))available++;else{missing.push(t);if(t>=rlo&&t<rhi)rthGaps++;}}
-   output.push([symbol,name+" "+day,count(expected),count(available),count(missing.length),count(rthGaps)]);
+   output.push([symbol,name+" "+day,expected,available,missing.length,rthGaps]);
    lines.push(name+" "+day+" | "+count(available)+"/"+count(expected)+" candles | "+count(missing.length)+" absent minute(s) | RTH gaps "+count(rthGaps));
    if(missing.length)lines.push(missingRanges(missing));
   }
@@ -72,7 +72,7 @@ const ASJRLogs=(()=>{
    for(const symbol of ["MES","MNQ","COHR"]){
     if(controller.signal.aborted||token!==logVersion||activeLog!=="data")return;
     try{
-     const r=await fetch("/api/state?"+new URLSearchParams({symbol,minutes:"1"}),{cache:"no-store",signal:controller.signal});
+     const r=await fetch("/api/state?"+new URLSearchParams({symbol,minutes:"1",view:"v2"}),{cache:"no-store",signal:controller.signal});
      if(!r.ok)throw Error("HTTP "+r.status);
      const d=await r.json();if(token!==logVersion||controller.signal.aborted||activeLog!=="data")return;
      const result=candleCoverage(symbol,d,now);dataRows.push(...result.rows);details.push(result.detail);

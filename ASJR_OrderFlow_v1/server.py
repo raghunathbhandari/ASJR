@@ -133,14 +133,14 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
             raise HTTPException(400,str(exc))
 
     @app.get("/api/state")
-    async def state(request:Request,symbol:str="",minutes:int=5):
+    async def state(request:Request,symbol:str="",minutes:int=5,view:str="v1"):
         c=request.app.state.collector
         if minutes not in (1,5,15,60,240):
             raise HTTPException(400,"Invalid timeframe")
         started=time.monotonic()
         chart_health["requests"]+=1
         try:
-            result=c.snapshot(symbol or c.selected,minutes)
+            result=(getattr(c,"snapshot_v2",c.snapshot) if view=="v2" else c.snapshot)(symbol or c.selected,minutes)
         except ValueError as exc:
             raise HTTPException(400,str(exc))
         except Exception:
