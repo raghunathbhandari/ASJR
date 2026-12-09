@@ -112,7 +112,16 @@ const ASJRPaperView=(()=>{
    return send({action:"open",side:d.side,kind:d.kind,quantity:d.quantity,entry:d.entry,tp:d.tp,sl:d.sl},"Submit "+d.side+" "+count(d.quantity)+" "+d.symbol+" "+d.kind+" entry "+fmt(d.entry)+" TP "+fmt(d.tp)+" SL "+fmt(d.sl)+"? Market execution price may differ.");
   }
   function modify(o,price){if(getDraft()||!state?.can_manage||!state.orders.some(x=>x.id===o.id&&x.conId===state.conId&&x.owned&&x.editable&&x.price===o.price))return;return send({action:"modify",order_id:o.id,price,expected_price:o.price},"Amend "+o.role+" "+fmt(o.price)+" → "+fmt(price)+"?");}
-  function cancelOrder(o){if(getDraft()||!state?.can_manage||!state.orders.some(x=>x.id===o.id&&x.conId===state.conId&&x.owned&&x.cancellable&&x.role===o.role))return;return send({action:"cancel",order_id:o.id,expected_role:o.role},"Cancel "+o.role+" order?"+(o.role==="SL"?" This may remove stop protection.":o.role==="ENTRY"?" Attached exit orders may also be cancelled.":""));}
+  function cancelOrder(o){
+   if(getDraft()||!state?.can_manage||!state.orders.some(x=>x.id===o.id&&x.conId===state.conId&&x.owned&&x.cancellable&&x.role===o.role))return;
+   const opposite=o.role==="TP"?"SL":o.role==="SL"?"TP":null;
+   const sibling=opposite&&state.orders.some(x=>x.conId===o.conId&&x.owned&&x.role===opposite);
+   if(sibling&&(!state.position||state.orders.some(x=>x.conId===o.conId&&x.role==="ENTRY"))){
+    message("Linked exits on a pending or partial entry cannot be cancelled independently. Edit prices or cancel entry.");return;
+   }
+   const detail=sibling?" IBKR may cancel both linked exits. Restore "+opposite+" at its existing price and quantity only if the position is unchanged. There may be a brief period without protection.":o.role==="ENTRY"?" Attached exit orders may also be cancelled.":"";
+   return send({action:"cancel",order_id:o.id,expected_role:o.role,...(sibling?{retain_other_exit:true}:{})},"Cancel "+o.role+" order?"+detail+(o.role==="SL"?" Stop protection will be removed.":""));
+  }
   function closePosition(p){if(getDraft()||!state?.can_manage||state.position?.conId!==p.conId||state.position?.quantity!==p.quantity)return;return send({action:"close",expected_quantity:p.quantity},"Close "+p.contract+" "+p.side+" "+count(Math.abs(p.quantity))+" at market? Attached orders will be cancelled first.");}
   function lines(){if(!match(getMarket(),state)||(!busy&&Date.now()-received>12000))return [];const market=getMarket(),manage=available()&&!getDraft()&&state.can_manage,step=spec(market.symbol,state)[0],multiplier=spec(market.symbol,state)[1],mark=market.bars?.at(-1)?.close,p=state.position,entry=(state.orders||[]).filter(o=>o.conId===state.conId&&o.role==="ENTRY"&&o.owned),parent=entry.length===1?entry[0]:null;
    const identity={conId:state.conId,symbol:market.symbol,step,tick_rules:state.tick_rules||[]};
