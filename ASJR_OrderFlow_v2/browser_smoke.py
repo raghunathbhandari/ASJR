@@ -78,7 +78,13 @@ with sync_playwright() as p:
         window.mockPacket.data.symbol=symbol;window.mockPacket.data.contract=symbol==='MES'?'MESZ6':symbol;
         return json({selected:symbol,desired:['MES','COHR']});
        }
-       if(u.pathname==='/api/v2/tickers'&&method==='GET')return json({available:false});
+       if(u.pathname==='/api/v2/tickers'){
+        if(method==='GET')return json(window.fixtureMulti||{available:false});
+        const body=JSON.parse(options.body);
+        if(body.action!=='backfill'||body.symbol!=='AMD')throw Error('Unexpected ticker command');
+        window.fixtureMulti.backfill.AMD={status:'QUEUED',windows:2};
+        return json(window.fixtureMulti);
+       }
        if(u.pathname==='/api/watchlist'&&method==='GET')return json(window.fixtureNavigation||{watchlist:['MES','AMD'],enabled:{MES:true,AMD:false},desired:['MES'],selected:'MES',futures:{MES:true,AMD:false}});
        if(u.pathname==='/api/v2/manual-candles'){
         if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
@@ -324,6 +330,18 @@ with sync_playwright() as p:
     expect(page.locator('#saveTicker')).to_be_disabled()
     expect(page.locator('#secondaryTickerNote')).to_contain_text('Secondary candle service is not active')
     page.click('#cancelTicker')
+    page.evaluate("""()=>{window.fixtureMulti={available:true,registry:{revision:1,primary:[{symbol:'MES',enabled:true}],secondary:[{instrument:{symbol:'AMD'},enabled:true}],secondary_capacity:5},watch_rows:[{symbol:'AMD',status:'LIVE'}],add_jobs:{},backfill:{AMD:{status:'NO QUEUED GAPS',windows:0}}}}""")
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.click('#addTicker')
+    page.locator('#secondaryTickerEntries button',has_text='Backfill').click()
+    expect(page.locator('#tickerMessage')).to_contain_text('AMD · Queued')
+    assert page.evaluate("document.querySelector('#tickerMessage').nextElementSibling.id==='tickerEntries'")
+    page.evaluate("window.fixtureMulti.backfill.AMD={status:'RUNNING',windows:2}")
+    expect(page.locator('#tickerMessage')).to_contain_text('Fetching historical candles',timeout=10000)
+    page.evaluate("window.fixtureMulti.backfill.AMD={status:'WORKER STOPPED',windows:2}")
+    expect(page.locator('#tickerMessage')).to_contain_text('not running',timeout=10000)
+    page.click('#cancelTicker')
+    page.evaluate("window.fixtureMulti=null")
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     page.locator('#mainMenu [data-health-check]').click()
     expect(page.locator('#diagnosticResult')).to_contain_text('V2 workspace')
