@@ -111,7 +111,8 @@ function create(host,overlay,options={}){
  const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
  const candleColors=up=>{const fill=up?palette.up:palette.down;return {fill,outline:theme==="light"&&fill==="#f2f4f5"?"#59666f":theme==="light"&&fill==="#e8c64d"?"#94721b":fill};};
  function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
- function setAnalysis(settings){lastSettings={...lastSettings,analysis:settings};chart.priceScale("right").applyOptions({scaleMargins:{top:.08,bottom:options.cvdPanel&&settings.cvd ? .30 : showDeltaStrip ? .18 : .08}});schedule();}
+ let analysisMargin=null;
+ function setAnalysis(settings){lastSettings={...lastSettings,analysis:settings};const margin=options.cvdPanel&&settings.cvd&&chartMode!=="renko" ? .30 : showDeltaStrip ? .18 : .08;if(margin!==analysisMargin){chart.priceScale("right").applyOptions({scaleMargins:{top:.08,bottom:margin}});analysisMargin=margin;}schedule();}
  function setReferenceVisibility(settings){
   lastSettings={...lastSettings,...settings};labelsVisible=lastSettings.labelsVisible!==false;
   if(lastSettings.showReferenceLines===false||(options.overlayReferenceLines&&!labelsVisible)){
@@ -131,7 +132,7 @@ function create(host,overlay,options={}){
  host.addEventListener("pointerup",olderGesture);
  host.addEventListener("wheel",olderGesture,{passive:true});
  const ro=new ResizeObserver(schedule);ro.observe(host);
- function setMode(mode,brick){if(!core.modes.modes.includes(mode))return;chartMode=mode;renkoBrick=brick||2;identity="";if(latest)update(latest,lastSettings);}
+ function setMode(mode,brick){if(!core.modes.modes.includes(mode))return;chartMode=mode;renkoBrick=brick||2;identity="";setAnalysis(lastSettings.analysis||{});if(latest)update(latest,lastSettings);}
  function setPalette(t,s){if(theme===t&&scheme===s)return;theme=t;scheme=s;palette=core.paletteFor(t,s);refKey="";chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});vw?.applyOptions({color:palette.vwap});for(const band of bands)band.applyOptions({color:palette.vwap});if(latest)update(latest,lastSettings);}
  function clear(){latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;brokerLines=[];for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);for(const band of bands)band.setData([]);bandDataKey='';schedule();}
  function update(s,settings={}){
@@ -212,7 +213,9 @@ function create(host,overlay,options={}){
   if(extra&&(a.tickVP||a.splitVP))paintAnalysisProfiles(ctx,series,extra,right,floor,palette,!!a.splitVP);
   else if(!historical)core.profiles.profiles(ctx,series,latest,right,floor,palette);
  }
- if(extra&&(a.tickVP||a.splitVP||a.nodes))legend.mode+=" · T* captured bins, partial"+(a.tickVP||a.splitVP?" · D-1 loaded history":"");
+ if(extra&&(a.tickVP||a.splitVP||a.nodes))legend.mode+=" · T* captured bins, partial"+(a.tickVP||a.splitVP?" · D-1 "+(extra.prior?.rows?.length?"loaded history":"tick bins unavailable"):"");
+ if(options.overlayReferenceLines&&a.imbalance&&chartMode==="footprint")legend.mode+=" · stacked 3:1";
+ if(options.overlayReferenceLines&&a.candidates&&chartMode!=="renko")legend.mode+=" · Abs?/Exh? candidates";
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
  const short=fmt; // Full grouped values, no K abbreviation.
  ctx.save();ctx.beginPath();ctx.rect(0,0,edge,floor);ctx.clip();
@@ -238,8 +241,8 @@ function create(host,overlay,options={}){
    if(outline!==fill){ctx.strokeStyle=outline;ctx.strokeRect(x-bodyW/2,bodyY,bodyW,bodyH);}
   }
   const analytical=options.overlayReferenceLines&&chartMode!=="renko"&&(a.imbalance||a.candidates)?core.analysis.features(b,base,latest.volume_unit==="contracts"?10:100,b.time+Number(latest.timeframe)*60<=Date.now()/1000):null;
-  const groupedStack=new Map();
-  if(a.imbalance&&analytical?.stack.size)for(const [c,side] of analytical.stack)groupedStack.set(Math.floor(c/step)*step,side);
+  const groupedStack=a.imbalance&&analytical?.stack.size?new Map():null;
+  if(groupedStack)for(const [c,side] of analytical.stack)groupedStack.set(Math.floor(c/step)*step,side);
   if(chartMode==="footprint"&&half>=64&&x-half>=0&&x+half<=edge){
    const rows=groupRows(b.footprint,step,base),peak=rows.reduce((m,r)=>Math.max(m,r.volume),0),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
    for(const r of rows){
@@ -256,7 +259,7 @@ function create(host,overlay,options={}){
     ctx.textAlign="right";ctx.fillStyle=r.delta>=0?palette.pos:palette.neg;ctx.fillText(signed(r.delta),x+half-1,y,Math.max(12,x+half-deltaX));
     if(r.unknown){ctx.fillStyle=palette.unknown;ctx.beginPath();ctx.arc(x+3,y,1.8,0,Math.PI*2);ctx.fill();}
     if(peak>0&&r.volume===peak){ctx.strokeStyle=palette.outline;ctx.strokeRect(left,y-rowH/2,x+half-left,rowH);}
-    const stacked=groupedStack.get(Math.floor(Math.round(r.price*100)/step)*step);
+    const stacked=groupedStack?.get(Math.floor(Math.round(r.price*100)/step)*step);
     if(stacked){ctx.fillStyle=stacked==="buy"?"#269b58":"#d64b55";ctx.fillRect(stacked==="buy"?x+half-3:left,y-rowH/2,3,rowH);}
    }
   }

@@ -246,11 +246,14 @@ const ASJRVP=(()=>{
 
 // Optional analysis: observed footprint bins only, no additional feeds or fabricated volume.
 const analysis=(()=>{
- const finite=Number.isFinite,keys=["tickVP","imbalance","cvd","nodes","splitVP","stats","candidates","largeTrades"],barMemo=new WeakMap(),stateMemo=new WeakMap();
+ const finite=Number.isFinite,keys=["tickVP","imbalance","cvd","nodes","splitVP","stats","candidates","largeTrades"],barMemo=new WeakMap(),statsMemo=new WeakMap(),stateMemo=new WeakMap();
  function stats(b){
-  const t=ASJRVP.totals(b);if(!t||t.volume<=0)return null;
+  if(!b||typeof b!=="object")return null;
+  if(statsMemo.has(b))return statsMemo.get(b);
+  const t=ASJRVP.totals(b);if(!t||t.volume<=0){statsMemo.set(b,null);return null;}
   const known=t.buy+t.sell;
-  return {...t,deltaPct:known?100*t.delta/known:null,ratio:t.sell>0?t.buy/t.sell:null,oneSided:t.sell===0&&t.buy>0,coverage:finite(b.volume)&&b.volume>0?100*t.volume/b.volume:null};
+  const value={...t,deltaPct:known?100*t.delta/known:null,ratio:t.sell>0?t.buy/t.sell:null,oneSided:t.sell===0&&t.buy>0,coverage:finite(b.volume)&&b.volume>0?100*t.volume/b.volume:null};
+  statsMemo.set(b,value);return value;
  }
  function features(b,bin,min,closed){
   const old=barMemo.get(b),key=bin+"/"+min+"/"+closed;if(old?.key===key)return old.result;
@@ -321,7 +324,9 @@ const analysis=(()=>{
   for(const b of s.bars||[]){
    if(!finite(b.time))continue;
    const d=sessionKey(b.time,s.volume_unit==="contracts");if(d!==day){day=d;sum=0;partial=false;last=null;}
-   const t=stats(b);const gap=last!==null&&b.time-last>Number(s.timeframe)*60;last=b.time;
+   const session=s.session_levels?.[d],seconds=Number(s.timeframe)*60;
+   const crosses=session&&finite(session.end)&&b.time+seconds>session.end;
+   const t=crosses?null:stats(b);const gap=last!==null&&b.time-last>seconds;last=b.time;
    if(gap||!t||t.coverage===null||Math.abs(t.coverage-100)>1||t.unknown>0)partial=true;
    if(t)sum+=t.delta;
    out.push({time:b.time,day,value:t?sum:null,partial,break:gap||!t});

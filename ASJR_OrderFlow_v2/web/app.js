@@ -5,7 +5,7 @@ const save=(key,value)=>{try{localStorage.setItem(storage(key),value);}catch{}};
 let draft=null, direction=null, chartScale=null, drag=null;
 
 const timeframes=[1,5,15,60,240], chartIds=['candle','vwap','footprint'], picked={}, panels={};
-const analysisSettings=Object.fromEntries(ASJRChartCore.analysis.keys.map(k=>[k,get('analysis.'+k,'0')==='1']));analysisSettings.minTrade=Number(get('analysis.minTrade','0'))||0;
+const analysisSettings=Object.fromEntries(ASJRChartCore.analysis.keys.map(k=>[k,get('analysis.'+k,'0')==='1']));analysisSettings.minTrade=Math.max(0,Math.min(1e9,Number(get('analysis.minTrade','0'))||0));
 const referenceVisibility=Object.fromEntries(chartIds.map(id=>[id,{showReferenceLines:get('lines.'+id,'1')==='1',labelsVisible:get('labels.'+id,id==='footprint'?get('labels','1'):'1')==='1'}]));
 let lastVWAPState=null,vwapPoints=[],workspaceTools=null,paperView=null,orderHandles=null,draftHandles=null;
 const validTf=v=>timeframes.includes(Number(v))?Number(v):5;

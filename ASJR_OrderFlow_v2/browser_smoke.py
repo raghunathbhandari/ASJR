@@ -108,6 +108,29 @@ with sync_playwright() as p:
     expect(page.locator('#quoteRows .bid-live')).to_have_count(0)
     expect(page.locator('#quoteRows .ask-live')).to_have_count(0)
     capture(page,'01-desktop-dark',review=True)
+    # All optional analysis is off by default; the popup only changes local rendering.
+    page.click('#openAnalysis')
+    expect(page.locator('#analysisDialog')).to_be_visible()
+    expect(page.locator('[data-analysis]')).to_have_count(8)
+    assert page.locator('[data-analysis]:checked').count()==0
+    page.locator('[data-analysis=stats]').check()
+    page.locator('[data-analysis=cvd]').check()
+    page.click('#closeAnalysis')
+    expect(page.locator('#openAnalysis')).to_have_attribute('aria-pressed','true')
+    expect(page.locator('#footprintReadout .flow-info')).to_contain_text('Δ%')
+    page.click('#openAnalysis')
+    for key in ['tickVP','imbalance','nodes','splitVP','candidates','largeTrades']:
+        page.locator('[data-analysis='+key+']').check()
+    page.locator('#analysisMinTrade').fill('50')
+    page.locator('#analysisMinTrade').press('Tab')
+    page.click('#closeAnalysis')
+    assert page.evaluate("()=>localStorage.getItem('asjr.mckv2.analysis.minTrade')==='50'")
+    page.click('#openAnalysis')
+    page.click('#analysisReset')
+    assert page.locator('[data-analysis]:checked').count()==0
+    page.click('#closeAnalysis')
+    expect(page.locator('#openAnalysis')).to_have_attribute('aria-pressed','false')
+    expect(page.locator('#footprintReadout .flow-info')).not_to_contain_text('Δ%')
     for mode in ['line','balloon','footprint','normal']:
         page.select_option('[data-mode=candle]',mode)
         page.click('[data-fit=candle]')
