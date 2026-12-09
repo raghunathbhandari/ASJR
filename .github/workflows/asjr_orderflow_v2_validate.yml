@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.41 validate versioned UI feedback release and secondary readiness tooling.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.42 validate guarded secondary read-only cutover and migration fixtures.
 on:
   workflow_dispatch:
   push:
