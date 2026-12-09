@@ -62,6 +62,18 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TimeoutError): await execute(o,c,BASE,True)
         self.assertEqual(o.calls,[BASE])
 
+    async def test_dynamic_exact_registered_contract(self):
+        o,c=Owner(),Collector()
+        o.supports_symbol=lambda s:s=="NVDA"
+        o.chart_contract=lambda s:(101,"NVDA",object())
+        c.selected="NVDA"
+        c.market=dict(status="RECEIVING",age=1,demo=False,data_mode="candles",con_id=101,contract="NVDA")
+        data=dict(BASE,symbol="NVDA",conId=101,quantity=5)
+        await execute(o,c,data,True)
+        self.assertEqual(o.calls,[data])
+        c.market["con_id"]=102
+        with self.assertRaises(ValueError):await execute(o,c,data,True)
+        self.assertEqual(o.calls,[data])
     async def test_management_available_with_stale_market(self):
         o,c=Owner(),Collector();c.market=dict(status='ERROR')
         data=dict(BASE,action='cancel',order_id=7,expected_role='ENTRY')
