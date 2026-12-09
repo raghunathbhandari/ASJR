@@ -86,6 +86,21 @@ def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES",rules=None):
       Order(orderId=c,action=opposite,orderType="STP",auxPrice=sl,parentId=a,
             tif="GTC",transmit=True,orderRef=ref+":SL",**common)]
 
+def assign_bracket_ids(orders,client):
+    """Allocate only after all awaited preflight requests (including what-if).
+
+    IBKR consumes an ID for the what-if order. Never send a real parent with
+    an earlier ID, and always rebind both children to the final parent.
+    """
+    if len(orders)!=3:raise ValueError("Expected complete bracket")
+    ids=[client.getReqId() for _ in range(3)]
+    if any(type(x) is not int or x<=0 for x in ids) or not ids[0]<ids[1]<ids[2]:
+        raise ValueError("Invalid broker order ID sequence")
+    for i,o in enumerate(orders):
+        o.orderId=ids[i]
+        o.parentId=ids[0] if i else 0
+    return orders
+
 def owned(t):
     return t.order.clientId==CLIENT and (t.order.orderRef or "").startswith(PREFIX)
 
@@ -794,7 +809,7 @@ class VisualTrading:
                             raise ValueError("Market quote moved outside bracket; adjust and confirm again")
                     if self.collector.selected!=symbol or self.chart_contract(symbol)[0]!=cid or not self.entry_feed_ready(symbol):
                         raise ValueError("Instrument changed while checking quote")
-                orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
+                orders=bracket([0,0,0],self.account,PREFIX+str(rid),
                                d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol,rules=rules)
                 if rules is not None:
                     await self.paper_market.buying_power(self.ib,c,orders[0])
@@ -850,6 +865,7 @@ class VisualTrading:
             if a=="open" and active():
                 LOG.warning("Paper order blocked: scheduled IBKR maintenance")
                 raise ValueError(blocked_message())
+            if a=="open":assign_bracket_ids(orders,self.ib.client)
             self.record(rid,a,symbol)
             started=time.monotonic()
             AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s sending",a,symbol,rid)
