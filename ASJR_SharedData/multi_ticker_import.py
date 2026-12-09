@@ -260,8 +260,27 @@ class MultiTickerImport:
         self.watch_due=self.mono()+2
         return rows
 
+    def backfill_status(self,key):
+        w=self.worker
+        windows=[x for x in w.windows if x.con_id==key]
+        task=getattr(self.owner,"gap_task",None)
+        plan=self.plans.get(key)
+        if key not in w.desired:status="DISABLED"
+        elif self.registry_error or w.write_fault:status="BLOCKED"
+        elif w.recovery_key==key:status="RUNNING"
+        elif self.paused or getattr(self.owner,"state",None)!="CONNECTED":status="PAUSED"
+        elif task is None or task.done():status="WORKER STOPPED"
+        elif key not in self.calendar or not plan:status="WAITING FOR CALENDAR"
+        elif windows:
+            status="RETRY WAIT" if all(w.retry.get(x,0)>self.mono() for x in windows) else "QUEUED"
+        elif any(k[0]==key for k in w.pending):status="SAVING"
+        elif plan.get("windows"):status="NO QUEUED GAPS"
+        else:status="NO CLOSED WINDOW"
+        return dict(status=status,windows=len(windows))
+
     def setup_state(self):
         return dict(registry=self.registry.to_dict(),watch_rows=self.watch_rows(),
+                    backfill={e.instrument.symbol:self.backfill_status(e.instrument.con_id) for e in self.registry.secondary},
                     add_jobs={s:j["state"] for s,j in self.add_jobs.items()},
                     candle_health=self.metrics(),remove_available=False)
 
