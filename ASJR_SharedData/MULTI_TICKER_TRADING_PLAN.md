@@ -1,5 +1,19 @@
 # ASJR Multi-Ticker Trading Upgrade — agreed scope, 9 December 2026 UK
 
+## PAPER test release — promotion, 9 December 2026, 16:11 UK
+
+V2.0.38 promoted by verified fast-forward to main at application/documentation SHA `ac6efa10d8e56d4fbacf1bc5a737f18ec829035c`. CI #58 passed at exact code SHA `0a477c37bd225254a07d25238aa089209160dc7b`; only eight Markdown documents differed before promotion. This section supersedes earlier main-not-promoted statements. VPS fetch/merge succeeded to V2.0.36, but the running BOT restart and V2.0.38 installation remain operator actions. Use one SSH block below (existing PAPER account must be flat, zero working/unresolved orders, safe window, no recovery hold):
+
+```bash
+cd /root/trading/ASJR &&
+git fetch origin main &&
+git merge --ff-only origin/main &&
+bash ASJR_OrderFlow_v1/bot.sh off &&
+bash ASJR_OrderFlow_v1/bot.sh start
+```
+
+Explicit fetch/merge replaces git pull because the VPS reported "Cannot fast-forward to multiple branches". For UI-only updates use just cd/fetch/merge and refresh; no restart if backend already current. Keep normal Discord two-command workflow only if its Git helper succeeds. No shared-import activation, runtime marker changes, LIVE trading or actual broker acceptance performed by promotion. Existing PAPER configuration only; first shared importer cutover remains separately guarded. Stop on any refusal, no forced reset or retries. Documentation-only follow-up after promotion.
+
 ## Current status — PAPER test release, 9 December 2026, 14:16 UK
 
 **This section supersedes earlier pending-test and release-readiness statements.** Current production main remains `80c4bb832b4cd664d08b15ab6dd1cd2e7ff5c64d` (V2.0.36). No promotion, deployment, VPS restart, broker connection change, activation or order was performed in this documentation session.
