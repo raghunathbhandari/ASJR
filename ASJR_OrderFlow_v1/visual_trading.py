@@ -26,7 +26,7 @@ def audit_fill(t,fill):
 
 def audit_error(req,code,message,contract):
     AUDIT.info("PAPER TEST | IBKR event request=%s code=%s",req,code)
-    if code==321:
+    if code in (201,202,321,411,10148,10147):
         # Private runtime log only: capture validation reason, redact account identifiers.
         AUDIT.warning("PAPER TEST | validation request=%s reason=%s",req,re.sub(r"\b(?:DU|U)[0-9]+\b","[account]",str(message)))
 
@@ -76,15 +76,17 @@ def bracket(ids,account,ref,side,kind,n,entry,tp,sl,symbol="MES",rules=None):
     if kind not in ("LIMIT","MARKET"):raise ValueError("Choose LIMIT or MARKET")
     a,b,c=ids
     opposite="SELL" if side=="BUY" else "BUY"
-    common=dict(account=account,totalQuantity=n,outsideRth=symbol in ("MES","MNQ"))
+    common=dict(account=account,totalQuantity=n)
+    futures=symbol in ("MES","MNQ")
     return [
       Order(orderId=a,action=side,orderType="LMT" if kind=="LIMIT" else "MKT",
             tif="GTC" if kind=="LIMIT" else "DAY",transmit=False,orderRef=ref+":ENTRY",
+            outsideRth=futures or kind=="LIMIT",
             **({"lmtPrice":entry} if kind=="LIMIT" else {}),**common),
       Order(orderId=b,action=opposite,orderType="LMT",lmtPrice=tp,parentId=a,
-            tif="GTC",transmit=False,orderRef=ref+":TP",**common),
+            tif="GTC",transmit=False,orderRef=ref+":TP",outsideRth=True,**common),
       Order(orderId=c,action=opposite,orderType="STP",auxPrice=sl,parentId=a,
-            tif="GTC",transmit=True,orderRef=ref+":SL",**common)]
+            tif="GTC",transmit=True,orderRef=ref+":SL",outsideRth=futures,**common)]
 
 def assign_bracket_ids(orders,client):
     """Allocate only after all awaited preflight requests (including what-if).
@@ -154,7 +156,7 @@ def retained_exit_order(t,p,sibling,rid,account):
     if not isinstance(price,(int,float)) or not math.isfinite(price) or not 0<price<1e7:
         raise ValueError("Invalid surviving exit price")
     return Order(account=account,action=o.action,orderType=o.orderType,
-                 totalQuantity=int(n),tif=o.tif,outsideRth=o.outsideRth,transmit=True,
+                 totalQuantity=int(n),tif=o.tif,outsideRth=True if o.orderType=="LMT" else o.outsideRth,transmit=True,
                  orderRef=PREFIX+rid+":"+r,
                  **({"lmtPrice":price} if r=="TP" else {"auxPrice":price}))
 
@@ -233,7 +235,9 @@ def modified_order(t,p,orders,value,price_validator=None):
         if any(same_bracket(x) and x.order.orderId==o.parentId and role(x,p)=="ENTRY" for x in orders):
             raise ValueError("Partial entry fill; manage in IBKR or close position")
         # After fill a protective stop may cross entry to lock profit.
-    if o.orderType=="LMT":o.lmtPrice=v
+    if o.orderType=="LMT":
+        o.lmtPrice=v
+        o.outsideRth=True
     else:o.auxPrice=v
     o.transmit=True
     return o
@@ -887,6 +891,9 @@ class VisualTrading:
                             raise ValueError("Market quote moved outside bracket; adjust and confirm again")
                     if self.collector.selected!=symbol or self.chart_contract(symbol)[0]!=cid or not self.entry_feed_ready(symbol):
                         raise ValueError("Instrument changed while checking quote")
+                if d.get("kind")=="MARKET" and c.secType=="STK":
+                    from paper_account import require_market_session
+                    await require_market_session(self,c)
                 orders=bracket([0,0,0],self.account,PREFIX+str(rid),
                                d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol,rules=rules)
                 if rules is not None:
@@ -905,6 +912,9 @@ class VisualTrading:
                 if a=="close":
                     if not p:raise ValueError("No open position")
                     if d.get("expected_quantity")!=float(p.position):raise ValueError("Position size changed; confirm again")
+                    from paper_account import prepare_contract,require_market_session
+                    exit_contract=await prepare_contract(self,p)
+                    await require_market_session(self,exit_contract)
                 else:
                     t=next((x for x in ts if owned(x) and x.contract.conId==cid and x.order.orderId==d.get("order_id")),None)
                     allowed=CANCELLABLE if a=="cancel" else WORKING
@@ -982,8 +992,7 @@ class VisualTrading:
                         await self.cancel_wait(group)
                 elif a=="close":
                     # Use the same contract qualification and exit routine as the verified account flatten.
-                    from paper_account import prepare_contract,close_one
-                    exit_contract=await prepare_contract(self,p)
+                    from paper_account import close_one
                     # Wait for cancellation, then reconcile position again; TP/SL could fill during cancel.
                     await self.cancel_wait(ts)
                     ps2,ts2=self.scope(*(await self.sync()),symbol)
