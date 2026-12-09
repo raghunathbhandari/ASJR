@@ -25,3 +25,12 @@ assert.ok(panel.referenceAxisOptions(mainOn,palette,true).every(o=>o.axisLabelVi
 const subOff=panel.referencePresentation(scope,palette,{showReferenceLines:true,labelsVisible:false},false);
 assert.ok(panel.referenceAxisOptions(subOff,palette,false).every(o=>!o.axisLabelVisible&&o.lineVisible));
 console.log("PASS reference axis objects removed with main labels off");
+
+// Price-level delta: sign-specific colour, proportional width and visible minimum.
+assert.deepEqual(panel.footprintDeltaBar(100,100,22),{width:22,color:"#269b58"});
+assert.deepEqual(panel.footprintDeltaBar(-50,100,22),{width:11,color:"#d64b55"});
+assert.equal(panel.footprintDeltaBar(1,100,22).width,3);
+assert.equal(panel.footprintDeltaBar(0,100,22),null);
+assert.equal(panel.footprintDeltaBar(null,100,22),null);
+assert.equal(panel.footprintDeltaBar(NaN,100,22),null);
+console.log("PASS per-price footprint delta bar sign and width");

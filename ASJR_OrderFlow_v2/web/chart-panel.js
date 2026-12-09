@@ -51,6 +51,11 @@ function drawReferenceStrokes(ctx,series,refs,right,floor){
  }
  ctx.restore();
 }
+// Price-level delta bars inside footprint candles; no fabricated delta for absent rows.
+function footprintDeltaBar(delta,peak,width){
+ if(!num(delta)||delta===0||!num(peak)||peak<=0||width<=0)return null;
+ return {width:Math.min(width,Math.max(Math.min(3,width),width*Math.abs(delta)/peak)),color:delta>0?"#269b58":"#d64b55"};
+}
 function create(host,overlay,options={}){
  const L=options.library||globalThis.LightweightCharts;if(!L)throw Error("Existing V1 chart library unavailable");
  let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={},brokerLines=[];
@@ -174,13 +179,16 @@ function create(host,overlay,options={}){
    const rows=groupRows(b.footprint,step,base),peak=rows.reduce((m,r)=>Math.max(m,r.volume),0),maxD=rows.reduce((m,r)=>Math.max(m,Math.abs(r.delta)),1);
    for(const r of rows){
     const y=series.priceToCoordinate(r.price);if(y==null||y<rowH/2||y>floor-rowH/2)continue;
-    const left=x-half+2,sellX=x-5,buyX=x+5,deltaX=x+half-25,barX=x+half-43;
+    const left=x-half+2,sellX=x-5,buyX=x+5,deltaX=x+half-25,barX=deltaX-24,barWidth=22;
     ctx.fillStyle=r.sell>r.buy?palette.sellCell:palette.neutral;ctx.fillRect(left,y-rowH/2,sellX-left-1,rowH);
     ctx.fillStyle=r.buy>r.sell?palette.buyCell:palette.neutral;ctx.fillRect(buyX,y-rowH/2,barX-buyX,rowH);
-    ctx.fillStyle=r.delta>=0?palette.posBar:palette.negBar;ctx.fillRect(barX,y-rowH/2+1,Math.max(0,17*Math.abs(r.delta)/maxD),rowH-2);
+    // Dedicated track with an opaque, proportional red/green bar beside the signed delta.
+    ctx.fillStyle=palette.neutral;ctx.fillRect(barX,y-rowH/2+1,barWidth,rowH-2);
+    const deltaBar=footprintDeltaBar(r.delta,maxD,barWidth);
+    if(deltaBar){ctx.fillStyle=deltaBar.color;ctx.fillRect(barX,y-rowH/2+2,deltaBar.width,rowH-4);}
     ctx.textAlign="right";ctx.fillStyle=palette.sellText;ctx.fillText(short(r.sell),sellX-2,y,sellX-left-2);
     ctx.textAlign="left";ctx.fillStyle=palette.buyText;ctx.fillText(short(r.buy),buyX+1,y,barX-buyX-2);
-    ctx.textAlign="right";ctx.fillStyle=r.delta>=0?palette.pos:palette.neg;ctx.fillText(short(r.delta),x+half-1,y,Math.max(12,x+half-deltaX));
+    ctx.textAlign="right";ctx.fillStyle=r.delta>=0?palette.pos:palette.neg;ctx.fillText(signed(r.delta),x+half-1,y,Math.max(12,x+half-deltaX));
     if(r.unknown){ctx.fillStyle=palette.unknown;ctx.beginPath();ctx.arc(x+3,y,1.8,0,Math.PI*2);ctx.fill();}
     if(peak>0&&r.volume===peak){ctx.strokeStyle=palette.outline;ctx.strokeRect(left,y-rowH/2,x+half-left,rowH);}
    }
@@ -240,6 +248,6 @@ function create(host,overlay,options={}){
  }
  return {update,clear,fit,setMode,setPalette,select,schedule,linkCrosshair,setReferenceVisibility,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
-return {create,seriesChange,validBars,visibleBars,referencePresentation,referenceAxisOptions,drawReferenceStrokes};
+return {create,seriesChange,validBars,visibleBars,referencePresentation,referenceAxisOptions,drawReferenceStrokes,footprintDeltaBar};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartPanel;
