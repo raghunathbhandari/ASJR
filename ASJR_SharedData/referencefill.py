@@ -26,6 +26,18 @@ def smart_start(day):
         return clock((datetime.fromisoformat(day).date()-timedelta(days=1)).isoformat(),21)
     return clock(day,4)
 
+def reference_target(now):
+    d=datetime.fromtimestamp(now,ET)
+    day=d.date().isoformat()
+    next_day=(d.date()+timedelta(days=1)).isoformat()
+    if next_day>="2026-12-07" and d.weekday() in (0,1,2,3,6) and d.hour>=(18 if d.weekday()==6 else 20):
+        return next_day
+    return day
+
+def early_bounds(day):
+    prev=(datetime.fromisoformat(day).date()-timedelta(days=1)).isoformat()
+    return clock(prev,18 if datetime.fromisoformat(day).weekday()==0 else 20),smart_start(day)
+
 def overnight_bounds(day):
     """Overnight belongs to the following trading date, not the last RTH date."""
     d=datetime.fromisoformat(day).date()
@@ -131,9 +143,9 @@ class ReferenceFill:
 
     def anchor(self,symbol,now=None):
         now=int(time.time()) if now is None else int(now)
-        day=datetime.fromtimestamp(now,ET).date().isoformat()
+        day=reference_target(now)
         row=self.db.execute("SELECT anchor_day FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,day)).fetchone()
-        if row and row[0]<day:
+        if row and row[0]<day and datetime.fromisoformat(day).weekday()>=5:
             return row[0],min(now,clock(row[0],23,59)+59)
         return day,now
 
@@ -145,7 +157,13 @@ class ReferenceFill:
                 [(symbol,*s) for s in sessions])
             for prev,current in zip(sessions,sessions[1:]):
                 self.db.execute("INSERT OR REPLACE INTO reference_sessions VALUES(?,?,?,?,?)",(symbol,current[0],*prev))
-            self.db.execute("INSERT OR REPLACE INTO reference_calendar_checks VALUES(?,?,?)",(symbol,target,sessions[-1][0]))
+            if sessions[-1][0]<target and datetime.fromisoformat(target).weekday()<5:
+                # IBKR historical RTH schedule may omit today before the open.
+                # Previous actual session is usable; never certify today's calendar or reuse yesterday's references.
+                self.db.execute("INSERT OR REPLACE INTO reference_sessions VALUES(?,?,?,?,?)",(symbol,target,*sessions[-1]))
+                self.db.execute("DELETE FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,target))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO reference_calendar_checks VALUES(?,?,?)",(symbol,target,sessions[-1][0]))
         for cache in (self.cache,self.chart_cache,self.swing_cache):
             for key in list(cache):
                 if key[0]==symbol:del cache[key]
@@ -153,11 +171,11 @@ class ReferenceFill:
 
     def plan(self,symbol,now=None):
         now=int(time.time()) if now is None else int(now)
-        calendar_day=datetime.fromtimestamp(now,ET).date().isoformat()
+        calendar_day=reference_target(now)
         day,now=self.anchor(symbol,now)
         checked=self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone()
         session=self.session(symbol,day)
-        if not session or (not checked and self.db.execute("SELECT 1 FROM reference_calendar WHERE symbol=? LIMIT 1",(symbol,)).fetchone()):
+        if not session:
             return calendar_day, [("schedule",calendar_day,0,0)]
         prev,a,b=session
         on0,on1=overnight_bounds(day)
@@ -167,6 +185,11 @@ class ReferenceFill:
         if day<'2026-12-07':
             windows.extend([("overnight",day,on0,min(on1,now//300*300)),
                             ("overnight",prev,pn0,pn1)])
+        if day>="2026-12-07":
+            for d in (day,prev):
+                if d<"2026-12-07":continue
+                ea,eb=early_bounds(d)
+                windows.append(("early",d,ea,min(eb,now//300*300)))
         end=min(clock(day,9,30),now//300*300)
         if end>smart_start(day):
             windows.insert(2,("pre",day,smart_start(day),end))
@@ -185,8 +208,9 @@ class ReferenceFill:
         return day,pending
 
     def next_job(self,symbol,now=None,min_day=None):
-        calendar_day=datetime.fromtimestamp(int(time.time()) if now is None else int(now),ET).date().isoformat()
-        if not self.db.execute("SELECT 1 FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone():
+        calendar_day=reference_target(int(time.time()) if now is None else int(now))
+        check=self.db.execute("SELECT anchor_day FROM reference_calendar_checks WHERE symbol=? AND calendar_day=?",(symbol,calendar_day)).fetchone()
+        if not check or (check[0]<calendar_day and datetime.fromisoformat(calendar_day).weekday()<5):
             if time.monotonic()>=self.retry.get((symbol,"schedule",calendar_day),0):
                 return calendar_day,("schedule",calendar_day,0,0)
         day,jobs=self.plan(symbol,now)
@@ -213,11 +237,11 @@ class ReferenceFill:
                 return
             # At most one day's minute bars; save only the requested D-1/D0 segment.
             request_contract=contract
-            if seg=="overnight":
+            if seg in ("overnight","early"):
                 # IBKR documents direct OVERNIGHT routing for overnight market data.
                 # Copy, never mutate the live SMART contract.
                 request_contract=copy(contract)
-                request_contract.exchange="OVERNIGHT"
+                request_contract.exchange="EARLY" if seg=="early" else "OVERNIGHT"
             bars=await ib.reqHistoricalDataAsync(request_contract,endDateTime=utc(hi),
                 durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",
                 useRTH=seg=="rth",formatDate=2,keepUpToDate=False,timeout=25)
@@ -371,7 +395,7 @@ class ReferenceFill:
         key=(symbol,day)
         session=self.session(symbol,day)
         if not session:
-            return dict(reference_day=None,reference_levels={},reference_status="D-1 schedule pending")
+            return dict(reference_target_day=day,reference_day=None,reference_levels={},reference_status="D-1 schedule pending")
         prev,a,b=session
         end=min(clock(day,9,30),now//60*60)
         cache=self.cache.get(key)
@@ -399,10 +423,11 @@ class ReferenceFill:
         if not (post_ok and pre_ok and (new_session or overnight_ok)):
             levels.pop("ovh",None);levels.pop("ovl",None)
         overnight_status=("OVH/OVL SMART only; EARLY 20-21 ET unverified" if post_ok and pre_ok else "SMART pre/post pending") if new_session else ("overnight downloaded" if post_ok and pre_ok and overnight_ok else "overnight pending / unavailable")
-        result=dict(reference_day=prev,reference_levels=levels,
+        calendar_confirmed=bool(self.db.execute("SELECT 1 FROM reference_calendar WHERE symbol=? AND day=?",(symbol,day)).fetchone())
+        result=dict(reference_target_day=day,reference_day=prev,reference_levels=levels,
             reference_provisional=["ovh","ovl"] if new_session and "ovh" in levels else [],
             reference_status=f"D-1 RTH bars {len(reg)} | SMART premarket bars {len(pre)} | "+overnight_status
-            +" | VP estimate: minute WAP")
+            +" | VP estimate: minute WAP"+("" if calendar_confirmed else " | D0 calendar pending"))
         self.cache[key]=(bin_cents,end,result)
         for old in list(self.cache):
             if old[0]==symbol and old!=key:del self.cache[old]
