@@ -5,7 +5,7 @@ const ASJRLogs=(()=>{
  let activity=[],getSymbol=()=>"SYSTEM",timer=null;
  const logTabs=["trade","data","backfill","ibkr","server","health","application"];
  const serverLogs=Object.fromEntries(logTabs.filter(k=>k!=="trade"&&k!=="data").map(k=>[k,{rows:[],stream:"",cursor:0,status:"Not loaded",health:null,application:null}]));
- let manualState=null,manualBusy=false,manualPolling=false;
+ let manualState=null,manualBusy=false,manualPolling=false,manualError="";
  let activeLog="trade",logVersion=0,logController=null,dataRows=[],dataLog="",dataStatus="Not loaded";
  const ukLogTime=t=>new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",hour12:false});
  function selectedLog(){
@@ -33,14 +33,15 @@ const ASJRLogs=(()=>{
  };
  function renderManual(){
   const s=manualState,b=by("manualCandleDownload");
-  b.disabled=manualBusy||!s?.available||s.state==="RUNNING";
+  b.disabled=manualBusy||manualPolling||!s?.available||s.state==="RUNNING";
   b.textContent=s?.state==="RUNNING"?"Downloading 1m candles…":"Manual Data Downloader";
   by("manualCandleStatus").textContent=s?"Manual downloader: "+s.state+(s.available?"":" · unavailable"):"Downloader status unavailable";
+  if(manualError)by("manualCandleStatus").textContent+=" · "+manualError;
   by("manualCandleLog").textContent=(s?.logs||[]).join("\n");
  }
  async function pollManual(){
   if(!dialog.open||activeLog!=="data"||document.hidden||manualPolling||manualBusy)return;
-  manualPolling=true;
+  manualPolling=true;renderManual();
   try{
    const r=await fetch("/api/v2/manual-candles",{cache:"no-store"});
    if(!r.ok)throw Error("HTTP "+r.status);
@@ -48,16 +49,16 @@ const ASJRLogs=(()=>{
    manualState=next;renderManual();
    if(wasRunning&&next.state!=="RUNNING"&&dialog.open&&activeLog==="data")fetchLog(true);
   }catch{manualState=null;renderManual();}
-  finally{manualPolling=false;}
+  finally{manualPolling=false;renderManual();}
  }
  async function startManual(){
   if(manualBusy||manualPolling||!manualState?.available||manualState.state==="RUNNING")return;
-  manualBusy=true;renderManual();
+  manualBusy=true;manualError="";renderManual();
   try{
    const r=await fetch("/api/v2/manual-candles",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
    const next=await r.json();if(!r.ok)throw Error(typeof next.detail==="string"?next.detail:"Request refused");
    manualState=next;
-  }catch(e){manualState=null;by("manualCandleStatus").textContent=String(e);}
+  }catch(e){manualError=String(e);}
   finally{manualBusy=false;renderManual();pollManual();}
  }
  // Data coverage uses existing 1-minute snapshots only when explicitly requested.

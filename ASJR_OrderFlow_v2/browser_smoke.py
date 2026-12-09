@@ -62,6 +62,11 @@ with sync_playwright() as p:
        if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
        if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES'],enabled:{MES:true},desired:['MES'],selected:'MES',futures:{MES:true}});
+       if(u.pathname==='/api/v2/manual-candles'){
+        if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
+        return json({state:window.manualState||'IDLE',available:true,logs:window.manualState?['Fixture downloader started']:[]});
+       }
+       if(u.pathname==='/api/state'){const d=structuredClone(window.mockPacket.data);d.symbol=u.searchParams.get('symbol');d.timeframe=1;return json(d);}
        if(u.pathname==='/api/visual/activity')return json({events:[{ts:packet.data.last_ts,symbol:'MES',event:'TEST',detail:'fixture event'}],stream:'fixture',cursor:1});
        if(u.pathname==='/api/diagnostics')return json({time:'Fixture UK',overall:'PASS',checks:[{name:'V2 workspace',status:'PASS',evidence:'fixture',action:''}]});
        window.unexpected.push(u.pathname);throw Error('Unapproved fixture route '+u.pathname);
@@ -197,6 +202,14 @@ with sync_playwright() as p:
     page.select_option('#scheme','purple-green')
     assert page.locator('body').get_attribute('data-theme')=='light'
     page.click('#openLogs')
+    page.click('[data-log-tab=data]')
+    expect(page.locator('#manualCandleDownload')).to_be_enabled()
+    page.click('#manualCandleDownload')
+    expect(page.locator('#manualCandleStatus')).to_contain_text('RUNNING')
+    expect(page.locator('#manualCandleDownload')).to_be_disabled()
+    assert page.evaluate("()=>window.requests.filter(r=>r.path==='/api/v2/manual-candles'&&r.method==='POST').length===1")
+    page.evaluate("window.manualState='COMPLETE'")
+    expect(page.locator('#manualCandleDownload')).to_be_enabled(timeout=10000)
     page.click('[data-log-tab=ibkr]')
     expect(page.locator('#activityLog')).to_contain_text('fixture event')
     page.click('#closeLogs')

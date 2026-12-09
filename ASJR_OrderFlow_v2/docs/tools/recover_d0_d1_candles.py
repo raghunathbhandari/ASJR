@@ -54,7 +54,9 @@ def missing(db,symbol,key,lo,hi):
         present={r[0] for r in db.execute("SELECT ts FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,lo,hi))}
     else:
         present={r[0] for r in db.execute("SELECT ts FROM reference_bars WHERE symbol=? AND ts>=? AND ts<? UNION SELECT ts FROM candle_backfill WHERE symbol=? AND ts>=? AND ts<?",(symbol,lo,hi,symbol,lo,hi))}
-    present.update(r[0] for r in db.execute("SELECT DISTINCT (ts/60)*60 FROM ticks WHERE symbol=? AND kind='trade' AND ts>=? AND ts<?",(key,lo,hi)))
+    keys=(key,"OVERNIGHT:"+symbol,"SMART_EVENING:"+symbol) if symbol=="COHR" else (key,)
+    for k in keys:
+        present.update(r[0] for r in db.execute("SELECT DISTINCT (ts/60)*60 FROM ticks WHERE symbol=? AND kind='trade' AND ts>=? AND ts<?",(k,lo,hi)))
     return sorted(set(range(lo,hi,60))-present)
 
 def report(db,symbol,key,day,lo,hi):
@@ -149,7 +151,7 @@ async def run():
                             say("UNVERIFIED",symbol,today,"No confirmed prior session")
                             failures+=1
                         days=(today,prior) if prior else (today,)
-                        if symbol=="COHR":
+                        if symbol=="COHR" and any(d==today for d,a,b in sessions):
                             guard()
                             ReferenceFill(db).record_calendar(symbol,today,sched)
                         for day in days:

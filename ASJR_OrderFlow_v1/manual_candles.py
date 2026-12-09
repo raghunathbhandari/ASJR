@@ -25,6 +25,10 @@ def safe_line(line):
     if SAFE.fullmatch(line):return line
     m=FAIL.fullmatch(line)
     if m:return "FAILED "+" ".join(x for x in m.groups() if x)
+    # Known fixed refusal reasons only; never echo arbitrary exception details.
+    for reason in ("Shared import ownership or hold; manual import refused","Maintenance/resource guard active; rerun later","History lease busy; retry later","Existing live database missing"):
+        if re.fullmatch(PREFIX+r"STOP RuntimeError "+re.escape(reason),line):
+            return "STOP "+reason
     return None
 
 class ManualCandles:
@@ -37,7 +41,7 @@ class ManualCandles:
         self.finished=None
         self.logs=deque(maxlen=180)
     def available(self):
-        return not self.disabled and self.runtime.resolve()==RUNTIME.resolve() and SCRIPT.is_file() and not shared_fenced(self.runtime)
+        return not self.disabled and self.runtime.resolve()==RUNTIME.resolve() and SCRIPT.is_file() and (self.runtime/"ticks.sqlite").is_file() and not shared_fenced(self.runtime)
     def status(self):
         return dict(state=self.state,available=self.available(),started=self.started,finished=self.finished,logs=list(self.logs))
     def start(self,collector):
@@ -67,7 +71,7 @@ class ManualCandles:
             raise
         except Exception:
             self.state="FAILED"
-            self.logs.append("Downloader failed or timed out. Check private VPS logs and coverage.")
+            self.logs.append("Downloader failed or timed out. Check coverage; retry only after the issue is resolved.")
         finally:
             if process and process.returncode is None:
                 with suppress(ProcessLookupError):process.terminate()
