@@ -20,12 +20,13 @@ from .startup import owner_lease, select, REQUIRED, APPROVAL
 from .health import ENABLE, UNCLEAN, PORT_HOLD, COVERAGE_HOLD, atomic_json
 from .history_session import pacing_deadline
 from .ticker_registry import Registry, RegistryStore
+from .recovered_capture import recovered, archive, WARNING
 
 OWNER_COOLDOWN=60
 HARD_HOLDS=(PORT_HOLD,COVERAGE_HOLD,"shared_import_recovery_approval.json",
             "secondary_candle_persistence_hold.json")
 
-def installed_approval():
+def installed_approval(recover_capture=False):
     p=RUNTIME/APPROVAL
     require(p.is_file() and not p.is_symlink() and not p.stat().st_mode&0o077,
             "Existing private shared PAPER approval required")
@@ -40,10 +41,11 @@ def installed_approval():
         p=RUNTIME/name
         require(p.is_file() and not p.is_symlink(),"Missing or invalid runtime file: "+name)
     for name in HARD_HOLDS:
+        if name==COVERAGE_HOLD and recover_capture:continue
         require(not os.path.lexists(RUNTIME/name),"Existing recovery hold: "+name)
     return d
 
-def online(old):
+def online(old,recover_capture=False):
     probe_chart()
     v=api("/api/v2/version")
     require(v.get("commit")==old["commit"],"Running owner differs from installed approval")
@@ -55,10 +57,18 @@ def online(old):
     Registry.from_dict(m["registry"])
     h=api("/api/diagnostics",{})
     rows={r["name"]:r for r in h["checks"]}
+    proof=None
+    if recover_capture:
+        proof=recovered(RUNTIME)
+        row=rows.get("Shared API Data Import",{})
+        require(row.get("status")=="FAIL" and row.get("evidence")=="Interrupted capture; coverage review required",
+                "Unexpected capture health condition")
+        # Only this verified transient incident is eligible for archival.
+        rows.pop("Shared API Data Import")
     check_health(rows)
     p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
     require(paper_verified(p),"Close positions and working orders; zero unresolved required")
-    return v
+    return proof
 
 def restart_approval(old,actual,stopped_at,ci_commit,now):
     # Migration evidence is retained; the caller must positively revalidate
@@ -75,17 +85,18 @@ def restart_approval(old,actual,stopped_at,ci_commit,now):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ci-commit",required=True,help="Reviewed successful release code SHA")
+    p.add_argument("--recover-capture",action="store_true",help="Archive verified recovered PAPER gap; historical completeness remains unverified")
     a=p.parse_args()
     os.umask(0o077)
     actual=evidence(a.ci_commit)
-    old=installed_approval()
-    online(old)
+    old=installed_approval(a.recover_capture)
+    proof=online(old,a.recover_capture)
     # A normal running writer has an unclean-until-drained marker.
     # Do not remove it; require its actual clean shutdown below.
     pacing_deadline(RUNTIME,required=True)
     print("PAPER RELEASE | preserve existing registry and account; 60s owner handover",flush=True)
     require(evidence(a.ci_commit)==actual,"Source changed")
-    require(installed_approval()==old,"Installed approval changed")
+    require(installed_approval(a.recover_capture)==old,"Installed approval changed")
     # Final fresh broker reconciliation immediately before shutdown.
     require(paper_verified(api("/api/v2/trading-mode/validate",{"mode":"PAPER"})),
             "Fresh PAPER reconciliation failed")
@@ -99,6 +110,9 @@ def main():
             pacing_deadline(RUNTIME,required=True)
             registry=RegistryStore(RUNTIME).load()
             backup_runtime()
+            if proof is not None:
+                name=archive(RUNTIME,proof)
+                print("RECOVERED CAPTURE | "+name+" | historical gap unverified",flush=True)
             print("HANDOFF | 60s owner cooldown; historical pacing retained",flush=True)
             while time.time()-stopped_at<OWNER_COOLDOWN:
                 time.sleep(min(5,max(0,OWNER_COOLDOWN-(time.time()-stopped_at))))
