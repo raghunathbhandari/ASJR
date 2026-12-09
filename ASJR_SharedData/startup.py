@@ -69,11 +69,14 @@ def select(runtime,commit=None,now=None):
     approved=data.get("approved_epoch")
     if any(type(x) not in (int,float) or not math.isfinite(x) for x in (stopped,approved)) or not 0<=now-approved<=900:
         raise RuntimeError("Fresh approval not verified")
-    from .history_session import handoff_deadline, OWNER_COOLDOWN, HISTORY_COOLDOWN
-    cooldown=HISTORY_COOLDOWN
-    if data.get("deferred_history") is True:
-        handoff_deadline(root,stopped,now)
-        cooldown=OWNER_COOLDOWN
+    cooldown=600
+    if data.get("shared_restart") is True:
+        if data["mode"]!="PAPER":raise RuntimeError("Routine restart is PAPER only")
+        # Existing shared owner recorded every history request before sending.
+        # Its durable deadline survives restart; never reset the history budget.
+        from .history_session import pacing_deadline
+        pacing_deadline(root,now,required=True)
+        cooldown=60
     if now-stopped<cooldown:
         raise RuntimeError("Owner cooldown not verified")
     # A cooperative legacy manual worker must check the fence under this lease.
