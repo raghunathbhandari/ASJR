@@ -6,11 +6,11 @@ SYMBOLS = {'MES', 'MNQ', 'COHR'}
 ACTIONS = {'open', 'modify', 'cancel', 'close', 'clear_pending'}
 
 
-def validate_command(data):
+def validate_command(data, supports_symbol=lambda s:s in SYMBOLS):
     if not isinstance(data, dict):
         raise ValueError('JSON object required')
     action, symbol = data.get('action'), data.get('symbol')
-    if action not in ACTIONS or symbol not in SYMBOLS:
+    if not isinstance(symbol,str) or action not in ACTIONS or not supports_symbol(symbol):
         raise ValueError('Unsupported action or instrument')
     if data.get('confirmed') is not True:
         raise ValueError('Explicit manual confirmation required')
@@ -36,7 +36,7 @@ def validate_command(data):
 async def execute(owner, collector, data, enabled):
     if not enabled or not getattr(owner, 'enabled', False) or getattr(collector, 'demo', True):
         raise ValueError('V2 paper execution disabled')
-    data = validate_command(data)
+    data = validate_command(data,getattr(owner,"supports_symbol",lambda s:s in SYMBOLS))
     symbol, action = data['symbol'], data['action']
     if symbol != collector.selected:
         raise ValueError('Selected ticker changed; confirm again')
@@ -48,7 +48,8 @@ async def execute(owner, collector, data, enabled):
         if type(age) not in (int, float) or not math.isfinite(age) or not 0 <= age <= 30:
             raise ValueError('Market data stale')
         cid, name, contract = owner.chart_contract(symbol)
-        if contract is None or cid != data['conId'] or (symbol != 'COHR' and market.get('contract') != name):
+        secondary=market.get("data_mode")=="candles"
+        if contract is None or cid != data['conId'] or (secondary and market.get("con_id")!=cid) or (not secondary and symbol != 'COHR' and market.get('contract') != name):
             raise ValueError('Chart contract changed; confirm again')
     # V1 owns the execution lock, journal, account checks, reconciliation and IBKR calls.
     # No retry here, including uncertain responses. No new execution owner.
