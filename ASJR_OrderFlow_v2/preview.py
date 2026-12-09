@@ -159,7 +159,7 @@ class AccountFeed:
                 self.revision+=1
                 self.latest=dict(symbol=key,state=state,revision=self.revision,at=started)
         if self.latest and self.latest['symbol']!=symbol:self.invalidate()
-        if not getattr(owner,'enabled',False) or symbol not in ('MES','MNQ','COHR'):
+        if not getattr(owner,'enabled',False) or not getattr(owner,'supports_symbol',lambda s:s in ('MES','MNQ','COHR'))(symbol):
             return dict(type='account',symbol=symbol,epoch=self.epoch,revision=self.revision,capability=False,state=None)
         if not self.command_busy and self.task is None and now-self.last_attempt>=3:
             self.last_attempt=now
@@ -221,7 +221,7 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
     async def multi_tickers():
         multi=getattr(app.state.collector,'multi',None)
         if multi is None:return {"available":False}
-        return dict(available=True,**multi.setup_state())
+        return dict(available=True,**(multi.setup_state() | {"remove_available":paper_enabled()}))
 
     @app.post('/api/v2/tickers')
     async def multi_ticker_command(request: Request):
@@ -230,8 +230,13 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         multi=getattr(app.state.collector,'multi',None)
         if multi is None:raise HTTPException(409,'Multi-ticker candidate not active')
         try:
-            multi.command(await request.json())
-            return dict(available=True,**multi.setup_state())
+            data=await request.json()
+            if isinstance(data,dict) and data.get("action")=="remove":
+                if not paper_enabled():raise ValueError("PAPER broker verification required")
+                await app.state.visual.remove_ticker(data)
+                account.invalidate()
+            else:multi.command(data)
+            return dict(available=True,**(multi.setup_state() | {"remove_available":paper_enabled()}))
         except ValueError as exc:raise HTTPException(409,str(exc))
         except OSError:raise HTTPException(503,'Registry persistence uncertain; reload before retry')
 
