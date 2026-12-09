@@ -90,8 +90,11 @@ with sync_playwright() as p:
     expect(page.locator('#instrument')).to_contain_text('MESZ6')
     expect(page.locator('#status')).to_have_text('Receiving')
     expect(page.locator('#paperCapability')).to_have_text('Execution disabled by server')
-    expect(page.locator('#paperSummary')).to_have_text('No positions or orders reported')
-    assert page.locator('#paperArm').is_disabled()
+    # Order management was deliberately moved to its own page.
+    expect(page.locator('#paperSummary, #paperArm, #runningBlotter, #historyRows')).to_have_count(0)
+    expect(page.locator('#paperPnl')).to_have_text('Flat')
+    expect(page.locator('#tradeQty')).to_have_value('1')
+    expect(page.locator('#tradeQty')).to_be_disabled()
     assert page.evaluate("window.requests.every(r=>r.path!=='/api/visual/state'&&r.path!=='/api/v2/paper/capability')")
     assert page.evaluate("window.mockSocket.params.get('history')==='500'")
     for k in ['candle','vwap','footprint']:
@@ -323,16 +326,15 @@ with sync_playwright() as p:
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     page.check('#vwapBands')
     page.locator('#mainMenu').evaluate('e=>e.open=false')
-    page.click('[data-blotter=filled]')
-    expect(page.locator('#historyRows')).to_contain_text('MESZ6')
-    expect(page.locator('#historyStatus')).to_contain_text('Fixture completed orders')
-    page.click('[data-blotter=today]')
-    expect(page.locator('#historyRows')).to_contain_text('+5.00 USD')
-    expect(page.locator('#historyStatus')).to_contain_text('Fixture retained history')
-    page.click('[data-blotter=running]')
-    expect(page.locator('#runningBlotter')).to_be_visible()
-    assert page.evaluate("window.requests.filter(r=>r.path==='/api/paper-account').length===1")
-    assert page.evaluate("window.requests.filter(r=>r.path==='/api/transaction-report').length===1")
+    # Dedicated pages remain linked; chart page never fetches account-history panels.
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    for url in ['/static/order-management.html','/static/transaction-report.html']:
+        link=page.locator('#mainMenu a[href="'+url+'"]')
+        expect(link).to_be_visible()
+        expect(link).to_have_attribute('target','_blank')
+    page.locator('#mainMenu').evaluate('e=>e.open=false')
+    expect(page.locator('[data-blotter]')).to_have_count(0)
+    assert page.evaluate("window.requests.every(r=>r.path!=='/api/paper-account'&&r.path!=='/api/transaction-report')")
     for width,height in [(5120,1440),(3840,1080),(1920,1000)]:
         page.set_viewport_size({'width':width,'height':height})
         for ident in ['candleHost','vwapHost','footprintHost','quote']:
