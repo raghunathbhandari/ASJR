@@ -113,15 +113,9 @@ class SecondaryCharts:
         bars=aggregate(rows,minutes)
         updated=m.worker.updated.get(k)
         age=max(0,now-updated) if updated is not None else None
-        enabled=k in m.worker.desired
-        if not enabled:status="DISABLED"
-        elif m.registry_error or m.worker.write_fault:status="COVERAGE UNVERIFIED"
-        elif m.paused or m.owner.state!="CONNECTED":status="WAITING / STALE"
-        elif k in m.worker.errors:status="ERROR"
-        elif k not in m.worker.active:status="SUBSCRIBING"
-        elif not m.plans.get(k,{}).get("open"):status="SESSION CLOSED / UNVERIFIED"
-        elif age is not None and age<=30:status="RECEIVING"
-        else:status="WAITING / STALE"
+        watch_status=m.secondary_status(k,now)
+        status={"LIVE":"RECEIVING","CLOSED / UNVERIFIED":"SESSION CLOSED / UNVERIFIED",
+                "ERROR / UNVERIFIED":"COVERAGE UNVERIFIED"}.get(watch_status,watch_status)
         return dict(payload,symbol=meta.symbol,contract=None,con_id=k,data_mode="candles",
             instrument_meta=dict(con_id=k,min_tick=meta.min_tick,multiplier=1,currency="USD"),
             volume_unit="shares",bin_cents=1,status=status,connection=m.owner.state,demo=False,
