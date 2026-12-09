@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.47 validate bounded PAPER capture recovery, persistent warning and bracket fix.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.48 validate coverage-dependent V2 warning and corrected recovery restart.
 on:
   workflow_dispatch:
   push:
