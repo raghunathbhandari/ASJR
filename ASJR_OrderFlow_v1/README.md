@@ -2,7 +2,7 @@
 
 ## Current operator instruction — two-command PAPER test releases (9 December 2026 UK)
 
-This is the latest instruction and supersedes older multi-command routine test-release examples below. Single operator, existing PAPER test workspace only. Give exactly two operator command blocks per routine release, for the requested access method (SSH or Discord). Do not ask the operator to repeat separate status, health, logs or confirmation commands for a normal test update. AI prepares the candidate, reviews scope and reports the exact version/SHA, test status and whether main has been promoted; operator performs test acceptance. If main is not promoted, clearly label the commands conditional. Never represent unrun tests as passed.
+This is the latest instruction and supersedes older multi-command routine test-release examples below. Single operator, existing PAPER test workspace only. Give exactly one copy-paste SSH block containing both operations, or exactly two separate Discord commands, for the requested access method. Always update relevant documentation and session handover in the same work cycle, including for changes to release instructions. Do not ask the operator to repeat separate status, health, logs or confirmation commands for a normal test update. AI prepares the candidate, reviews scope and reports the exact version/SHA, test status and whether main has been promoted; operator performs test acceptance. If main is not promoted, clearly label the commands conditional. Never represent unrun tests as passed.
 
 **Discord — two commands, run separately:**
 
@@ -16,17 +16,22 @@ This is the latest instruction and supersedes older multi-command routine test-r
 
 The existing Git helper fetches and fast-forwards main, refusing tracked local changes and divergence. The restart helper checks Gateway/BOT, starts Gateway only if needed, stops/starts BOT, reports final status and recent logs. It is not a broker order reconciliation or full acceptance test.
 
-**SSH — two commands, run separately:**
+**SSH — one copy-paste block, update then restart/status/logs:**
 
 ```bash
-cd /root/trading/ASJR && git pull --ff-only origin main
+cd /root/trading/ASJR &&
+git pull --ff-only origin main &&
+{
+    bash ASJR_OrderFlow_v1/bot.sh off &&
+    bash ASJR_OrderFlow_v1/bot.sh start
+    rc=$?
+    bash ASJR_OrderFlow_v1/bot.sh status
+    bash ASJR_OrderFlow_v1/bot.sh logs
+    test "$rc" -eq 0
+}
 ```
 
-```bash
-cd /root/trading/ASJR && { bash ASJR_OrderFlow_v1/bot.sh off && bash ASJR_OrderFlow_v1/bot.sh start; rc=$?; bash ASJR_OrderFlow_v1/bot.sh status; bash ASJR_OrderFlow_v1/bot.sh logs; test "$rc" -eq 0; }
-```
-
-Only run the second command after the first succeeds and confirms the intended update. Operator must ensure PAPER account is flat, zero working/uncertain orders, no active draft or concurrent release, safe maintenance-free window, and no intentional recovery hold. Stop on refusal or error; no automatic retry, forced reset, stash, marker bypass or order cancellation. Refresh browser to verify version. Routine PAPER test release only; production acceptance, live execution, shared importer cutover, recovery and activation remain distinct reviewed procedures with their existing safeguards. The two-command preference does not authorize changing broker/activation markers or promoting unreviewed code automatically. Existing guarded scripts remain available for non-routine releases.
+For Discord, run the second command only after the first succeeds and confirms the intended update. SSH uses && so a failed pull prevents the restart. Confirm the intended main version before running either workflow. Operator must ensure PAPER account is flat, zero working/uncertain orders, no active draft or concurrent release, safe maintenance-free window, and no intentional recovery hold. Stop on refusal or error; no automatic retry, forced reset, stash, marker bypass or order cancellation. Refresh browser to verify version. Routine PAPER test release only; production acceptance, live execution, shared importer cutover, recovery and activation remain distinct reviewed procedures with their existing safeguards. The two-command preference does not authorize changing broker/activation markers or promoting unreviewed code automatically. Existing guarded scripts remain available for non-routine releases.
 
 Current application candidate V2.0.29 at `9d27153cb312ff7f447b81dd2d6b0ba0b6c765fd`; tests and main promotion pending at this documentation update. Documentation-only change; no runtime code or application version increment.
 
