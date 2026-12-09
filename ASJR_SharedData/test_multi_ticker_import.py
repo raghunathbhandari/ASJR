@@ -113,3 +113,23 @@ class MultiTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):await m.step(s)
                 self.assertTrue(o.reconnect_required)
             finally:db.close()
+
+    def test_setup_commands_capacity_and_removal_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                o=SimpleNamespace(runtime=Path(tmp),db=db,limit=2,selected="MES",apply_watchlist=lambda *args:None)
+                r=Registry.defaults()
+                RegistryStore(o.runtime).initialize(r)
+                m=MultiTickerImport(o,r)
+                for s in ("NVDA","AMD","AAPL","SPY","QQQ"):
+                    m.command(dict(action="add",revision=0,symbol=s))
+                m.command(dict(action="add",revision=0,symbol="NVDA"))
+                self.assertEqual(len(m.add_jobs),5)
+                with self.assertRaises(ValueError):m.command(dict(action="add",revision=0,symbol="TSLA"))
+                with self.assertRaises(ValueError):m.command(dict(action="remove",revision=0,symbol="NVDA"))
+                with self.assertRaises(ValueError):m.command(dict(action="primary",revision=0,symbol="MNQ",enabled=True))
+                m.command(dict(action="primary",revision=0,symbol="COHR",enabled=False))
+                self.assertEqual(m.registry.desired_ticks(),("MES",))
+                with self.assertRaises(ValueError):m.command(dict(action="primary",revision=0,symbol="MNQ",enabled=True))
+            finally:db.close()

@@ -63,6 +63,7 @@ with sync_playwright() as p:
        if(u.pathname==='/api/paper-account')return json({mode:'PAPER',filled:[{contract:'MESZ6',side:'BUY',filled:1,price:101,time:'Broker time',status:'Filled'}],fill_status:'Fixture completed orders'});
        if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
+       if(u.pathname==='/api/v2/tickers'&&method==='GET')return json({available:false});
        if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES'],enabled:{MES:true},desired:['MES'],selected:'MES',futures:{MES:true}});
        if(u.pathname==='/api/v2/manual-candles'){
         if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
@@ -139,6 +140,11 @@ with sync_playwright() as p:
     page.click('[data-review=footprint]')
     expect(page.locator('#reviewFootprint')).to_contain_text('101.00')
     page.click('#closeReview')
+    expect(page.locator('#middleWatch')).to_be_visible()
+    expect(page.locator('#watchRows')).to_contain_text('MES')
+    expect(page.locator('#middleTrade')).to_be_hidden()
+    page.click('#tradeTab')
+    expect(page.locator('#middleTrade')).to_be_visible()
     page.click('#buyDraft')
     expect(page.locator('#entry')).to_be_disabled()
     page.click('#limitDraft')

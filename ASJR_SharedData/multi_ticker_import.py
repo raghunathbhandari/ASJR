@@ -130,6 +130,8 @@ class MultiTickerImport:
         elif action=="backfill" and set(data)=={"action","revision","symbol"}:
             meta=self.secondary(s)
             if meta is None or meta.con_id not in self.worker.desired:raise ValueError("Enable secondary ticker first")
+            if meta.con_id not in self.calendar:
+                self.calendar_retry.pop(meta.con_id,None)
             self._plan(meta.con_id)
             self.next_check=0
         elif action=="remove" and set(data)=={"action","revision","symbol"}:
@@ -140,7 +142,10 @@ class MultiTickerImport:
     async def qualify_one(self,session):
         for symbol,job in list(self.add_jobs.items()):
             if job["state"]!="QUEUED":continue
-            if not await session.ensure():return False
+            try:
+                if not await session.ensure():return False
+            except Exception:
+                return False
             job["state"]="QUALIFYING"
             try:
                 from ib_insync import Stock

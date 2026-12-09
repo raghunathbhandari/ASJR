@@ -66,7 +66,7 @@ class SecondaryCharts:
     def _closed(self,meta,now):
         m=self.multi;k=meta.con_id
         cutoff=int(now)//60*60
-        key=(k,cutoff,m.worker.stored)
+        key=(k,cutoff,m.worker.stored,tuple(m.calendar.get(k,(None,[],0))[1]))
         old=self.cache.get(k)
         if old and old[0]==key:return old[1]
         lower=cutoff-31*86400

@@ -12,7 +12,7 @@ const validTf=v=>timeframes.includes(Number(v))?Number(v):5;
 const panelTf=Object.fromEntries(chartIds.map(id=>[id,validTf(get('tf.'+id,get('tf','5')))]));
 const frameStates=new Map(),frameWaiting=new Set();
 const requestedFrames=()=>[...new Set(['footprint','candle','vwap'].map(id=>panelTf[id]))];
-function sameInstrument(a,b){return !!a&&!!b&&a.symbol===b.symbol&&a.contract===b.contract&&a.day===b.day;}
+function sameInstrument(a,b){return !!a&&!!b&&a.symbol===b.symbol&&a.contract===b.contract&&a.con_id===b.con_id&&a.day===b.day;}
 function panelState(id){const s=frameStates.get(panelTf[id]);return sameInstrument(s,state)?s:null;}
 function panelStale(id){const s=panelState(id);return !s||frameWaiting.has(panelTf[id])||!ASJRChartCore.mark(s)?.fresh;}
 let selecting=false, awaitingTicker=null, awaitingSince=0,historyLimit=500,historyPending=false,linking=false;
