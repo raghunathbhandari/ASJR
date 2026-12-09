@@ -1,11 +1,13 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.51 validate direct TP/SL amendment, stable pending overlay and guarded sibling retention.
+# Request offline validation for V2.0.51 paired historical-worker PAPER UAT release gate; future changes to this release helper and its regression tests also trigger CI.
 on:
   workflow_dispatch:
   push:
     branches: [main, develop/orderflow-mode-switch]
     paths:
       - '.github/workflows/asjr_orderflow_v2_validate.yml'
+      - 'ASJR_SharedData/restart_shared_paper.py'
+      - 'ASJR_SharedData/test_activate_secondary_pilot.py'
 permissions:
   contents: read
 concurrency:
