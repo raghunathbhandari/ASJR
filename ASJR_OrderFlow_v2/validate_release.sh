@@ -12,7 +12,7 @@ version=Path('RELEASE_VERSION').read_text().strip()
 assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version)
 html=Path('web/index.html').read_text()
 assert f'>V{version}</a>' in html
-assert all(v==version for v in re.findall(r'/mckv2-assets/[^"?]+\?v=([^"\s]+)',html))
+assert all(v==version for v in re.findall(r'/mckv2-assets/[^"?]+\?v=([^"&\s]+)',html))
 PY
 # Independent groups: run every remaining check even if another fails.
 # A failure is still a hard release blocker; report every result in one run.
