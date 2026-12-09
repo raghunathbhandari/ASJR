@@ -34,7 +34,7 @@ const ASJRWorkspaceTools=(()=>{
    by("secondaryTickerCount").textContent=r?r.secondary.length+"/"+r.secondary_capacity+" saved":saved?legacySecondary.length+" saved":"—";
    by("tickerScope").textContent="Disabling a data feed does not cancel orders.";
    const canAdd=!!r&&r.secondary.length+Object.values(multi.add_jobs||{}).filter(s=>s==="QUEUED"||s==="QUALIFYING").length<r.secondary_capacity;
-   secondaryNote.textContent=!ready?"Loading ticker settings…":!r?"Secondary candle service is not active. Existing saved tickers are listed below until activation.":!canAdd?"Secondary capacity reached.":"US stocks and ETFs · 1-minute candles.";
+   secondaryNote.textContent=!ready?"Loading ticker settings…":!r?"Secondary candle service is not active. Existing saved tickers are listed above.":!canAdd?"Secondary capacity reached.":"US stocks and ETFs · 1-minute candles.";
    input.disabled=pending||!loaded||!canAdd;by("saveTicker").disabled=pending||!loaded||!canAdd;
    if(r){
     for(const p of r.primary)row(primary,p.symbol,p.enabled,"ticks",lookup(p.symbol));
@@ -45,7 +45,7 @@ const ASJRWorkspaceTools=(()=>{
     const status=s=>saved.enabled?.[s]===false?"Disabled":saved.active?.includes(s)?"Active":saved.desired?.includes(s)?"Requested":"Queued";
     for(const s of primarySymbols){if(known.includes(s))row(primary,s,saved.enabled?.[s]!==false,"ticks",status(s));else empty(primary,s+" · Not configured");}
     if(!legacySecondary.length)empty(secondary,"No secondary tickers added.");
-    for(const s of legacySecondary){const node=document.createElement("div"),name=document.createElement("strong"),flag=document.createElement("small");node.className="ticker-entry";name.textContent=s;flag.className="ticker-status";flag.textContent="Saved · candle service unavailable";node.append(name,flag);secondary.append(node);}
+    for(const s of legacySecondary){const node=document.createElement("div"),name=document.createElement("strong"),flag=document.createElement("small");node.className="ticker-entry";name.textContent=s;flag.className="ticker-status";flag.textContent=status(s)+" · candle service unavailable";node.append(name,flag);secondary.append(node);}
    }else{empty(primary,"Loading…");empty(secondary,"Loading…");}
   }
   function lock(v){pending=v;by("cancelTicker").disabled=v;paint();}
