@@ -182,29 +182,47 @@ async def require_market_session(v,c):
     if len(matches)!=1 or not market_session_open(matches[0]):
         raise ValueError("Stock market orders require regular trading hours; use an eligible Outside RTH limit order in IBKR. No new market order sent.")
 
-async def close_one(v,p,c,rid,order_ref=None,on_submit=None):
-    await require_market_session(v,c)
+async def close_policy(v,c,limit_price=None):
+    if limit_price is None:
+        await require_market_session(v,c)
+        return dict(orderType="MKT",tif="DAY",outsideRth=c.secType=="FUT")
+    if c.secType!="STK" or c.currency!="USD" or c.exchange!="SMART":
+        raise ValueError("Outside RTH limit close requires a USD SMART stock")
+    if type(limit_price) not in (int,float) or not math.isfinite(limit_price) or not 0<limit_price<1e7:
+        raise ValueError("Confirm a valid positive closing limit price")
+    from ASJR_SharedData.paper_market import PaperMarket
+    market=getattr(v,"paper_market",None) or PaperMarket()
+    rules=await market.rules(v.ib,c)
+    return dict(orderType="LMT",lmtPrice=float(rules.price(limit_price)),tif="GTC",outsideRth=True)
+
+async def close_one(v,p,c,rid,order_ref=None,on_submit=None,limit_price=None,policy=None):
+    policy=policy if policy is not None else await close_policy(v,c,limit_price)
+    if policy["orderType"]=="MKT":await require_market_session(v,c)
     ps,ts=await broker(v)
     if any(t.contract.conId==c.conId for t in ts):raise ValueError("Open orders remain for position; no exit sent")
     found=[x for x in ps if x.contract.conId==c.conId]
-    if not found:return
+    if not found:return "acknowledged"
     if len(found)!=1 or qty(found[0])!=qty(p):raise ValueError("Position changed; refresh and confirm")
     n=abs(qty(p))
     o=Order(orderId=v.ib.client.getReqId(),account=v.account,action="SELL" if qty(p)>0 else "BUY",
-            totalQuantity=int(n) if n.is_integer() else n,orderType="MKT",tif="DAY",
-            transmit=True,outsideRth=c.secType=="FUT",orderRef=order_ref or "ASJRACCOUNT:"+rid+":"+str(c.conId))
-    AUDIT.info("PAPER TEST | close contract symbol=%s conId=%s exchange=%s localSymbol=%s",c.symbol,c.conId,c.exchange,c.localSymbol)
+            totalQuantity=int(n) if n.is_integer() else n,
+            transmit=True,orderRef=order_ref or "ASJRACCOUNT:"+rid+":"+str(c.conId),**policy)
+    AUDIT.info("PAPER TEST | close contract symbol=%s conId=%s exchange=%s localSymbol=%s type=%s outsideRth=%s limit=%s",c.symbol,c.conId,c.exchange,c.localSymbol,o.orderType,o.outsideRth,policy.get("lmtPrice"))
     trade=v.ib.placeOrder(c,o)
     if on_submit is not None:on_submit(trade)
     deadline=time.monotonic()+30
     while time.monotonic()<deadline and v.ib.isConnected():
         if trade.orderStatus.status=="Filled":
             ps,ts=await broker(v)
-            if not any(x.contract.conId==c.conId for x in ps):return
+            if not any(x.contract.conId==c.conId for x in ps):return "acknowledged"
         if trade.orderStatus.status in ("Cancelled","ApiCancelled","Inactive"):
-            raise ValueError("Market close not filled; inspect IBKR")
+            raise ValueError("Close order not filled; inspect IBKR")
+        if o.orderType=="LMT" and trade.orderStatus.status in ("Submitted","PreSubmitted"):
+            ps,ts=await broker(v)
+            if any(same_order(t,trade,v.account) and t.orderStatus.status in ("Submitted","PreSubmitted") and t.order.lmtPrice==o.lmtPrice for t in ts):return "working"
+            if not any(x.contract.conId==c.conId for x in ps):return "acknowledged"
         await asyncio.sleep(.25)
-    raise ValueError("Market close not confirmed; inspect IBKR; do not resend")
+    raise ValueError("Close not confirmed; inspect IBKR; do not resend")
 
 def dismiss_stale(db,request_id):
     """Operator review in paper mode; preserve prior states, not broker acknowledgement."""
@@ -245,6 +263,7 @@ async def command(v,d):
             count=dismiss_stale(v.db,d.get("request_id"))
             AUDIT.info("PAPER TEST | operator review | requests=%d",count)
             return dict(outcome="operator_reviewed_paper",reviewed=count,positions=0,orders=0)
+        if "limit_price" in d and action!="close":raise ValueError("Limit price is for individual position close only")
         if action in ("close","flatten") and v.db.execute("SELECT 1 FROM requests WHERE action='account_cleanup' AND state IN ('pending','uncertain','sending')").fetchone():
             raise ValueError("Prior account cleanup unresolved; inspect IBKR, never resend")
         selected=[]
@@ -270,7 +289,9 @@ async def command(v,d):
             targets=ts
         if not selected and not targets:return dict(outcome="nothing_to_do")
         qualified=[(p,await prepare_contract(v,p)) for p in selected]
-        for p,c in qualified:await require_market_session(v,c)
+        policies={c.conId:await close_policy(v,c,d.get("limit_price")) for p,c in qualified}
+        if action=="close" and any(t.order.orderRef.startswith("ASJRACCOUNT:") or t.order.orderRef.endswith(":CLOSE") for t in targets):
+            raise ValueError("A close order is already working; manage it in IBKR before submitting another")
         # Recheck after qualification; no order if positions or orders changed.
         ps2,ts2=await broker(v)
         if fingerprint(ps2,ts2)!=d.get("token"):raise ValueError("Account changed during preflight; refresh")
@@ -290,13 +311,16 @@ async def command(v,d):
                 if remaining and action in ("flatten","cancel_all"):raise ValueError("Orders remain; inspect IBKR")
                 if action in ("flatten","cancel_all") and sorted((p.contract.conId,qty(p)) for p in after)!=sorted((p.contract.conId,qty(p)) for p in ps):
                     raise ValueError("Position changed during cancellation; inspect IBKR; no market exits sent")
-            for p,c in qualified:await close_one(v,p,c,d["request_id"])
+            working=False
+            for p,c in qualified:
+                result=await close_one(v,p,c,d["request_id"],policy=policies[c.conId])
+                working=working or result=="working"
             end_ps,end_ts=await broker(v)
             if action=="flatten" and (end_ps or end_ts):raise ValueError("Account is not flat; inspect IBKR")
             if action=="cancel_all" and end_ts:raise ValueError("Orders remain")
             v.finish(d["request_id"],"acknowledged")
             AUDIT.info("PAPER TEST | account action=%s confirmed elapsed_ms=%d",action,int((time.monotonic()-start)*1000))
-            return dict(outcome="acknowledged",positions=len(end_ps),orders=len(end_ts))
+            return dict(outcome="working" if working else "acknowledged",positions=len(end_ps),orders=len(end_ts))
         except BaseException as exc:
             v.finish(d["request_id"],"uncertain")
             AUDIT.warning("PAPER TEST | account action=%s uncertain elapsed_ms=%d error=%s",action,int((time.monotonic()-start)*1000),type(exc).__name__)
