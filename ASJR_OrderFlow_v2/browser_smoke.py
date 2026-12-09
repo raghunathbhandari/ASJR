@@ -329,7 +329,22 @@ with sync_playwright() as p:
     expect(page.locator('#status')).to_have_text('Receiving')
     expect(page.locator('#lastPrice')).to_contain_text('102.00')
     assert not errors,errors
+    # Chart-mode and timeframe controls must not clear or refit other panels.
+    page.evaluate("""()=>{
+      window.scopeCalls=[];
+      for(const id of ['candle','vwap','footprint'])for(const method of ['update','clear','fit']){
+        const panel=panels[id],original=panel[method];
+        panel[method]=function(...args){window.scopeCalls.push(id+':'+method);return original.apply(this,args)};
+      }
+    }""")
+    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    page.evaluate("window.scopeCalls=[]")
+    page.select_option('[data-mode=candle]','line')
+    assert page.evaluate("window.scopeCalls.every(x=>x.startsWith('candle:'))"),page.evaluate('window.scopeCalls')
+    page.select_option('[data-mode=candle]','normal')
+    page.evaluate("window.scopeCalls=[]")
     page.select_option('[data-panel-tf=candle]','15')
+    assert page.evaluate("window.scopeCalls.filter(x=>x.endsWith(':clear')||x.endsWith(':fit')).every(x=>x.startsWith('candle:'))"),page.evaluate('window.scopeCalls')
     assert not errors,errors
     expect(page.locator('#candleTf')).to_have_text('15m')
     expect(page.locator('#footprintTf')).to_have_text('5m')
@@ -337,6 +352,15 @@ with sync_playwright() as p:
     expect(page.locator('#vwapTf')).to_have_text('1H · captured-session estimate')
     expect(page.locator('#candleTf')).to_have_text('15m')
     assert page.evaluate('window.mockSocket.frames')==[5,15,60]
+    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    page.evaluate("""()=>{
+      window.scopeCalls=[];
+      const b={...window.mockPacket.data.bars.at(-1),close:100.75};
+      window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:15,base_revision:1,revision:2,set:{age:1,last_ts:Math.floor(Date.now()/1000)},remove:[],bars:{start:309,tail:[b]}})});
+    }""")
+    page.wait_for_function("window.scopeCalls.includes('candle:update')")
+    assert page.evaluate("window.scopeCalls.every(x=>x.startsWith('candle:'))"),page.evaluate('window.scopeCalls')
+    page.evaluate("window.scopeCalls=[]")
     page.evaluate("window.mockSocket.onmessage({data:JSON.stringify({type:'waiting',timeframe:15})})")
     expect(page.locator('#candleTf')).to_contain_text('stale')
     expect(page.locator('#status')).to_have_text('Receiving')
@@ -395,12 +419,13 @@ with sync_playwright() as p:
     }""")
     expect(page.locator('.watch-row[data-symbol="AMD"]')).to_be_visible()
     page.evaluate("""()=>{
-      window.savedWatchButton=document.querySelector('.watch-row[data-symbol="AMD"]');
+      window.scopeCalls=[];window.savedWatchButton=document.querySelector('.watch-row[data-symbol="AMD"]');
       const rows=window.mockPacket.data.watch_rows.map(r=>({...r,price:r.price+1}));
       window.mockPacket.data.watch_rows=rows;
       window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:5,base_revision:2,revision:3,set:{watch_rows:rows},remove:[]})});
     }""")
     expect(page.locator('.watch-row[data-symbol="AMD"]')).to_contain_text('100.00')
+    assert page.evaluate("window.scopeCalls.length===0"),page.evaluate('window.scopeCalls')
     assert page.evaluate("window.savedWatchButton===document.querySelector('.watch-row[data-symbol=AMD]')")
     page.click('.watch-row[data-symbol="AMD"]')
     expect(page.locator('#instrument')).to_contain_text('AMD')
