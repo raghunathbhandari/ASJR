@@ -715,16 +715,28 @@ class VisualTrading:
         while time.monotonic()<deadline and self.ib.isConnected():
             if sibling.orderStatus.status in TERMINAL:break
             await asyncio.sleep(.1)
-        if any(x.orderStatus.status not in ("Cancelled","ApiCancelled") or x.orderStatus.filled!=0
-               for x in (t,sibling)):
-            raise ValueError("Sibling cancellation not positively confirmed; inspect IBKR; no replacement sent")
+        if t.orderStatus.status not in ("Cancelled","ApiCancelled") or t.orderStatus.filled!=0:
+            raise ValueError("Selected exit cancellation not confirmed; no replacement sent")
         ps,ts=await broker(self)
         current=[x for x in ps if x.contract.symbol==symbol or x.contract.conId==cid]
         working=[x for x in ts if x.contract.symbol==symbol or x.contract.conId==cid]
-        local=[x for x in self.ib.openTrades() if x.contract.symbol==symbol or x.contract.conId==cid]
-        if (len(current)!=1 or current[0].contract.conId!=cid or float(current[0].position)!=original_quantity
-            or working or any(x.orderStatus.status not in TERMINAL for x in local)):
-            raise ValueError("Position or orders changed; no replacement sent; inspect IBKR")
+        local=[x for x in self.ib.openTrades() if (x.contract.symbol==symbol or x.contract.conId==cid)
+               and x.orderStatus.status not in TERMINAL]
+        if len(current)!=1 or current[0].contract.conId!=cid or float(current[0].position)!=original_quantity:
+            raise ValueError("Position changed; no replacement sent; inspect IBKR")
+        # If the other exit is still confirmed working, do not duplicate it.
+        if (len(working)==1 and key(working[0])==key(sibling) and
+            working[0].order.orderRef==sibling.order.orderRef and
+            working[0].order.account==self.account and
+            working[0].orderStatus.status in WORKING and working[0].orderStatus.filled==0 and
+            working[0].order.totalQuantity==replacement.totalQuantity and
+            working[0].order.action==replacement.action and
+            order_price(working[0].order)==order_price(replacement) and
+            all(key(x)==key(sibling) for x in local)):
+            return "acknowledged"
+        if (sibling.orderStatus.status not in ("Cancelled","ApiCancelled") or
+            sibling.orderStatus.filled!=0 or working or local):
+            raise ValueError("Sibling cancellation not positively confirmed; no replacement sent; inspect IBKR")
         replacement.orderId=self.ib.client.getReqId()
         self.db.execute("INSERT OR IGNORE INTO request_targets VALUES(?,?)",(rid,replacement.orderRef))
         self.db.commit()
