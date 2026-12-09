@@ -10,8 +10,8 @@ const formatNumber=n=>Number.isFinite(n)?countNumbers.format(n):'—';
 // Accept plain or correctly grouped decimal prices only; never parse a partial string.
 function parsePrice(s,precise=false){s=String(s).trim();const pattern=precise===true?/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,8})?$/:/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;return pattern.test(s)?Number(s.replace(/,/g,'')):NaN;}
 const PALETTES={
- dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",tagText:"#111315"},
- light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",tagText:"#ffffff"}
+ dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",weekCurrent:"#f2a65a",weekPrevious:"#45c8d6",tagText:"#111315"},
+ light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",weekCurrent:"#a85009",weekPrevious:"#067c90",tagText:"#ffffff"}
 };
 const CANDLE_SCHEMES={
  "green-red":null, // Original theme-aware green/red.
@@ -357,7 +357,11 @@ const analysis=(()=>{
   return {...s,reference_target_day:day,reference_day:set?.prior_day,reference_levels:set?.levels||{},reference_provisional:set?.provisional||[],session_summary:set||null,opening_range_minutes:set?.opening_range_minutes||15};
  }
  function referenceLabels(s,palette){
-  return Object.entries(levels(s)).map(([label,price])=>{
+  // Daily = one session reference set. Developing D0 profile remains in data
+  // for review/optional analysis, but is not a second default reference overlay.
+  const daily=new Set(["pdh","pdl","ovh","ovl","orh","orl","d1_poc_est","d1_vah_est","d1_val_est","poc_est","vah_est","val_est","poc","vah","val","rthh","rthl"]);
+  const all=levels(s),sessionProfile=Object.keys(all).some(k=>/^d1_(poc|vah|val)_est$/.test(k));
+  return Object.entries(all).filter(([label])=>daily.has(label)&&(!sessionProfile||! /^(poc|vah|val)(_est)?$/.test(label))).map(([label,price])=>{
    const key=label.replace("_est","").replace(/^d[01]_/,""),prefix=label.startsWith("d1_")?"D-1 ":label.startsWith("d0_")?"D0 ":"",name=key==="rthh"?"RTH H":key==="rthl"?"RTH L":(key==='orh'||key==='orl')&&s.opening_range_minutes?key.toUpperCase()+' '+s.opening_range_minutes+'m':label.endsWith("_est")?key.toUpperCase()+" ~":key.toUpperCase();
    return {price,name:prefix+name+((s.reference_provisional||[]).includes(label)?" *":""),...fullLevelStyle(key,palette)};
   });
@@ -370,7 +374,7 @@ const analysis=(()=>{
    for(const [k,price] of Object.entries(group?.levels||{})){
     if(!Number.isFinite(price))continue;
     const name=prefix+" "+k.replace("_est","").toUpperCase()+(k.endsWith("_est")?" ~":"")+(group.provisional?" *":"");
-    out.push({price,name,color:prefix==="W0"?palette.ov:palette.va,lineWidth:k==="high"||k==="low"?2:1,lineStyle:prefix==="W0"?2:1});
+    out.push({price,name,color:prefix==="W0"?palette.weekCurrent:palette.weekPrevious,lineWidth:k==="high"||k==="low"?2:1,lineStyle:prefix==="W0"?2:1});
    }
   }
   return out;
