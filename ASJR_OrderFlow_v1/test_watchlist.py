@@ -4,18 +4,22 @@ from pathlib import Path
 from collector import Collector,read_watchlist
 
 class WatchlistTest(unittest.TestCase):
-    def test_add_select_persist_and_validate(self):
+    def test_add_preserves_selection_persists_and_validates(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"TodayWatchlist.csv"
             p.write_text("ticker\nCOHR\n")
             c=Collector(p,Path(d)/"live",demo=True)
             self.assertEqual(c.add_ticker(" coin "),["COHR","COIN"])
+            self.assertEqual(c.selected,"COHR")
+            self.assertEqual(c.desired()[0],"COHR")
+            c.select("COIN")
             self.assertEqual(c.selected,"COIN")
             self.assertEqual(c.desired()[0],"COIN")
             self.assertEqual(c.add_ticker("COIN"),["COHR","COIN"])
             self.assertEqual(read_watchlist(p),["COHR","COIN"])
             for s in ("AAPL","AMD","NVDA"):
                 c.add_ticker(s)
+                self.assertEqual(c.selected,"COIN")
             with self.assertRaises(ValueError):
                 c.add_ticker("MSFT")
             with self.assertRaises(ValueError):
