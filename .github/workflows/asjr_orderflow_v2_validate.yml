@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline regression V2.0.53: left-aligned draft and working order labels.
+# Request offline regression V2.0.54: direct top-bar Trade panel toggle.
 on:
   workflow_dispatch:
   push:
