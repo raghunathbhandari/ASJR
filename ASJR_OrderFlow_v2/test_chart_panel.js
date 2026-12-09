@@ -44,3 +44,18 @@ assert.equal(panel.referencePresentation(ws,palette,{showReferenceLines:false,sh
 assert.equal(panel.referencePresentation(ws,palette,{showWeeklyLines:true,labelsVisible:false}).labels.length,0);
 assert.equal(core.weeklyLabels({...ws,reference_target_day:"2026-12-16"},palette).length,0);
 assert.ok(core.weeklyLabels(ws,palette).some(r=>r.name==="W0 POC ~ *"));
+
+ // Daily references keep the six session boundaries and just the prior profile.
+ const dailyScope={reference_target_day:"2026-12-09",session_levels:{},reference_levels:{pdh:110,pdl:90,ovh:108,ovl:95,orh:109,orl:98,d1_poc_est:101,d1_vah_est:105,d1_val_est:97,d0_poc_est:104,d0_vah_est:107,d0_val_est:99}};
+ const dailyOnly=panel.referencePresentation(dailyScope,palette,{showReferenceLines:true,showWeeklyLines:false});
+ assert.equal(dailyOnly.lines.length,9);
+ assert.ok(dailyOnly.lines.every(r=>!r.name.startsWith("D0 ")));
+ assert.equal(core.referenceLabels({...dailyScope,reference_levels:{d0_poc_est:104}},palette).length,0);
+ const weeklyOnly=panel.referencePresentation({...dailyScope,weekly_levels:ws.weekly_levels},palette,{showReferenceLines:false,showWeeklyLines:true});
+ assert.equal(weeklyOnly.lines.length,3);
+ for(const theme of ["dark","light"]){
+   const p=core.paletteFor(theme,"monk"),refs=core.weeklyLabels(ws,p);
+   assert.notEqual(refs.find(r=>r.name.startsWith("W0 ")).color,refs.find(r=>r.name.startsWith("W-1 ")).color);
+   assert.ok(refs.every(r=>!core.referenceLabels(dailyScope,p).some(d=>d.color===r.color)));
+ }
+ console.log("PASS daily prior-session-only profile; separate weekly colours in both themes");
