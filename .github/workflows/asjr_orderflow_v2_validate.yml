@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline validation for V2.0.51 paired historical-worker PAPER UAT release gate; future changes to this release helper and its regression tests also trigger CI.
+# Request offline regression V2.0.52: disabled ticker navigation, historical-only chart and no-snapshot recovery.
 on:
   workflow_dispatch:
   push:
