@@ -7,12 +7,44 @@ import fcntl
 import os
 import time
 import json
+import math
 import tempfile
 from collections import deque
 from pathlib import Path
 from .december_ohlcv import HISTORY_LOCK
 from .tickbackfill import history_error
-from .health import PORT_HOLD,latch_port
+from .health import PORT_HOLD,latch_port,atomic_json
+
+HANDOFF="shared_history_handoff.json"
+OWNER_COOLDOWN=60
+HISTORY_COOLDOWN=600
+
+def reserve_handoff(runtime,stopped_at):
+    # Called only under the stopped-owner history lease. Never shorten a
+    # prior pacing reservation. The scheduler enforces this independently.
+    p=Path(runtime)/HANDOFF
+    if os.path.lexists(p):raise ValueError("Existing historical handoff evidence; review")
+    atomic_json(p,{"format":1,"stopped":stopped_at,"blocked_until":stopped_at+HISTORY_COOLDOWN})
+
+def handoff_deadline(runtime,stopped_at=None,now=None):
+    p=Path(runtime)/HANDOFF
+    if not os.path.lexists(p):
+        if stopped_at is not None:raise ValueError("Historical handoff evidence missing")
+        return 0.
+    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077:
+        raise ValueError("Private historical handoff evidence required")
+    with p.open() as f:raw=f.read(4097)
+    if len(raw)>4096:raise ValueError("Historical handoff evidence oversized")
+    d=json.loads(raw)
+    now=time.time() if now is None else now
+    if not isinstance(d,dict) or d.get("format")!=1:
+        raise ValueError("Invalid historical handoff")
+    start,end=d.get("stopped"),d.get("blocked_until")
+    if any(type(v) not in (int,float) or not math.isfinite(v) for v in (start,end)) or start>now or end!=start+HISTORY_COOLDOWN:
+        raise ValueError("Invalid historical handoff clock")
+    if stopped_at is not None and start!=stopped_at:
+        raise ValueError("Historical handoff approval mismatch")
+    return end
 
 class HistoryDeferred(RuntimeError):
     pass
@@ -51,6 +83,8 @@ class HistorySession:
             finally:tmp.unlink(missing_ok=True)
 
     def _load_pacing(self):
+        deadline=handoff_deadline(self.runtime)
+        self.next_due=max(self.next_due,self.clock()+max(0,deadline-time.time()))
         if not self.pacing_path.exists():return
         data=json.loads(self.pacing_path.read_text())
         if data.get('format')!=1 or type(data.get('written')) not in (int,float) or type(data.get('blocked_until')) not in (int,float):
