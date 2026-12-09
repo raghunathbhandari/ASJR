@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.46 validate final bracket ID allocation after what-if margin checks.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.47 validate bounded PAPER capture recovery, persistent warning and bracket fix.
 on:
   workflow_dispatch:
   push:
