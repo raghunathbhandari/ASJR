@@ -77,6 +77,11 @@ with sync_playwright() as p:
         if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
         return json({state:window.manualState||'IDLE',available:true,logs:window.manualState?['Fixture downloader started']:[]});
        }
+       if(u.pathname==='/api/v2/trading-mode')return json({active_mode:'PAPER',paper_enabled:false,live_enabled:false,mes_quantity:1});
+       if(u.pathname==='/api/v2/trading-mode/validate'){
+        if(method!=='POST'||!['PAPER','LIVE'].includes(JSON.parse(options.body).mode))throw Error('Unexpected mode request');
+        return json({active_mode:'PAPER',paper_enabled:false,live_enabled:false,requested_mode:JSON.parse(options.body).mode,valid:false,switch_ready:false,blockers:['LIVE execution adapter not implemented or approved']});
+       }
        if(u.pathname==='/api/state'){const d=structuredClone(window.mockPacket.data);d.symbol=u.searchParams.get('symbol');d.timeframe=1;return json(d);}
        if(u.pathname==='/api/visual/activity')return json({events:[{ts:packet.data.last_ts,symbol:'MES',event:'TEST',detail:'fixture event'}],stream:'fixture',cursor:1});
        if(u.pathname==='/api/diagnostics')return json({time:'Fixture UK',overall:'PASS',checks:[{name:'V2 workspace',status:'PASS',evidence:'fixture',action:''}]});
@@ -334,6 +339,14 @@ with sync_playwright() as p:
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     page.check('#vwapBands')
     page.locator('#mainMenu').evaluate('e=>e.open=false')
+    page.locator('#mainMenu').evaluate('e=>e.open=true')
+    page.click('#openTradingMode')
+    expect(page.locator('#activeTradingMode')).to_contain_text('Active mode: PAPER')
+    page.select_option('#requestedTradingMode','LIVE')
+    page.click('#validateTradingMode')
+    expect(page.locator('#tradingModeResult')).to_contain_text('LIVE execution adapter not implemented')
+    expect(page.locator('#activeTradingMode')).to_contain_text('Active mode: PAPER')
+    page.click('#closeTradingMode')
     # Dedicated pages remain linked; chart page never fetches account-history panels.
     page.locator('#mainMenu').evaluate('e=>e.open=true')
     for url in ['/static/order-management.html','/static/transaction-report.html']:
