@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.48 validate coverage-dependent V2 warning and corrected recovery restart.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.49 validate independent order overlays, pending-to-broker handoff and stable chart viewport.
 on:
   workflow_dispatch:
   push:
