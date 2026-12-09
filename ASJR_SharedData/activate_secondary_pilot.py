@@ -1,0 +1,205 @@
+"""First shared-import READ_ONLY pilot, one interactive VPS operation.
+
+Does not submit orders, clear holds, or enable LIVE. Existing startup.select
+remains authoritative. Operator attests the coverage/watchdog/CI evidence
+that cannot be established automatically. Never automatically roll back.
+"""
+import argparse
+import asyncio
+import fcntl
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .secondary_activation_check import ROOT, RUNTIME, api, git, plan, HOLDS
+from .startup import owner_lease, checked_commit, select, REQUIRED, APPROVAL
+from .health import ENABLE, atomic_json
+from .ticker_registry import Registry, RegistryStore, PrimaryTicker, QualifiedStock, PRIMARY
+from .maintenance import active as maintenance_active
+
+PAPER="enable_mckv2_paper_execution"
+WATCH="TodayWatchlist.csv"
+HISTORY="historical_import.lock"
+DOCS={"ASJR_OrderFlow_v2/README.md","ASJR_OrderFlow_v2/docs/14_DEVELOPMENT_PROGRESS.md",
+      "ASJR_SharedData/SESSION_HANDOVER.md","ASJR_SharedData/CUTOVER.md"}
+
+def require(condition,message):
+    if not condition:raise RuntimeError(message)
+
+def run(*args,timeout=15):
+    return subprocess.run(args,cwd=ROOT,check=True,capture_output=True,text=True,timeout=timeout).stdout.strip()
+
+def evidence(ci_commit):
+    actual=checked_commit()
+    require(re.fullmatch(r"[a-f0-9]{40}",ci_commit),"Exact successful CI commit required")
+    run("git","merge-base","--is-ancestor",ci_commit,actual)
+    require(set(git("diff","--name-only",ci_commit,actual).splitlines())<=DOCS,
+            "Deployed code differs from reviewed CI")
+    return actual
+
+def markers():
+    for name in (*HOLDS,ENABLE,APPROVAL,"multi_ticker_registry.json","secondary_candle_persistence_hold.json"):
+        require(not os.path.lexists(RUNTIME/name),"Existing hold or configuration: "+name)
+    for name in (WATCH,"ticks.sqlite",HISTORY,PAPER,"enable_mckv2_preview"):
+        p=RUNTIME/name
+        require(p.is_file() and not p.is_symlink(),"Required private runtime file missing or invalid: "+name)
+
+def online():
+    api("/api/state?symbol=MES&minutes=5&view=v2")
+    current=api("/api/v2/tickers")
+    require(current.get("available") is False,"Not a first shared cutover")
+    h=api("/api/diagnostics",{})
+    rows={r["name"]:r for r in h["checks"]}
+    for n in ("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe",
+              "Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite",
+              "Watchlist","Backfill","Paper execution","Order journal","Chart API"):
+        require(rows.get(n,{}).get("status")=="PASS","Health not verified: "+n)
+    for n,r in rows.items():
+        require(r["status"] not in ("FAIL","UNKNOWN"),"Health blocker: "+n)
+        require(r["status"]!="WARN" or n in ("Port 4002","IBKR events"),"Review health warning: "+n)
+    p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
+    require(p.get("valid") is True and p.get("account_verified") is True and
+            all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved")),
+            "Fresh broker flat/no orders/zero unresolved not verified")
+    result=plan(api("/api/watchlist"))
+    require(set(result["primary_enabled"])=={"MES","COHR"} and result["primary_disabled"]==["MNQ"],
+            "Primary plan changed; review before migration")
+    require(result["secondary_saved"]==[{"symbol":"AMD","enabled":False}],
+            "Saved secondary plan changed; review before migration")
+    return result
+
+def stopped():
+    require(not maintenance_active(),"Scheduled maintenance active")
+    require((RUNTIME.parent/"watchdog_hold").is_file(),"Watchdog hold missing")
+    sessions=run("tmux","list-sessions","-F","#{session_name}").splitlines()
+    require(not set(sessions)&{"orderflow_bot","orderflow_probe","trading_bot","candle_import"},
+            "Known competing BOT/history tmux session present")
+    require(subprocess.run(["systemctl","is-active","--quiet","asjr-orderflow-v1.service"]).returncode!=0,
+            "Legacy service still active")
+    require(not run("ss","-H","-ltn","sport = :8765"),"Old web listener remains")
+    require(not run("ss","-H","-tn","state","established","dport = :4002"),
+            "Another connected local Gateway client remains")
+    require(bool(run("ss","-H","-ltn","sport = :4002")),"Paper Gateway unavailable")
+
+@contextmanager
+def history_lease():
+    with (RUNTIME/HISTORY).open("r+b") as f:
+        fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+
+def backup_runtime():
+    # Copy stopped private runtime, including journal and original marker. Do
+    # not overwrite a backup, remove original rows or expose private data.
+    dest=RUNTIME.parent/("shared-cutover-backup-"+str(time.time_ns()))
+    for p in RUNTIME.rglob("*"):
+        require(not p.is_symlink() and (p.is_file() or p.is_dir()),"Unexpected runtime file type")
+    size=sum(p.stat().st_size for p in RUNTIME.rglob("*") if p.is_file())
+    require(shutil.disk_usage(RUNTIME.parent).free>size*2+128*1024*1024,"Insufficient private backup space")
+    dest.mkdir(mode=0o700)
+    shutil.copytree(RUNTIME,dest/"live")
+    for p in (dest/"live").rglob("*.sqlite"):
+        with sqlite3.connect(p) as db:
+            require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)],"Backup integrity check failed")
+    require((dest/"live"/"ticks.sqlite").is_file() and
+            (dest/"live"/"visual_requests.sqlite").is_file(),"Backup database/journal missing")
+    require((dest/"live"/PAPER).is_file(),"Original PAPER marker not backed up")
+    print("BACKUP | private runtime copy and SQLite checks passed",flush=True)
+    return dest
+
+async def qualify_amd():
+    # Reuse existing read-only paced historical client and contract checks.
+    from ib_insync import IB, Stock
+    from .history_session import HistorySession
+    session=HistorySession(RUNTIME,IB,allowed=lambda:not maintenance_active())
+    try:
+        require(await session.ensure(),"Historical lease/pacing unavailable")
+        accounts=session.ib.managedAccounts()
+        require(len(accounts)==1 and re.fullmatch(r"DU[0-9]+",accounts[0]),"Expected PAPER account")
+        details=await session.reqContractDetailsAsync(Stock("AMD","SMART","USD"))
+        matches={}
+        for d in details:
+            c=d.contract
+            if (c.symbol,c.secType,c.currency)!=("AMD","STK","USD"):continue
+            if c.primaryExchange not in ("NASDAQ","NYSE","ARCA","AMEX","BATS","IEX","NYSEARCA","ISLAND","NYSEAMERICAN"):continue
+            q=QualifiedStock("AMD",c.conId,c.primaryExchange,str(d.minTick))
+            matches[q.con_id]=q
+        require(len(matches)==1,"AMD qualification not unique")
+        return next(iter(matches.values()))
+    finally:session.close()
+
+def migration_registry(meta):
+    require(meta.symbol=="AMD","Wrong qualified ticker")
+    return Registry(tuple(PrimaryTicker(s,s in ("MES","COHR")) for s in PRIMARY)).add_secondary(meta,enabled=False)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--ci-commit",required=True,help="Reviewed successful offline CI code commit")
+    a=p.parse_args()
+    os.umask(0o077)
+    for k,v in {"OF_IB_HOST":"127.0.0.1","OF_IB_PORT":"4002","OF_BACKFILL_CLIENT_ID":"184"}.items():
+        os.environ[k]=v
+    actual=evidence(a.ci_commit)
+    markers()
+    result=online()
+    print("PLAN |",result,flush=True)
+    print("READ_ONLY pilot: PAPER order entry will be disabled. AMD remains disabled; Add available.\n"
+          "Confirm no other operators or manual/history jobs, no maintenance, prior coverage reviewed,\n"
+          "private Gateway/firewall and watchdog wiring reviewed, and CI passed for the specified commit.\n"
+          "Existing startup gates remain. No automatic rollback. Historical handoff requires 600 seconds.",flush=True)
+    require(input("Type START READ_ONLY to confirm reviewed evidence: ").strip()=="START READ_ONLY","Not approved")
+    require(evidence(a.ci_commit)==actual,"Source changed")
+    markers()
+    require(online()==result,"Current configuration changed")
+    subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","off"],cwd=ROOT,check=True)
+    with owner_lease(RUNTIME):
+        stopped()
+        stopped_at=time.time()
+        with history_lease():
+            backup_runtime()
+            print("HANDOFF | enforcing 600s legacy history cooldown",flush=True)
+            while time.time()-stopped_at<600:
+                time.sleep(min(10,max(0,600-(time.time()-stopped_at))))
+                stopped()
+        stopped()
+        markers()
+        meta=asyncio.run(qualify_amd())
+        stopped()
+        markers()
+        require(evidence(a.ci_commit)==actual,"Source changed during cutover")
+        RegistryStore(RUNTIME).initialize(migration_registry(meta))
+        # Record the explicitly reviewed evidence only after real local checks.
+        # Keep original PAPER marker in the verified private backup.
+        archived=RUNTIME.parent/("paper-marker-before-read-only-"+str(time.time_ns()))
+        (RUNTIME/PAPER).rename(archived)
+        approval=dict.fromkeys(REQUIRED,True)
+        approval.update(mode="READ_ONLY",commit=actual,last_history_stopped_epoch=stopped_at,approved_epoch=time.time())
+        atomic_json(RUNTIME/APPROVAL,approval)
+        with (RUNTIME/ENABLE).open("x"):pass
+        require(select(RUNTIME,commit=actual),"Shared startup gate did not approve")
+    subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","start"],cwd=ROOT,check=True)
+    for _ in range(24):
+        try:
+            v=api("/api/v2/version")
+            m=api("/api/v2/tickers")
+            t=api("/api/v2/trading-mode")
+            if v.get("commit")==actual and m.get("available") is True and t.get("paper_enabled") is False:
+                reg=Registry.from_dict(m["registry"])
+                require(reg.desired_ticks()==("MES","COHR") and any(s.instrument.symbol=="AMD" and not s.enabled for s in reg.secondary),
+                        "Unexpected active registry")
+                print("READ_ONLY ACTIVE | Secondary Add available; PAPER execution disabled. Verify real feed and acceptance before enabling orders.")
+                return 0
+        except (OSError,ValueError):pass
+        time.sleep(5)
+    raise RuntimeError("Pilot readiness not confirmed; inspect logs, no automatic restart/rollback")
+
+if __name__=="__main__":
+    try:raise SystemExit(main())
+    except (Exception,KeyboardInterrupt) as exc:
+        print("BLOCKED |",type(exc).__name__,str(exc))
+        print("No automatic rollback or marker clearance. If BOT stopped, preserve state and inspect before restart.")
+        raise SystemExit(1)
