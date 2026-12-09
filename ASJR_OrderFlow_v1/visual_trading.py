@@ -219,6 +219,7 @@ class VisualTrading:
         self.db=None
         self.paper_market=None
         self._rules={}
+        self._rule_retry={}
         if self.enabled and getattr(collector,"multi",None) is not None:
             from ASJR_SharedData.paper_market import PaperMarket
             self.paper_market=PaperMarket()
@@ -240,7 +241,7 @@ class VisualTrading:
         if self.db:self.db.close()
 
     def secondary(self,symbol):
-        multi=getattr(self.collector,"multi",None)
+        multi=getattr(getattr(self,"collector",None),"multi",None)
         return multi.secondary(symbol) if getattr(self,"paper_market",None) is not None and multi is not None else None
 
     def supports_symbol(self,symbol):
@@ -299,7 +300,7 @@ class VisualTrading:
         if self.ib:self.ib.disconnect()
         self.account=None
         if getattr(self,"paper_market",None) is not None:
-            self.paper_market.clear();self._rules.clear()
+            self.paper_market.clear();self._rules.clear();self._rule_retry.clear()
         self.ib=IB()
         self.ib.RaiseRequestErrors=True
         try:
@@ -528,9 +529,12 @@ class VisualTrading:
         def info(t):
             tp=next((x for x in ps if x.contract.conId==t.contract.conId),None)
             return dict(order_info(t,tp),editable=can_modify(t,tp) and not self.modification_unresolved(t.contract.symbol))
+        rules=getattr(self,"_rules",{}).get(cid)
+        if self.secondary(symbol) is not None and rules is None and not message:message="Waiting for broker market rules"
         return dict(mode="PAPER",connected=True,symbol=symbol,tick=step,multiplier=multiplier,contract=name,conId=cid,position=position,
+                    tick_rules=[dict(edge=float(a),step=float(b)) for a,b in rules.tiers] if rules else [],
                     multiple_trades=multiple,multiple_pending_orders=multiple_pending,positions=[position_info(x) for x in ps],orders=[info(t) for t in ts],message=message,
-                    can_open=bool(c and self.entry_feed_ready(symbol) and not sp and not st and not unresolved and not other_pending and (multiple or not (ps or ts))),
+                    can_open=bool(c and self.entry_feed_ready(symbol) and (self.secondary(symbol) is None or rules is not None) and not sp and not st and not unresolved and not other_pending and (multiple or not (ps or ts))),
                     can_manage=bool(same and len(sp)<=1 and not external),
                     can_clear=bool(not ps and not any(not owned(t) for t in ts) and (self.unresolved() or any(owned(t) for t in ts))),
                     clear_ids=sorted(t.order.orderId for t in ts if owned(t) and role(t,None) in ("ENTRY","TP","SL")),
@@ -543,7 +547,15 @@ class VisualTrading:
         if active():
             return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],message=blocked_message())
         async with self.lock:
-            try:return self.state(*(await self.reconciled()),symbol=symbol)
+            try:
+                ps,ts=await self.reconciled()
+                if self.secondary(symbol) is not None:
+                    cid,_,c=self.chart_contract(symbol)
+                    if c and time.monotonic()>=self._rule_retry.get(cid,0):
+                        try:await self.contract_rules(c,symbol)
+                        except Exception:
+                            self._rules.pop(cid,None);self._rule_retry[cid]=time.monotonic()+30
+                return self.state(ps,ts,symbol=symbol)
             except Exception as exc:
                 LOG.warning("Visual connection: %s",type(exc).__name__)
                 return dict(mode="PAPER",connected=False,can_open=False,can_manage=False,position=None,orders=[],
@@ -660,6 +672,29 @@ class VisualTrading:
             self.finish(rid,"uncertain")
             raise
 
+    async def remove_ticker(self,d):
+        """Serialize registry removal with every order action on this single owner."""
+        multi=getattr(self.collector,"multi",None)
+        if not self.enabled or getattr(self,"paper_market",None) is None or multi is None:
+            raise ValueError("PAPER broker verification required")
+        if not isinstance(d,dict) or set(d)!={"action","symbol","revision"} or d["action"]!="remove":
+            raise ValueError("Invalid removal request")
+        async with self.lock:
+            from paper_account import broker
+            meta=multi.secondary(d["symbol"])
+            if meta is None or d["revision"]!=multi.registry.revision:
+                raise ValueError("Registry changed; reload")
+            await self.reconciled()
+            if self.unresolved():raise ValueError("Resolve outstanding broker requests first")
+            ps,ts=await broker(self)
+            if any(x.contract.conId==meta.con_id or x.contract.symbol==meta.symbol for x in ps+ts):
+                raise ValueError("Ticker has a position or working order")
+            if any((x.contract.conId==meta.con_id or x.contract.symbol==meta.symbol)
+                   and x.orderStatus.status not in TERMINAL for x in self.ib.openTrades()):
+                raise ValueError("Ticker has an unresolved local order")
+            multi.remove_verified(meta,d["revision"])
+            self._rules.pop(meta.con_id,None);self._rule_retry.pop(meta.con_id,None)
+
     async def command(self,d):
         if not isinstance(d,dict):raise ValueError("JSON object required")
         a,rid=d.get("action"),d.get("request_id")
@@ -694,6 +729,7 @@ class VisualTrading:
                     if self.secondary(symbol) is not None and market.get("con_id")!=cid:
                         raise ValueError("Chart contract changed")
                     bid,ask=await self.paper_market.quote(self.ib,c)
+                    quote_checked=time.monotonic()
                     rules.bracket(d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"))
                     if d.get("kind")=="MARKET":
                         mark=ask if d.get("side")=="BUY" else bid
@@ -705,8 +741,15 @@ class VisualTrading:
                     ps,ts=await self.reconciled()
                     state=self.state(ps,ts,symbol)
                     if not state["can_open"]:raise ValueError(state["message"] or "Broker state changed")
+                    if time.monotonic()-quote_checked>10:raise ValueError("Quote expired during reconciliation; confirm again")
                 orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
                                d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol,rules=rules)
+                if rules is not None:
+                    await self.paper_market.buying_power(self.ib,c,orders[0])
+                    if time.monotonic()-quote_checked>15:raise ValueError("Quote expired during margin check; confirm again")
+                    ps,ts=await self.reconciled()
+                    if not self.state(ps,ts,symbol)["can_open"]:raise ValueError("Broker state changed; confirm again")
+                    if time.monotonic()-quote_checked>15:raise ValueError("Quote expired; confirm again")
             elif a in ("modify","cancel","close"):
                 if a in ("cancel","close") and d.get("confirmed") is not True:
                     raise ValueError("Explicit cancellation/close confirmation required")
@@ -733,6 +776,14 @@ class VisualTrading:
                         if not fresh:raise ValueError("Order not confirmed open by IBKR")
                         t=fresh
                         rules=await self.contract_rules(c,symbol)
+                        if rules is not None:
+                            ps,ts=self.scope(*(await self.reconciled()),symbol)
+                            p=ps[0] if len(ps)==1 else None
+                            if len(ps)>1 or any(not owned(x) or x.contract.conId!=cid for x in ts):
+                                raise ValueError("Broker state changed; confirm again")
+                            t=next((x for x in self.broker_orders if owned(x) and x.contract.conId==cid
+                                    and x.order.orderId==d.get("order_id") and x.order.account==self.account),None)
+                            if not t or not can_modify(t,p):raise ValueError("Order state changed; confirm again")
                         validate=(lambda v:float(rules.price(v))) if rules else (lambda v:tick(v,symbol))
                         v=validate(d.get("price"))
                         if validate(d.get("expected_price"))!=order_price(t.order):
