@@ -21,6 +21,7 @@ from .health import PORT_HOLD, COVERAGE_HOLD, latch_port, latch_coverage, publis
 from .reviewed_repair import load_reviewed,restore_rows,annotate
 from .ticker_registry import RegistryStore
 from .multi_ticker_import import MultiTickerImport,CANDLE_HOLD
+from .sessionlevels import SessionLevels
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -179,6 +180,7 @@ class Collector:
         if self.multi is not None:
             state["multi_ticker"]=self.multi.registry.to_dict()
             state["candle_health"]=self.multi.metrics()
+            state["watch_rows"]=self.multi.watch_rows()
             state["watchlist"]=self.multi.all_symbols()
             state["enabled"].update({x.instrument.symbol:x.enabled for x in self.multi.registry.secondary})
         return state
@@ -651,13 +653,28 @@ class Collector:
         if cache is None:
             cache=self._v2_aggregate_cache=FlowSnapshotCache()
         if self.gapfill:self.gapfill.refresh_external(self)
+        long_frame=minutes in (1440,10080)
         with cache.activate(self.flow(s)):
-            return self.snapshot(s,minutes)
+            state=self.snapshot(s,240 if long_frame else minutes)
+        if not self.demo and (self.futures.get(s,False) or self.gapfill):
+            levels=getattr(self,"_v2_session_levels",None)
+            if levels is None:levels=self._v2_session_levels=SessionLevels(self.db)
+            future=self.futures.get(s,False)
+            key=self.storage_key(s)
+            schedules=self.future_fill.schedules.get(key,(0,[]))[1] if future else None
+            asof=None if self.enabled.get(s,False) else self.saved_asof(s,self.flow(s))
+            state.update(levels.snapshot(s,key,future,self.flow(s),asof,schedules))
+            if long_frame:state["bars"]=levels.long_bars(s,key,future,self.flow(s),minutes,asof)
+        elif long_frame:state["bars"]=[]
+        if long_frame:state.update(bubbles=[],vwap_points=[],period_provenance="Available 1m OHLCV; partial coverage; no period footprint",vwap_provenance="Unavailable for daily/weekly candles")
+        return state
 
     def clear_v2_cache(self):
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is not None:cache.clear()
         if self.gapfill:self.gapfill.reference.v2_rows.clear()
+        levels=getattr(self,"_v2_session_levels",None)
+        if levels is not None:levels.cache.clear()
 
     def v2_cache_metrics(self):
         cache=getattr(self,"_v2_aggregate_cache",None)

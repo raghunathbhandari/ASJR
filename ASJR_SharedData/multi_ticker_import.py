@@ -9,7 +9,7 @@ import asyncio
 import os
 import time
 import sqlite3
-from .ticker_registry import RegistryStore, PRIMARY_FUTURES
+from .ticker_registry import RegistryStore, PRIMARY_FUTURES, PRIMARY, QualifiedStock, symbol_key
 from .candle_worker import CandleStore, CandleWorker, RecoveryWindow
 from .referencefill import schedule_sessions, clock
 from .history_session import HistoryDeferred
@@ -75,6 +75,9 @@ class MultiTickerImport:
         self.paused=False
         self.turn=0
         self.charts=SecondaryCharts(self)
+        self.add_jobs={}
+        self.watch_cache=None
+        self.watch_due=0.
 
     def secondary(self,symbol):
         return next((x.instrument for x in self.registry.secondary if x.instrument.symbol==symbol),None)
@@ -86,6 +89,130 @@ class MultiTickerImport:
         meta=self.secondary(symbol)
         if meta is None:raise ValueError("Unknown secondary ticker")
         return self.charts.snapshot(meta,minutes,self.clock())
+
+    def _apply(self,r):
+        selected=self.owner.selected
+        self.registry=r
+        self.worker.apply_registry(r)
+        settings,types=self.primary_settings()
+        self.owner.apply_watchlist(settings,types)
+        if self.secondary(selected) is not None:self.owner.selected=selected
+        for mapping in (self.calendar,self.calendar_retry,self.plans):
+            for k in list(mapping):
+                if k not in self.worker.desired:mapping.pop(k,None)
+        self.next_check=0
+        self.watch_due=0
+
+    def command(self,data):
+        """Only registry/data controls, not orders or arbitrary contract metadata."""
+        if not isinstance(data,dict):raise ValueError("Invalid ticker command")
+        action=data.get("action");revision=data.get("revision")
+        if type(revision) is not int or revision!=self.registry.revision:
+            raise ValueError("Registry changed; reload")
+        s=symbol_key(data.get("symbol"))
+        if self.registry_error or self.worker.write_fault:raise ValueError("Registry or candle recovery hold")
+        if action=="add" and set(data)=={"action","revision","symbol"}:
+            if s in self.all_symbols() or s in PRIMARY:raise ValueError("Ticker already registered")
+            if self.add_jobs.get(s,{}).get("state") in ("QUEUED","QUALIFYING"):return
+            pending=sum(j["state"] in ("QUEUED","QUALIFYING") for j in self.add_jobs.values())
+            if len(self.registry.secondary)+pending>=self.registry.secondary_capacity:raise ValueError("Secondary capacity reached")
+            # Bounded job memory; completed jobs may be replaced on explicit retry.
+            for name in list(self.add_jobs):
+                if self.add_jobs[name]["state"] not in ("QUEUED","QUALIFYING"):self.add_jobs.pop(name)
+            self.add_jobs[s]={"state":"QUEUED","revision":revision}
+        elif action in ("primary","secondary") and set(data)=={"action","revision","symbol","enabled"}:
+            if type(data["enabled"]) is not bool:raise ValueError("Boolean enabled required")
+            def change(r):
+                updated=r.set_primary(s,data["enabled"]) if action=="primary" else r.set_secondary(s,data["enabled"])
+                if len(updated.desired_ticks())>self.owner.limit:raise ValueError("Primary capacity exceeded")
+                return updated
+            self._apply(self.store.update(revision,change))
+        elif action=="backfill" and set(data)=={"action","revision","symbol"}:
+            meta=self.secondary(s)
+            if meta is None or meta.con_id not in self.worker.desired:raise ValueError("Enable secondary ticker first")
+            self._plan(meta.con_id)
+            self.next_check=0
+        elif action=="remove" and set(data)=={"action","revision","symbol"}:
+            raise ValueError("Removal requires verified broker order/position state; Phase D pending")
+        else:raise ValueError("Unsupported ticker command")
+        self.watch_due=0
+
+    async def qualify_one(self,session):
+        for symbol,job in list(self.add_jobs.items()):
+            if job["state"]!="QUEUED":continue
+            if not await session.ensure():return False
+            job["state"]="QUALIFYING"
+            try:
+                from ib_insync import Stock
+                details=await session.reqContractDetailsAsync(Stock(symbol,"SMART","USD"))
+                matches={}
+                for d in details:
+                    contract=d.contract
+                    if (contract.symbol,contract.secType,contract.currency)!=(symbol,"STK","USD"):continue
+                    if contract.primaryExchange not in ("NASDAQ","NYSE","ARCA","AMEX","BATS","IEX","NYSEARCA","ISLAND","NYSEAMERICAN"):continue
+                    meta=QualifiedStock(symbol,contract.conId,contract.primaryExchange,str(d.minTick))
+                    matches[meta.con_id]=meta
+                if len(matches)!=1:raise ValueError("Ambiguous or unsupported US stock/ETF")
+                # Compare-and-swap current registry, not stale request revision;
+                # another operator action during qualification invalidates result.
+                revision=job["revision"]
+                if revision!=self.registry.revision:raise ValueError("Registry changed; retry Add")
+                self._apply(self.store.update(revision,lambda r:r.add_secondary(next(iter(matches.values())))))
+                # Advance queued adds accepted in the same revision, not arbitrary edits.
+                for other in self.add_jobs.values():
+                    if other is not job and other["state"]=="QUEUED" and other["revision"]==revision:other["revision"]=self.registry.revision
+                job["state"]="ADDED"
+            except asyncio.CancelledError:
+                job["state"]="QUEUED"
+                raise
+            except HistoryDeferred:
+                job["state"]="QUEUED"
+                return False
+            except Exception:
+                job["state"]="FAILED"
+            finally:self.watch_due=0
+            return True
+        return False
+
+    def watch_rows(self):
+        now=self.clock()
+        if self.watch_cache is not None and self.mono()<self.watch_due:return self.watch_cache
+        rows=[]
+        for p in self.registry.primary:
+            s=p.symbol;key=self.owner.storage_key(s)
+            trade=self.owner.db.execute("SELECT ts,price FROM ticks WHERE symbol=? AND kind='trade' ORDER BY ts DESC,id DESC LIMIT 1",(key,)).fetchone()
+            age=None if trade is None else max(0,now-trade[0])
+            ready=bool(p.enabled and self.owner.state=="CONNECTED" and s in self.owner.active and len(self.owner.active[s][1])==2 and age is not None and age<=30)
+            rows.append(dict(symbol=s,mode="ticks",enabled=p.enabled,price=trade[1] if trade else None,age=age,
+                change_pct=None,status="DISABLED" if not p.enabled else "LIVE" if ready else "WAITING / STALE",trade_ready=False))
+        for entry in self.registry.secondary:
+            meta=entry.instrument;k=meta.con_id
+            bar=self.worker.developing.get(k)
+            saved=self.owner.db.execute("SELECT ts,close FROM secondary_candles WHERE con_id=? ORDER BY ts DESC LIMIT 1",(k,)).fetchone()
+            price=bar.close if bar else saved[1] if saved else None
+            updated=self.worker.updated.get(k)
+            age=max(0,now-updated) if updated is not None else None
+            plan=self.plans.get(k,{})
+            prev=plan.get("previous");prior=None
+            if prev:
+                # Estimated comparison to last available prior RTH minute, only
+                # when nominal close minute is actually stored; early closes not certified.
+                prior=self.owner.db.execute("SELECT close FROM secondary_candles WHERE con_id=? AND ts=?",(k,clock(prev,15,59))).fetchone()
+            change=(price/prior[0]-1)*100 if price is not None and prior and prior[0]>0 else None
+            status=("DISABLED" if not entry.enabled else "ERROR" if k in self.worker.errors or self.worker.write_fault else
+                    "BACKFILLING" if any(w.con_id==k for w in self.worker.windows) else
+                    "LIVE" if plan.get("open") and age is not None and age<=30 else
+                    "CLOSED / UNVERIFIED" if not plan.get("open") else "WAITING / STALE")
+            rows.append(dict(symbol=meta.symbol,mode="candles",enabled=entry.enabled,price=price,age=age,
+                change_pct=change,change_basis="Available prior 15:59 ET close; estimate",status=status,trade_ready=False))
+        self.watch_cache=rows
+        self.watch_due=self.mono()+2
+        return rows
+
+    def setup_state(self):
+        return dict(registry=self.registry.to_dict(),watch_rows=self.watch_rows(),
+                    add_jobs={s:j["state"] for s,j in self.add_jobs.items()},
+                    candle_health=self.metrics(),remove_available=False)
 
     def primary_settings(self):
         return ({p.symbol:p.enabled for p in self.registry.primary},
@@ -105,19 +232,7 @@ class MultiTickerImport:
             return
         self.registry_error=False
         if r==self.registry:return
-        self.registry=r
-        self.worker.apply_registry(r)
-        settings,types=self.primary_settings()
-        selected=self.owner.selected
-        self.owner.apply_watchlist(settings,types)
-        if self.secondary(selected) is not None:self.owner.selected=selected
-        for k in list(self.calendar):
-            if k not in self.worker.desired:self.calendar.pop(k,None)
-        for k in list(self.calendar_retry):
-            if k not in self.worker.desired:self.calendar_retry.pop(k,None)
-        for k in list(self.plans):
-            if k not in self.worker.desired:self.plans.pop(k,None)
-        self.next_check=0
+        self._apply(r)
 
     def connectivity(self,code):
         if code in (1100,1101,1300,10197):
@@ -220,6 +335,7 @@ class MultiTickerImport:
             self.pacing_pending=False
         if self.paused or self.registry_error or self.worker.write_fault or not session.allowed() or session.delay()>0:return False
         w=self.worker
+        if await self.qualify_one(session):return True
         if not w.stream_busy and w.mono()>=w.next_stream and any(k not in w.active and w.mono()>=w.stream_retry.get(k,0) for k in w.desired):
             try:
                 if not await session.ensure():return False

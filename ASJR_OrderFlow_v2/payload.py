@@ -7,7 +7,7 @@ HISTORY_STEP=500
 HISTORY_MAX=10000
 FIELDS = (
     'symbol', 'contract', 'day', 'status', 'connection', 'age', 'demo',
-    'data_mode', 'con_id', 'instrument_meta', 'trade_ready', 'multi_ticker', 'candle_health',
+    'data_mode', 'con_id', 'instrument_meta', 'trade_ready', 'multi_ticker', 'candle_health', 'watch_rows',
     'volume_unit', 'watchlist', 'enabled', 'futures', 'selected', 'active',
     'desired', 'big_trade_min', 'first_ts', 'last_ts', 'trades', 'volumes',
     'bars', 'profile', 'levels', 'bubbles', 'gaps', 'bin_cents',

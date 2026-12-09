@@ -217,6 +217,24 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
                     aggregation=getattr(app.state.collector,'v2_cache_metrics',lambda:{})(),
                     timeframes={str(m) if limit is None else f'{m}:{limit}':h.health() for (m,limit),h in hubs.items()})
 
+    @app.get('/api/v2/tickers')
+    async def multi_tickers():
+        multi=getattr(app.state.collector,'multi',None)
+        if multi is None:return {"available":False}
+        return dict(available=True,**multi.setup_state())
+
+    @app.post('/api/v2/tickers')
+    async def multi_ticker_command(request: Request):
+        if not origin_allowed(request.headers,https_host):raise HTTPException(403,'Same-origin browser required')
+        if request.headers.get('content-type','').split(';',1)[0].strip().lower()!='application/json':raise HTTPException(415,'JSON required')
+        multi=getattr(app.state.collector,'multi',None)
+        if multi is None:raise HTTPException(409,'Multi-ticker candidate not active')
+        try:
+            multi.command(await request.json())
+            return dict(available=True,**multi.setup_state())
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        except OSError:raise HTTPException(503,'Registry persistence uncertain; reload before retry')
+
     def paper_enabled():
         return bool(execution_enabled() and getattr(getattr(app.state,'visual',None), 'enabled', False)
                     and not getattr(app.state.collector, 'demo', True))
