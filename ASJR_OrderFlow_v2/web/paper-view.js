@@ -98,7 +98,7 @@ const ASJRPaperView=(()=>{
     const d=await r.json();log("API RESPONSE","HTTP "+r.status+" · "+(d.outcome||"No confirmed outcome")+" · "+elapsed());ticketLog(r.ok?"pending":"blocked","HTTP "+r.status+" | "+(d.outcome||d.detail||"No confirmed outcome")+" | "+elapsed()+" | "+request.request_id);
     if(r.status===409&&d.not_sent===true){if(request.action==="modify")pendingAmend=null;message(d.detail||"Order not sent; adjust and confirm again.");feedback?.update(actionToken,actionName+" · Not sent: "+(d.detail||"Preflight rejected")+" · "+elapsed(),"warning");ticketLog("blocked","NOT SENT — "+(d.detail||"Preflight rejected"));return false;}
     if(!r.ok||!["acknowledged","pending"].includes(d.outcome))throw Error("No confirmed response");
-    if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();if(request.action==="modify"&&d.outcome==="acknowledged")pendingAmend=null;if(submittedDraft)submittedDraft.handoff=true;pendingPreview=d.outcome==="pending"&&submittedDraft?{...submittedDraft,submitting:true}:null;const result=d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged — not a fill confirmation";message(result);feedback?.update(actionToken,actionName+" · "+result+" · "+elapsed(),d.outcome==="pending"?"pending":"success");ticketLog(d.outcome==="pending"?"pending":"ack",result+" | "+request.request_id);beep(d.outcome==="acknowledged");return true;
+    if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();if(request.action==="modify"&&d.outcome==="acknowledged")pendingAmend=null;if(submittedDraft)submittedDraft.handoff=true;pendingPreview=d.outcome==="pending"&&submittedDraft?{...submittedDraft,submitting:true}:null;const result=d.outcome==="pending"?"Pending broker acknowledgement — do not resend":d.close_working?"Outside RTH close order working — position not yet closed":"Broker request acknowledged — not a fill confirmation";message(result);feedback?.update(actionToken,actionName+" · "+result+" · "+elapsed(),d.outcome==="pending"?"pending":"success");ticketLog(d.outcome==="pending"?"pending":"ack",result+" | "+request.request_id);beep(d.outcome==="acknowledged");return true;
    }catch(e){
     uncertain=true;if(submittedDraft)submittedDraft.uncertain=true;pendingPreview=null;if(pendingAmend&&request.action==="modify"){pendingAmend.uncertain=true;state=broker;}else{state=null;received=0;}
     message("Result not confirmed. Inspect IBKR and reconcile; no automatic resend. Further V2 actions locked for this page.");feedback?.update(actionToken,actionName+" · UNCONFIRMED — inspect IBKR; do not resend · "+elapsed(),"warning");ticketLog("uncertain","UNCERTAIN — inspect IBKR | "+elapsed()+" | "+request.request_id);beep(false);
@@ -127,7 +127,18 @@ const ASJRPaperView=(()=>{
    const detail=sibling?" IBKR may cancel both linked exits. Restore "+opposite+" at its existing price and quantity only if the position is unchanged. There may be a brief period without protection.":o.role==="ENTRY"?" Attached exit orders may also be cancelled.":"";
    return send({action:"cancel",order_id:o.id,expected_role:o.role,...(sibling?{retain_other_exit:true}:{})},"Cancel "+o.role+" order?"+detail+(o.role==="SL"?" Stop protection will be removed.":""));
   }
-  function closePosition(p){if(getDraft()||!state?.can_manage||state.position?.conId!==p.conId||state.position?.quantity!==p.quantity)return;return send({action:"close",expected_quantity:p.quantity},"Close "+p.contract+" "+p.side+" "+count(Math.abs(p.quantity))+" at market? Attached orders will be cancelled first.");}
+  function closePosition(p){
+   if(getDraft()||!state?.can_manage||state.position?.conId!==p.conId||state.position?.quantity!==p.quantity)return;
+   const market=getMarket(),payload={action:"close",expected_quantity:p.quantity};
+   let method="at market";
+   if(!["MES","MNQ"].includes(market.symbol)){
+    const mark=market.bars?.at(-1)?.close;
+    const raw=prompt("Close "+p.contract+" — "+(p.quantity>0?"SELL":"BUY")+" limit price (Outside RTH enabled). Leave blank for regular-hours Market close.",Number.isFinite(mark)?String(Number(mark.toFixed(4))):"");
+    if(raw===null)return;
+    if(raw.trim()){const price=Number(raw);if(!Number.isFinite(price)||price<=0){message("Invalid closing limit price — no order sent");return;}payload.limit_price=price;method="at LIMIT "+price+" · Outside RTH enabled; may remain unfilled";}
+   }
+   return send(payload,"Close "+p.contract+" "+count(Math.abs(p.quantity))+" "+method+"? Attached orders will be cancelled first.");
+  }
   function amendmentFallback(){
    const m=getMarket(),a=pendingAmend;
    if(!a||m?.symbol!==a.symbol||m?.contract!==a.contract)return [];
