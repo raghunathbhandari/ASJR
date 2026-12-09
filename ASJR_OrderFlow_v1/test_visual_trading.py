@@ -106,6 +106,30 @@ class VisualTest(unittest.TestCase):
         self.assertFalse(can_cancel(sl,None))
         self.assertFalse(can_cancel(foreign,None))
 
+    def test_retain_linked_exit_after_fill_only(self):
+        from visual_trading import sibling_exit,retained_exit_order
+        from ib_insync import Order
+        c=SimpleNamespace(conId=123,symbol="MES")
+        p=SimpleNamespace(contract=c,position=1)
+        def leg(role,oid,kind,price):
+            return SimpleNamespace(contract=c,
+                order=Order(orderId=oid,clientId=CLIENT,account="DU123",parentId=1,
+                    orderRef="ASJRVT:old:"+role,action="SELL",orderType=kind,totalQuantity=1,
+                    tif="GTC",outsideRth=True,ocaGroup="linked",ocaType=1,
+                    **({"lmtPrice":price} if kind=="LMT" else {"auxPrice":price})),
+                orderStatus=SimpleNamespace(status="Submitted",filled=0))
+        tp=leg("TP",2,"LMT",7310);sl=leg("SL",3,"STP",7290)
+        self.assertIs(sibling_exit(tp,[tp,sl]),sl)
+        self.assertIs(sibling_exit(sl,[tp,sl]),tp)
+        for selected,keep,kind,price in ((tp,sl,"STP",7290),(sl,tp,"LMT",7310)):
+            o=retained_exit_order(selected,p,keep,"new","DU123")
+            self.assertEqual((o.action,o.orderType,o.totalQuantity,o.parentId,o.ocaGroup),("SELL",kind,1,0,""))
+            self.assertEqual(o.auxPrice if kind=="STP" else o.lmtPrice,price)
+            self.assertEqual(o.orderRef,"ASJRVT:new:"+keep.order.orderRef.rsplit(":",1)[-1])
+        with self.assertRaises(ValueError):retained_exit_order(tp,SimpleNamespace(contract=c,position=2),sl,"new","DU123")
+        sl.orderStatus.filled=1
+        with self.assertRaises(ValueError):retained_exit_order(tp,p,sl,"new","DU123")
+
     def test_attached_exit_modification_before_fill(self):
         def trade(r,oid,parent,status,side,kind,price):
             return SimpleNamespace(order=SimpleNamespace(clientId=CLIENT,orderId=oid,parentId=parent,
