@@ -496,3 +496,7 @@ User reported selecting a disabled ticker locked the workspace. V2 retains a sep
 
 ### V2.0.53 — left order labels (9 December 2026 UK)
 User corrected order label placement to LEFT. All working order and local draft labels use an 8px left inset. Horizontal price lines retain the full plot width; drag/amend/cancel and pending behaviour unchanged. Close price levels may overlap vertically; working order hover/focus retains front priority. Browser fixture checks left inset and line width. UI-only, no BOT restart/cooldown; user requests immediate PAPER UAT. Offline CI and VPS acceptance pending. V2.0.52 CI #77 passed.
+
+
+### V2.0.54 — direct Trade panel toggle (9 December 2026 UK)
+Moved the existing middle-panel show/hide button from the menu to the top toolbar next to Ticker. One click, dynamic Show Trade/Hide Trade text, accessible pressed state, saved visibility and Reset layout synchronization. Existing layout and chart resize mechanism retained; no broker or backend changes, no BOT restart or cooldown. Browser regression added; actual PAPER UAT pending.
