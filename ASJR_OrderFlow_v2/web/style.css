@@ -161,8 +161,18 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #tickerDialog #secondaryTickerNote{display:block;font-size:11px;line-height:1.4;opacity:.75;margin-top:7px}
 #tickerDialog #secondaryTickerEntries .ticker-entry:has(>small:last-child){grid-template-columns:minmax(58px,1fr) minmax(100px,2fr)}
 
-/* Independent trading overlay: strokes and labels move together without chart rendering. */
-.working-order-line::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px dashed var(--order-color);pointer-events:none}
+/* Trading overlay only: one stroke per level, quiet theme-aware labels. */
+.working-order-line,.draft-order-line{--line-ink:var(--text)}
+.working-order-line[data-role=TP],.draft-order-line[data-field=tp]{--line-ink:var(--pos)}
+.working-order-line[data-role=SL],.draft-order-line[data-field=sl]{--line-ink:var(--neg)}
+.working-order-line{--order-color:var(--line-ink);justify-content:center;gap:0}
+.working-order-line::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line-ink);pointer-events:none;opacity:.85}
+.working-order-line button,.draft-order-line button{background:var(--bg);color:var(--text);border:1px solid var(--line-ink);border-radius:3px;font-size:11px;font-weight:500;padding:2px 6px;line-height:16px;font-variant-numeric:tabular-nums;box-shadow:none}
 .working-order-line button{position:relative;z-index:1}
-.draft-order-line[data-submitting=true]{--draft-line:var(--order-pending)}
-.draft-order-line[data-submitting=true]::before{pointer-events:none}
+.working-order-line button+button{margin-left:-1px;border-radius:0 3px 3px 0;padding:2px 5px}
+.working-order-line button:has(+button:not([hidden])){border-radius:3px 0 0 3px}
+.draft-order-line{--draft-line:var(--line-ink)}
+.draft-order-line::before{background:none;border:0;border-top:1px solid var(--line-ink);top:6px;height:0;opacity:.85}
+.draft-order-line button{transform:translate(-50%,-50%)}
+.working-order-line[data-pending=true]::before,.draft-order-line[data-submitting=true]::before,.draft-order-line[data-uncertain=true]::before{border-top-style:dashed}
+.draft-order-line[data-submitting=true]::before,.draft-order-line[data-uncertain=true]::before{pointer-events:none}
