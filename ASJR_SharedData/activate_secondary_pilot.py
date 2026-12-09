@@ -16,7 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .secondary_activation_check import ROOT, RUNTIME, api, git, plan, HOLDS
+from .secondary_activation_check import ROOT, RUNTIME, BASE, opener, api, git, plan, HOLDS
 from .startup import owner_lease, checked_commit, select, REQUIRED, APPROVAL
 from .health import ENABLE, atomic_json
 from .ticker_registry import Registry, RegistryStore, PrimaryTicker, QualifiedStock, PRIMARY
@@ -49,8 +49,14 @@ def markers():
         p=RUNTIME/name
         require(p.is_file() and not p.is_symlink(),"Required private runtime file missing or invalid: "+name)
 
+def probe_chart():
+    # Successful HTTP response is enough for the existing chart health check;
+    # avoid decoding an arbitrarily large full footprint snapshot.
+    with opener.open(BASE+"/api/state?symbol=MES&minutes=5&view=v2",timeout=35) as response:
+        require(response.status==200,"Chart endpoint did not respond successfully")
+
 def online():
-    api("/api/state?symbol=MES&minutes=5&view=v2")
+    probe_chart()
     current=api("/api/v2/tickers")
     require(current.get("available") is False,"Not a first shared cutover")
     h=api("/api/diagnostics",{})
