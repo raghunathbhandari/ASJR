@@ -65,12 +65,37 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         m.clear();self.assertEqual(ib.stops,[101,102])
 
     async def test_margin_preview_does_not_mutate_order(self):
-        ib=FakeIB();m=PaperMarket();order=NS(transmit=False,parentId=123)
+        ib=FakeIB();m=PaperMarket();order=NS(orderId=42,transmit=False,parentId=123)
         await m.buying_power(ib,stock(),order)
-        self.assertFalse(order.transmit);self.assertEqual(order.parentId,123)
-        self.assertTrue(ib.preview.transmit);self.assertEqual(ib.preview.parentId,0)
+        self.assertFalse(order.transmit);self.assertEqual(order.parentId,123);self.assertEqual(order.orderId,42)
+        self.assertTrue(ib.preview.transmit);self.assertEqual(ib.preview.parentId,0);self.assertEqual(ib.preview.orderId,0)
         ib.margin=3000
         with self.assertRaises(ValueError):await m.buying_power(ib,stock(),order)
+
+    async def test_real_bracket_ids_follow_simulation_and_preflight(self):
+        from visual_trading import bracket,assign_bracket_ids
+        class Sequenced(FakeIB):
+            def __init__(self):
+                super().__init__()
+                self.next_id=62
+                self.simulated=[]
+            def getReqId(self):
+                n=self.next_id
+                self.next_id+=1
+                return n
+            async def whatIfOrderAsync(self,c,o):
+                self.simulated.append(self.getReqId())
+                return await super().whatIfOrderAsync(c,o)
+        ib=Sequenced();m=PaperMarket()
+        orders=bracket([0,0,0],"DU123","ASJRVT:test","BUY","LIMIT",1,100,101,99,"COHR")
+        await m.buying_power(ib,stock("COHR"),orders[0])
+        self.assertEqual([o.orderId for o in orders],[0,0,0])
+        last_preflight_id=ib.getReqId()
+        assign_bracket_ids(orders,ib)
+        self.assertGreater(orders[0].orderId,max(ib.simulated+[last_preflight_id]))
+        self.assertEqual([o.orderId for o in orders],[64,65,66])
+        self.assertEqual([o.parentId for o in orders],[0,64,64])
+        self.assertEqual([o.transmit for o in orders],[False,False,True])
 
     async def test_dynamic_registry_identity_and_removal(self):
         import sqlite3
