@@ -10,8 +10,8 @@ const formatNumber=n=>Number.isFinite(n)?countNumbers.format(n):'—';
 // Accept plain or correctly grouped decimal prices only; never parse a partial string.
 function parsePrice(s,precise=false){s=String(s).trim();const pattern=precise===true?/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,8})?$/:/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;return pattern.test(s)?Number(s.replace(/,/g,'')):NaN;}
 const PALETTES={
- dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",weekCurrent:"#f2a65a",weekPrevious:"#45c8d6",tagText:"#111315"},
- light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",weekCurrent:"#a85009",weekPrevious:"#067c90",tagText:"#ffffff"}
+ dark:{bg:"#111315",text:"#c8d0d7",border:"#343b42",profile:"#77868b",profileBuy:"#35c77b",profileSell:"#ef6676",up:"#52c58b",down:"#e66a78",sellCell:"#38252c",buyCell:"#203a2d",neutral:"#1c2328",sellText:"#f0a0aa",buyText:"#95e0ae",pos:"#62d994",neg:"#ff8495",posBar:"#259d56",negBar:"#bd4056",unknown:"#a3abb1",outline:"#a8b4b9",historic:"#d1b879",strip:"#20262a",missing:"#353e44",missingText:"#aeb9c0",close:"#c8d6df",vwap:"#d1b879",pdh:"#e56b78",ov:"#ad86e8",va:"#619bf1",poc:"#e8cc55",rth:"#70b69a",dailyMajor:"#a855f7",dailyOvernight:"#a78bfa",dailyOpening:"#c4b5fd",weekMajor:"#eab308",weekDeveloping:"#facc15",weekLight:"#fde68a",tagText:"#111315"},
+ light:{bg:"#ffffff",text:"#34424a",border:"#c6cdd1",profile:"#bdc7c6",profileBuy:"#238b50",profileSell:"#b64d55",up:"#267d48",down:"#993a45",sellCell:"#f8e4e3",buyCell:"#e0f0df",neutral:"#f3f5f4",sellText:"#8d3541",buyText:"#246b36",pos:"#146d34",neg:"#a51d31",posBar:"#219a4a",negBar:"#bc2738",unknown:"#7d8588",outline:"#7d8588",historic:"#a98435",strip:"#eef1f2",missing:"#d6dcdf",missingText:"#566168",close:"#273842",vwap:"#b28a25",pdh:"#b44b57",ov:"#8959b6",va:"#4079bd",poc:"#ac861c",rth:"#508875",dailyMajor:"#7130b5",dailyOvernight:"#8555ba",dailyOpening:"#9271c3",weekMajor:"#8c6800",weekDeveloping:"#a47c00",weekLight:"#b18c25",tagText:"#ffffff"}
 };
 const CANDLE_SCHEMES={
  "green-red":null, // Original theme-aware green/red.
@@ -57,12 +57,20 @@ function directionalColors(mode,candleScheme){
  return p;
 }
 
+// Reference hierarchy is independent of candle colour schemes.
 function fullLevelStyle(k,palette){
- if(["pdh","pdl"].includes(k))return {color:palette.pdh,lineWidth:2,lineStyle:0};
- if(["ovh","ovl"].includes(k))return {color:palette.ov,lineWidth:1,lineStyle:2};
- if(["vah","val"].includes(k))return {color:palette.va,lineWidth:1,lineStyle:2};
- if(k==="poc")return {color:palette.poc,lineWidth:1,lineStyle:2};
- return {color:palette.rth,lineWidth:1,lineStyle:2};
+ if(["pdh","pdl"].includes(k))return {color:palette.dailyMajor,lineWidth:3,lineStyle:0};
+ if(k==="poc")return {color:palette.dailyMajor,lineWidth:2,lineStyle:2,dashDot:true};
+ if(["vah","val"].includes(k))return {color:palette.dailyMajor,lineWidth:1,lineStyle:2};
+ if(["ovh","ovl"].includes(k))return {color:palette.dailyOvernight,lineWidth:2,lineStyle:2};
+ if(["orh","orl"].includes(k))return {color:palette.dailyOpening,lineWidth:1,lineStyle:1};
+ return {color:palette.dailyOvernight,lineWidth:1,lineStyle:2};
+}
+function weeklyLevelStyle(k,palette,previous){
+ const color=previous?palette.weekMajor:palette.weekDeveloping;
+ if(k==="high"||k==="low")return {color,lineWidth:previous?3:2,lineStyle:0};
+ if(k==="poc_est"||k==="poc")return {color,lineWidth:2,lineStyle:2,dashDot:true};
+ return {color:previous?palette.weekMajor:palette.weekLight,lineWidth:1,lineStyle:previous?2:1};
 }
 
 const nyDay=new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
@@ -374,7 +382,7 @@ const analysis=(()=>{
    for(const [k,price] of Object.entries(group?.levels||{})){
     if(!Number.isFinite(price))continue;
     const name=prefix+" "+k.replace("_est","").toUpperCase()+(k.endsWith("_est")?" ~":"")+(group.provisional?" *":"");
-    out.push({price,name,color:prefix==="W0"?palette.weekCurrent:palette.weekPrevious,lineWidth:k==="high"||k==="low"?2:1,lineStyle:prefix==="W0"?2:1});
+    out.push({price,name,...weeklyLevelStyle(k,palette,prefix==="W-1")});
    }
   }
   return out;
