@@ -3,13 +3,13 @@ name: ASJR OrderFlow V2 offline validation
 on:
   workflow_dispatch:
   push:
-    branches: [develop/orderflow-v2]
+    branches: [develop/orderflow-mode-switch]
     paths:
       - '.github/workflows/asjr_orderflow_v2_validate.yml'
 permissions:
   contents: read
 concurrency:
-  group: asjr-orderflow-v2-offline
+  group: asjr-orderflow-mode-switch-offline
   cancel-in-progress: true
 jobs:
   regression:
