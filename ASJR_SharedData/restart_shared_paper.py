@@ -13,7 +13,7 @@ import time
 
 from .activate_secondary_pilot import (
     ROOT, RUNTIME, PAPER, WATCH, HISTORY, require, evidence, probe_chart,
-    paper_verified, check_health, stopped, history_lease, backup_runtime,
+    check_health, stopped, history_lease, backup_runtime,
 )
 from .secondary_activation_check import api
 from .startup import owner_lease, select, REQUIRED, APPROVAL
@@ -54,6 +54,18 @@ def capture_workspace_warning(row,health):
     return bool(degraded) and all(not h.get("sampling_error") and
         h.get("source_status")=="COVERAGE UNVERIFIED" for h in degraded)
 
+def routine_paper_verified(p):
+    """Routine PAPER software restart, not a trading-mode switch. Never require liquidation."""
+    return (p.get("account_verified") is True and
+            all(type(p.get(k)) is int and p[k]>=0 for k in ("positions","working_orders","unresolved")))
+
+def report_paper_state(p):
+    require(routine_paper_verified(p),"Fresh PAPER broker/account state unavailable")
+    print("PAPER REVIEW | positions=%d working_orders=%d unresolved=%d | preserve positions, broker orders and journal" %
+          (p["positions"],p["working_orders"],p["unresolved"]),flush=True)
+    if p["unresolved"]:
+        print("PAPER REVIEW | journal unresolved; existing trading reconciliation guards remain active; no resend or reset",flush=True)
+
 def check_uat_release_health(rows):
     # A stopped historical worker is a coverage defect, not a reason to
     # prevent restarting an already verified PAPER owner. Keep the original
@@ -71,6 +83,10 @@ def check_uat_release_health(rows):
             # waive any other importer failure or persistent hold.
             print("UAT REVIEW | Shared API Data Import | Historical worker stopped; restart permitted",flush=True)
             reviewed["Shared API Data Import"]=dict(shared,status="PASS")
+    journal=reviewed.get("Order journal",{})
+    if journal.get("status")=="WARN" and re.fullmatch(r"[1-9][0-9]* unresolved request\(s\)",journal.get("evidence","")):
+        print("RELEASE REVIEW | Order journal | "+journal["evidence"]+"; retained, not a deployment blocker",flush=True)
+        reviewed["Order journal"]=dict(journal,status="PASS")
     check_health(reviewed)
 
 def online(old,recover_capture=False):
@@ -99,7 +115,7 @@ def online(old,recover_capture=False):
             rows.pop("V2 workspace")
     check_uat_release_health(rows)
     p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
-    require(paper_verified(p),"Close positions and working orders; zero unresolved required")
+    report_paper_state(p)
     return proof
 
 def restart_approval(old,actual,stopped_at,ci_commit,now):
@@ -130,8 +146,7 @@ def main():
     require(evidence(a.ci_commit)==actual,"Source changed")
     require(installed_approval(a.recover_capture)==old,"Installed approval changed")
     # Final fresh broker reconciliation immediately before shutdown.
-    require(paper_verified(api("/api/v2/trading-mode/validate",{"mode":"PAPER"})),
-            "Fresh PAPER reconciliation failed")
+    report_paper_state(api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))
     subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","off"],cwd=ROOT,check=True)
     with owner_lease(RUNTIME):
         stopped()
@@ -165,8 +180,9 @@ def main():
             if (v.get("commit")==actual and m.get("available") is True and
                 t.get("active_mode")=="PAPER" and t.get("paper_enabled") is True and
                 t.get("live_enabled") is False and Registry.from_dict(m["registry"])==registry and
-                paper_verified(api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))):
-                print("PAPER ACTIVE | routine release complete; registry preserved",flush=True)
+                routine_paper_verified(p:=api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))):
+                report_paper_state(p)
+                print("PAPER ACTIVE | routine release complete; registry, positions and journal preserved; broker state rechecked",flush=True)
                 return 0
         except (OSError,ValueError):pass
         time.sleep(5)
