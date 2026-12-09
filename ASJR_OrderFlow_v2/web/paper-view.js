@@ -26,9 +26,10 @@ const ASJRTradeAmounts=(()=>{
 
 const ASJRPaperView=(()=>{
  const instruments={MES:[.25,5],MNQ:[.25,2],COHR:[.01,1]};
- function match(market,broker){return !!(market&&broker&&broker.connected&&broker.mode==="PAPER"&&market.symbol===broker.symbol&&Number.isInteger(broker.conId)&&broker.conId>0&&instruments[market.symbol]&&(market.symbol==="COHR"?market.volume_unit==="shares":market.volume_unit==="contracts"&&market.contract&&market.contract===broker.contract));}
- function pnl(market,broker){const p=broker?.position;if(!match(market,broker)||!p||p.conId!==broker.conId)return null;const m=market.bars?.at(-1)?.close,[step,multiplier]=instruments[market.symbol];const dollars=ASJRTradeAmounts.amount(p.side,p.entry,m,Math.abs(p.quantity),multiplier),points=ASJRTradeAmounts.points(p.side,p.entry,m);return dollars===null||points===null?null:{dollars,points,ticks:points/step};}
- function risk(d,symbol,quantity=1){if(!d||!instruments[symbol])return null;const [step,multiplier]=instruments[symbol];if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
+ function spec(symbol,meta){const base=instruments[symbol];return meta&&Number.isFinite(meta.tick)&&meta.tick>0&&Number.isFinite(meta.multiplier)&&meta.multiplier>0?[meta.tick,meta.multiplier]:base;}
+ function match(market,broker){return !!(market&&broker&&broker.connected&&broker.mode==="PAPER"&&market.symbol===broker.symbol&&Number.isInteger(broker.conId)&&broker.conId>0&&(market.data_mode==="candles"?market.volume_unit==="shares"&&market.con_id===broker.conId&&broker.contract===market.contract&&!!spec(market.symbol,broker):instruments[market.symbol]&&(market.symbol==="COHR"?market.volume_unit==="shares":market.volume_unit==="contracts"&&market.contract&&market.contract===broker.contract)));}
+ function pnl(market,broker){const p=broker?.position;if(!match(market,broker)||!p||p.conId!==broker.conId)return null;const m=market.bars?.at(-1)?.close,[step,multiplier]=spec(market.symbol,broker);const dollars=ASJRTradeAmounts.amount(p.side,p.entry,m,Math.abs(p.quantity),multiplier),points=ASJRTradeAmounts.points(p.side,p.entry,m);return dollars===null||points===null?null:{dollars,points,ticks:points/step};}
+ function risk(d,symbol,quantity=1,meta=null){const instrument=spec(symbol,meta||d);if(!d||!instrument)return null;const [step,multiplier]=instrument;if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
  if(typeof document==="undefined")return {match,pnl,risk,amount:ASJRTradeAmounts};
  function init(getMarket,getDraft,getStale,log,onChange){
   const by=id=>document.getElementById(id),fmt=ASJRChartCore.formatPrice,count=ASJRChartCore.formatNumber;let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
@@ -45,15 +46,16 @@ const ASJRPaperView=(()=>{
    const entries=selected.filter(o=>o.role==="ENTRY"),stops=selected.filter(o=>o.role==="SL"),targets=selected.filter(o=>o.role==="TP"),entry=entries.length===1?entries[0]:null;
    const base=position||entry,ambiguous=entries.length>1||stops.length>1||targets.length>1||(position&&entry);
    const brokerValues=base&&!ambiguous?{side:base.side,quantity:Math.abs(base.quantity),entry:base.entry??base.price,sl:stops.length===1?stops[0].price:null,tp:targets.length===1?targets[0].price:null}:null;
-   const values=draft||brokerValues,d=risk(values,market?.symbol,values?.quantity??1);
+   const values=draft||brokerValues,d=risk(values,market?.symbol,values?.quantity??1,valid?state:null);
    if(!draft)for(const k of ["entry","sl","tp"]){const input=by(k);input.disabled=true;input.value=Number.isFinite(brokerValues?.[k])?fmt(brokerValues[k]):"";}
    text("draftRisk",d?ASJRTradeAmounts.riskText(d.loss,ASJRTradeAmounts.points(values.side,values.entry,values.sl)):"—");text("draftReward",d?ASJRTradeAmounts.riskText(d.reward,ASJRTradeAmounts.points(values.side,values.entry,values.tp)):"—");text("draftRR",d?.rr!=null?"1 : "+fmt(d.rr):"—");
-   const instrument=instruments[market?.symbol];text("instrumentMeta",instrument?"Tick "+instrument[0]+" · multiplier "+instrument[1]:"—");
+   const instrument=spec(market?.symbol,valid?state:null);text("instrumentMeta",instrument?"Tick "+instrument[0]+" · multiplier "+instrument[1]:"—");
    text("brokerStatus",!state?"Paper state unavailable":!valid?(state.message||"Broker or contract not confirmed"):(state.message||"Paper connected")+(state.uncertain?" · unresolved request":""));
    text("paperPnl",p?ASJRTradeAmounts.text(p.dollars)+" · "+fmt(p.points)+" pts · "+count(p.ticks)+" ticks"+(getStale()?" · stale mark":""):valid&&!state.position?"Flat":"—");by("paperPnl").style.color=ASJRTradeAmounts.color(p?.dollars);
    by("okDraft").textContent="OK";
   }
   function available(){return !!(capability&&!busy&&!settingsBusy&&!historyBusy&&!uncertain&&Date.now()-received<=12000&&match(getMarket(),state));}
+  function draftMeta(){const m=getMarket();return available()&&m?.data_mode==="candles"&&state.tick_rules?.length&&state.can_open?{tick:state.tick,multiplier:state.multiplier,tick_rules:state.tick_rules}:null;}
   function canOpen(){return available()&&!getStale()&&state.can_open&&!state.pending&&!state.uncertain;}
   function openBlockReason(){const reason=!capability?"Paper execution disabled by server":uncertain?"Broker outcome unresolved; reconcile in IBKR":getStale()?"Market data stale":state?.message||"Fresh confirmed paper account or opening permission unavailable";return reason+" — no order sent. Draft retained.";}
   function acceptAccount(m){
@@ -101,8 +103,8 @@ const ASJRPaperView=(()=>{
   function modify(o,price){if(getDraft()||!state?.can_manage||!state.orders.some(x=>x.id===o.id&&x.conId===state.conId&&x.owned&&x.editable&&x.price===o.price))return;return send({action:"modify",order_id:o.id,price,expected_price:o.price},"Amend "+o.role+" "+fmt(o.price)+" → "+fmt(price)+"?");}
   function cancelOrder(o){if(getDraft()||!state?.can_manage||!state.orders.some(x=>x.id===o.id&&x.conId===state.conId&&x.owned&&x.cancellable&&x.role===o.role))return;return send({action:"cancel",order_id:o.id,expected_role:o.role},"Cancel "+o.role+" order?"+(o.role==="SL"?" This may remove stop protection.":o.role==="ENTRY"?" Attached exit orders may also be cancelled.":""));}
   function closePosition(p){if(getDraft()||!state?.can_manage||state.position?.conId!==p.conId||state.position?.quantity!==p.quantity)return;return send({action:"close",expected_quantity:p.quantity},"Close "+p.contract+" "+p.side+" "+count(Math.abs(p.quantity))+" at market? Attached orders will be cancelled first.");}
-  function lines(){if(!match(getMarket(),state)||Date.now()-received>12000)return [];const market=getMarket(),manage=available()&&!getDraft()&&state.can_manage,step=instruments[market.symbol][0],multiplier=instruments[market.symbol][1],mark=market.bars?.at(-1)?.close,p=state.position,entry=(state.orders||[]).filter(o=>o.conId===state.conId&&o.role==="ENTRY"&&o.owned),parent=entry.length===1?entry[0]:null;
-   const identity={conId:state.conId,symbol:market.symbol,step};
+  function lines(){if(!match(getMarket(),state)||Date.now()-received>12000)return [];const market=getMarket(),manage=available()&&!getDraft()&&state.can_manage,step=spec(market.symbol,state)[0],multiplier=spec(market.symbol,state)[1],mark=market.bars?.at(-1)?.close,p=state.position,entry=(state.orders||[]).filter(o=>o.conId===state.conId&&o.role==="ENTRY"&&o.owned),parent=entry.length===1?entry[0]:null;
+   const identity={conId:state.conId,symbol:market.symbol,step,tick_rules:state.tick_rules||[]};
    const out=(state.orders||[]).filter(o=>o.conId===state.conId&&Number.isFinite(o.price)&&o.status!=="PendingCancel").map(o=>{
     let a=null,prefix="",preview=null;const remaining=Math.max(0,o.quantity-(Number.isFinite(o.filled)?o.filled:0));
     if(o.role==="ENTRY"){a=ASJRTradeAmounts.amount(o.side,o.price,mark,remaining,multiplier);prefix="Est. ";preview={side:o.side,mark,quantity:remaining,multiplier};}
@@ -124,7 +126,7 @@ const ASJRPaperView=(()=>{
   function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();}
   document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
   window.addEventListener("pagehide",()=>invalidate());
-  return {update,invalidate,acceptAccount,submit,canOpen,openBlockReason,openLogBlocked,lines,previewAmount,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
+  return {update,invalidate,acceptAccount,submit,canOpen,draftMeta,openBlockReason,openLogBlocked,lines,previewAmount,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
  }
  return {init,match,pnl,risk,amount:ASJRTradeAmounts};
 })();
