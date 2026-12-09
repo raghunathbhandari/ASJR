@@ -59,3 +59,28 @@ assert.ok(core.weeklyLabels(ws,palette).some(r=>r.name==="W0 POC ~ *"));
    assert.ok(refs.every(r=>!core.referenceLabels(dailyScope,p).some(d=>d.color===r.color)));
  }
  console.log("PASS daily prior-session-only profile; separate weekly colours in both themes");
+
+ // Approved time hierarchy: consistent colours and dash-dot POC in all panels.
+ for(const theme of ["dark","light"]){
+   const p=core.paletteFor(theme,"monk"),daily=core.referenceLabels(dailyScope,p);
+   const find=n=>daily.find(r=>r.name.startsWith(n));
+   assert.equal(find("PDH").color,find("D-1 POC").color);
+   assert.equal(find("PDH").lineWidth,3);assert.equal(find("PDH").lineStyle,0);
+   assert.equal(find("D-1 POC").dashDot,true);
+   assert.equal(find("D-1 VAH").lineStyle,2);
+   assert.equal(find("OVH").lineWidth,2);assert.equal(find("ORH").lineStyle,1);
+   assert.equal(find("ORH").lineWidth,1);
+   const poc=find("D-1 POC");
+   const native=panel.referenceAxisOptions({lines:[poc],labels:[poc]},p,false)[0];
+   assert.equal(native.lineVisible,false);assert.equal(native.axisLabelVisible,true);
+   let dash;
+   panel.drawReferenceStrokes({...ctx,setLineDash(v){dash=v;}},{priceToCoordinate:()=>10},[poc],300,100);
+   assert.deepEqual(dash,[12,4,2,4]);
+   const weekly=core.weeklyLabels({reference_target_day:"2026-12-09",weekly_levels:{"2026-12-07":{current:{levels:{high:112,poc_est:105,vah_est:108}},previous:{levels:{high:115,poc_est:100,vah_est:104}}}}},p);
+   const w=n=>weekly.find(r=>r.name.startsWith(n));
+   assert.equal(w("W-1 HIGH").color,w("W-1 POC").color);
+   assert.equal(w("W-1 HIGH").lineWidth,3);assert.equal(w("W0 HIGH").lineWidth,2);
+   assert.equal(w("W-1 POC").dashDot,true);assert.equal(w("W0 POC").dashDot,true);
+   assert.equal(w("W-1 VAH").lineStyle,2);assert.equal(w("W0 VAH").lineStyle,1);
+ }
+ console.log("PASS approved daily/weekly hierarchy and POC dash-dot rendering");
