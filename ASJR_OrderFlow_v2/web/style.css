@@ -47,7 +47,6 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #draftOrderLayer{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
 .draft-order-line{position:absolute;left:0;height:12px;transform:translateY(-50%);pointer-events:auto;touch-action:none;cursor:ns-resize}
 .draft-order-line::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed var(--draft-line);pointer-events:none}
-.draft-order-line[data-field=entry]{--draft-line:#619bf1}.draft-order-line[data-field=tp]{--draft-line:var(--pos)}.draft-order-line[data-field=sl]{--draft-line:var(--neg)}
 .draft-order-line button{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:11px;font-weight:600;line-height:1.2;padding:2px 5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:var(--bg);color:var(--draft-line);border:1px solid var(--draft-line);border-radius:0;pointer-events:auto;touch-action:none;cursor:ns-resize}
 .draft-order-line[data-fixed=true],.draft-order-line[data-fixed=true] button{cursor:default;pointer-events:none}
 .draft-order-line[data-active=true]{z-index:10}
@@ -62,10 +61,10 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #ticketOrderLog{max-height:250px;overflow:auto;overflow-wrap:anywhere;font-size:10px;font-variant-numeric:tabular-nums}#ticketOrderLog p{padding:4px 0;margin:0;border-bottom:1px solid var(--border)}#ticketOrderLog .ticket-log-empty{opacity:.65}#ticketOrderLog [data-result=ack]{color:var(--pos)}#ticketOrderLog [data-result=blocked],#ticketOrderLog [data-result=uncertain]{color:var(--neg)}
 
 /* Broker labels use the selected chart theme, not a shared green outline. */
-.working-order-line{--order-color:var(--text)}.working-order-line[data-role=TP]{--order-color:var(--pos)}.working-order-line[data-role=SL]{--order-color:var(--neg)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=positive]{--order-color:var(--pos)}.working-order-line:is([data-role=POSITION],[data-role=ENTRY])[data-pnl=negative]{--order-color:var(--neg)}.working-order-line button{border-color:var(--order-color);color:var(--order-color);background:var(--panel)}.working-order-line button:disabled{opacity:1}
+.working-order-line button:disabled{opacity:1}
 
 /* Pending is a distinct state; preserve the selected theme for normal P&L. */
-:root{--order-pending:#d1b879}body[data-theme=light]{--order-pending:#8b6418}.working-order-line[data-pending=true]{--order-color:var(--order-pending)}.working-order-line button:disabled{pointer-events:auto;cursor:default}#paperRows tr[data-pending=true]{color:var(--order-pending)}
+:root{--order-pending:#d1b879}body[data-theme=light]{--order-pending:#8b6418}.working-order-line button:disabled{pointer-events:auto;cursor:default}#paperRows tr[data-pending=true]{color:var(--order-pending)}
 
 .chart-heading [data-panel-lines][aria-pressed=true]{color:var(--pos);border-color:var(--pos)}.chart-heading [data-panel-lines][aria-pressed=false]{opacity:.75}
 
@@ -172,7 +171,8 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 .working-order-line button+button{margin-left:-1px;border-radius:0 3px 3px 0;padding:2px 5px}
 .working-order-line button:has(+button:not([hidden])){border-radius:3px 0 0 3px}
 .draft-order-line{--draft-line:var(--line-ink)}
-.draft-order-line::before{background:none;border:0;border-top:1px solid var(--line-ink);top:6px;height:0;opacity:.85}
+.draft-order-line::before{background:linear-gradient(to bottom,transparent 5px,var(--line-ink) 5px,var(--line-ink) 6px,transparent 6px);border:0;top:0;height:12px;opacity:.85}
 .draft-order-line button{transform:translate(-50%,-50%)}
-.working-order-line[data-pending=true]::before,.draft-order-line[data-submitting=true]::before,.draft-order-line[data-uncertain=true]::before{border-top-style:dashed}
+.working-order-line[data-pending=true]::before{border-top-style:dashed}
+.draft-order-line[data-submitting=true]::before,.draft-order-line[data-uncertain=true]::before{background:none;top:5px;height:0;border-top:1px dashed var(--line-ink)}
 .draft-order-line[data-submitting=true]::before,.draft-order-line[data-uncertain=true]::before{pointer-events:none}
