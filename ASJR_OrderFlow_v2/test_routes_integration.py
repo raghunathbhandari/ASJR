@@ -71,6 +71,20 @@ class Tests(unittest.TestCase):
         self.assertNotIn('private error text',r.text)
         self.assertEqual(owner.calls,[BASE])
 
+    def test_trading_mode_validation_boundary(self):
+        status=self.client.get('/api/v2/trading-mode').json()
+        self.assertFalse(status['live_enabled'])
+        path='/api/v2/trading-mode/validate'
+        self.assertEqual(self.client.post(path,json={'mode':'LIVE'},headers={'origin':'https://evil.example'}).status_code,403)
+        self.assertEqual(self.client.post(path,json={'mode':'LIVE','activate':True},headers=ORIGIN).status_code,400)
+        self.assertEqual(self.client.post(path,json={'mode':'other'},headers=ORIGIN).status_code,400)
+        paper=self.client.post(path,json={'mode':'PAPER'},headers=ORIGIN).json()
+        self.assertFalse(paper['valid'])
+        live=self.client.post(path,json={'mode':'LIVE'},headers=ORIGIN).json()
+        self.assertFalse(live['switch_ready'])
+        self.assertFalse(live['live_enabled'])
+        self.assertEqual(self.app.state.visual.calls,[])
+
     def test_stream_patch_wait_recover_reconnect(self):
         url='ws://localhost:8765/api/v2/stream?minutes=5'
         with self.client.websocket_connect(url,headers=ORIGIN) as ws:
