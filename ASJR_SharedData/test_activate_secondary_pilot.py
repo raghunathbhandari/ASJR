@@ -32,6 +32,30 @@ class PilotTests(unittest.TestCase):
         self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":True,"positions":False,"working_orders":0,"unresolved":0}))
         self.assertTrue(pilot.paper_verified({"valid":True,"account_verified":True,"positions":0,"working_orders":0,"unresolved":0}))
 
+    def test_routine_release_allows_nonflat_verified_paper(self):
+        from .restart_shared_paper import routine_paper_verified
+        p=dict(valid=False,account_verified=True,positions=1,working_orders=2,unresolved=2)
+        self.assertTrue(routine_paper_verified(p))
+        self.assertFalse(pilot.paper_verified(p))
+        for k,value in (("account_verified",False),("positions",True),("working_orders",-1),("unresolved",None)):
+            with self.subTest(k=k):
+                self.assertFalse(routine_paper_verified(dict(p,**{k:value})))
+        self.assertFalse(routine_paper_verified(dict(account_verified=True)))
+
+    def test_routine_release_preserves_journal_warning(self):
+        from .restart_shared_paper import check_uat_release_health
+        names=("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")
+        rows={n:dict(name=n,status="PASS") for n in names}
+        rows["Order journal"].update(status="WARN",evidence="2 unresolved request(s)")
+        check_uat_release_health(rows)
+        self.assertEqual(rows["Order journal"]["status"],"WARN")
+        with self.assertRaisesRegex(RuntimeError,"Order journal"):
+            pilot.check_health(rows)
+        for status,evidence in (("WARN","Unexpected journal warning"),("UNKNOWN","Journal read unavailable"),("FAIL","Journal corrupt")):
+            rows["Order journal"].update(status=status,evidence=evidence)
+            with self.assertRaisesRegex(RuntimeError,"Order journal"):
+                check_uat_release_health(rows)
+
     def test_routine_release_retains_prior_migration_evidence(self):
         from .restart_shared_paper import restart_approval
         from .startup import REQUIRED
