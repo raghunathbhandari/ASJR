@@ -22,7 +22,7 @@ class PilotTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):pilot.evidence(sha)
     def test_paper_nonflat_blocks(self):
         rows=[dict(name=n,status="PASS") for n in ("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")]
-        with patch.object(pilot,"api",side_effect=[{},{"available":False},{"checks":rows},{"valid":False,"account_verified":True,"positions":1,"working_orders":0,"unresolved":0}]):
+        with patch.object(pilot,"probe_chart"),patch.object(pilot,"api",side_effect=[{"available":False},{"checks":rows},{"valid":False,"account_verified":True,"positions":1,"working_orders":0,"unresolved":0}]):
             with self.assertRaisesRegex(RuntimeError,"Fresh broker flat"):pilot.online()
 
 if __name__=="__main__":unittest.main()
