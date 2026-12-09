@@ -64,6 +64,13 @@ def check_uat_release_health(rows):
             backfill.get("evidence")=="Historical worker not running"):
         print("UAT REVIEW | Backfill | Historical worker not running; coverage unverified; restart permitted",flush=True)
         reviewed["Backfill"]=dict(backfill,status="PASS")
+        shared=reviewed.get("Shared API Data Import",{})
+        if (shared.get("status")=="FAIL" and
+                shared.get("evidence")=="Historical worker stopped"):
+            # The shared heartbeat reports the same stopped task. Do not
+            # waive any other importer failure or persistent hold.
+            print("UAT REVIEW | Shared API Data Import | Historical worker stopped; restart permitted",flush=True)
+            reviewed["Shared API Data Import"]=dict(shared,status="PASS")
     check_health(reviewed)
 
 def online(old,recover_capture=False):
