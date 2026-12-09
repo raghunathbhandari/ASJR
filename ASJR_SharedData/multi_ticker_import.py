@@ -141,6 +141,15 @@ class MultiTickerImport:
         else:raise ValueError("Unsupported ticker command")
         self.watch_due=0
 
+    def remove_verified(self,meta,revision):
+        """Private execution-owner callback; only after serialized broker checks."""
+        if type(revision) is not int or self.registry_error or self.worker.write_fault:
+            raise ValueError("Registry or candle recovery hold")
+        if self.secondary(meta.symbol)!=meta or self.registry.revision!=revision:
+            raise ValueError("Registry changed; reload")
+        self._apply(self.store.update(revision,lambda r:r.remove_secondary(meta.symbol,verified_clear=True)))
+        self.add_jobs.pop(meta.symbol,None)
+
     async def qualify_one(self,session):
         for symbol,job in list(self.add_jobs.items()):
             if job["state"]!="QUEUED":continue
