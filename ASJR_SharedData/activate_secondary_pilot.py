@@ -59,19 +59,36 @@ def paper_verified(p):
     return (p.get("valid") is True and p.get("account_verified") is True and
             all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved")))
 
+def check_health(rows):
+    # A running legacy history worker with recent bounded retries is not an
+    # ownership or integrity failure. The stopped-owner and 600s handoff gates
+    # still apply. Do not accept resource-guard, maintenance or failed workers.
+    backfill=rows.get("Backfill",{})
+    bounded_retry=(backfill.get("status")=="WARN" and
+                   re.fullmatch(r"Worker active; (?:idle|[A-Z0-9.]{1,10}); [1-9][0-9]* recent failure/retry events \(bounded\)",
+                                backfill.get("evidence","")) is not None)
+    allowed_warnings={"Port 4002","IBKR events"}
+    if bounded_retry:
+        allowed_warnings.add("Backfill")
+        print("REVIEW | Backfill | "+backfill["evidence"],flush=True)
+    for n in ("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe",
+              "Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite",
+              "Watchlist","Backfill","Paper execution","Order journal","Chart API"):
+        r=rows.get(n,{})
+        require(r.get("status")=="PASS" or (n=="Backfill" and bounded_retry),
+                "Health not verified: "+n+" | "+str(r.get("status","MISSING"))+" | "+str(r.get("evidence","")))
+    for n,r in rows.items():
+        require(r["status"] not in ("FAIL","UNKNOWN"),"Health blocker: "+n+" | "+str(r.get("evidence","")))
+        require(r["status"]!="WARN" or n in allowed_warnings,
+                "Review health warning: "+n+" | "+str(r.get("evidence","")))
+
 def online():
     probe_chart()
     current=api("/api/v2/tickers")
     require(current.get("available") is False,"Not a first shared cutover")
     h=api("/api/diagnostics",{})
     rows={r["name"]:r for r in h["checks"]}
-    for n in ("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe",
-              "Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite",
-              "Watchlist","Backfill","Paper execution","Order journal","Chart API"):
-        require(rows.get(n,{}).get("status")=="PASS","Health not verified: "+n)
-    for n,r in rows.items():
-        require(r["status"] not in ("FAIL","UNKNOWN"),"Health blocker: "+n)
-        require(r["status"]!="WARN" or n in ("Port 4002","IBKR events"),"Review health warning: "+n)
+    check_health(rows)
     p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
     require(paper_verified(p),
             "Fresh broker flat/no orders/zero unresolved not verified")
