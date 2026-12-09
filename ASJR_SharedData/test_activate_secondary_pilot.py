@@ -25,4 +25,11 @@ class PilotTests(unittest.TestCase):
         with patch.object(pilot,"probe_chart"),patch.object(pilot,"api",side_effect=[{"available":False},{"checks":rows},{"valid":False,"account_verified":True,"positions":1,"working_orders":0,"unresolved":0}]):
             with self.assertRaisesRegex(RuntimeError,"Fresh broker flat"):pilot.online()
 
+    def test_post_start_requires_verified_paper(self):
+        # A reachable ticker endpoint alone is insufficient.
+        self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":False,"positions":0,"working_orders":0,"unresolved":0}))
+        self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":True,"positions":0,"working_orders":1,"unresolved":0}))
+        self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":True,"positions":False,"working_orders":0,"unresolved":0}))
+        self.assertTrue(pilot.paper_verified({"valid":True,"account_verified":True,"positions":0,"working_orders":0,"unresolved":0}))
+
 if __name__=="__main__":unittest.main()
