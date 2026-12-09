@@ -67,8 +67,15 @@ def select(runtime,commit=None,now=None):
     now=time.time() if now is None else now
     stopped=data.get("last_history_stopped_epoch")
     approved=data.get("approved_epoch")
-    if any(type(x) not in (int,float) or not math.isfinite(x) for x in (stopped,approved)) or not 600<=now-stopped or not 0<=now-approved<=900:
-        raise RuntimeError("Historical cooldown or fresh approval not verified")
+    if any(type(x) not in (int,float) or not math.isfinite(x) for x in (stopped,approved)) or not 0<=now-approved<=900:
+        raise RuntimeError("Fresh approval not verified")
+    from .history_session import handoff_deadline, OWNER_COOLDOWN, HISTORY_COOLDOWN
+    cooldown=HISTORY_COOLDOWN
+    if data.get("deferred_history") is True:
+        handoff_deadline(root,stopped,now)
+        cooldown=OWNER_COOLDOWN
+    if now-stopped<cooldown:
+        raise RuntimeError("Owner cooldown not verified")
     # A cooperative legacy manual worker must check the fence under this lease.
     from .december_ohlcv import HISTORY_LOCK
     lease=root/HISTORY_LOCK
