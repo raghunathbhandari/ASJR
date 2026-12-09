@@ -507,6 +507,10 @@ with sync_playwright() as p:
     for field,value in [('sl','100'),('tp','102')]:
         page.locator('#'+field).fill(value);page.locator('#'+field).press('Tab')
     expect(page.locator('#draftOrderLayer .draft-order-line')).to_have_count(3)
+    assert page.evaluate("""()=>[...document.querySelectorAll('#draftOrderLayer .draft-order-line')].every(line=>{
+        const delta=line.querySelector('button').getBoundingClientRect().left-line.getBoundingClientRect().left;
+        return Math.abs(delta-8)<2 && line.getBoundingClientRect().width>100;
+    })""")
     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
     page.evaluate("""()=>{
       window.fixtureSocket=window.mockSocket;window.chartChanges=[];
@@ -524,6 +528,10 @@ with sync_playwright() as p:
     expect(page.locator('#paperActionStatus')).to_contain_text('Broker request acknowledged')
     expect(page.locator('#draftOrderLayer .draft-order-line')).to_have_count(0)
     expect(page.locator('#workingOrderLayer .working-order-line')).to_have_count(3)
+    assert page.evaluate("""()=>[...document.querySelectorAll('#workingOrderLayer .working-order-line')].every(line=>{
+        const delta=line.querySelector('button').getBoundingClientRect().left-line.getBoundingClientRect().left;
+        return Math.abs(delta-8)<2 && line.getBoundingClientRect().width>100;
+    })""")
     expect(page.locator('#workingOrderLayer [data-role=ENTRY] button').first).to_contain_text('BUY LIMIT')
     page.evaluate("""()=>{
       window.savedTp=document.querySelector('#workingOrderLayer [data-role=TP]');
