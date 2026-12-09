@@ -1,9 +1,9 @@
 "use strict";
 const ASJROrderHandles=(()=>{
- const priceNumbers=new Intl.NumberFormat('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:true});
+ const priceNumbers=new Intl.NumberFormat('en-GB',{minimumFractionDigits:2,maximumFractionDigits:8,useGrouping:true});
  const formatPrice=n=>Number.isFinite(n)?priceNumbers.format(n):'—';
  const count=n=>Number.isFinite(n)?n.toLocaleString('en-GB',{maximumFractionDigits:2,useGrouping:true}):'—';
- function snap(price,step){if(!Number.isFinite(price)||!Number.isFinite(step)||step<=0||price<=0||price>=1e7)return null;const v=Number((Math.round(price/step)*step).toFixed(2));return v>0&&v<1e7?v:null;}
+ function snap(price,step,tiers=[]){if(!Number.isFinite(price)||!Number.isFinite(step)||step<=0||price<=0||price>=1e7)return null;const valid=Array.isArray(tiers)&&tiers.length&&tiers.every(t=>Number.isFinite(t.edge)&&Number.isFinite(t.step)&&t.step>0);if(!valid){const v=Number((Math.round(price/step)*step).toFixed(8));return v>0&&v<1e7?v:null;}let best=null;for(let i=0;i<tiers.length;i++){const t=tiers[i],upper=tiers[i+1]?.edge??1e7;if(price<t.edge&&i>0&&price<tiers[i-1].edge)continue;const candidate=Number((t.edge+Math.max(0,Math.round((price-t.edge)/t.step))*t.step).toFixed(8));if(candidate>=t.edge&&candidate<upper&&candidate>0&&candidate<1e7&&(best===null||Math.abs(price-candidate)<Math.abs(price-best)))best=candidate;}return best;}
  function same(a,b){return !!a&&!!b&&a.key===b.key&&a.conId===b.conId&&a.price===b.price&&a.quantity===b.quantity&&a.role===b.role&&a.symbol===b.symbol;}
  function create(layer,adapter,onDrag){
   const nodes=new Map();let scale=null,drag=null,raised=null;
@@ -26,7 +26,7 @@ const ASJROrderHandles=(()=>{
       if(!Number.isFinite(y))return;
       e.stopPropagation();e.preventDefault();drag={row:origin,pointer:e.pointerId,start,y,price,value:origin.price};handle.setPointerCapture(e.pointerId);activity("DRAG START",origin.role+" "+formatPrice(origin.price));onDrag(true);
      };
-     handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId||drag.row.key!==node.row.key)return;const value=snap(drag.price(drag.y+e.clientY-drag.start),drag.row.step);if(value===null)return;drag.value=value;node.line.style.top=Math.max(5,Math.min(scale.floor-5,drag.y+e.clientY-drag.start))+"px";const a=adapter.previewAmount?.(drag.row,value);handle.textContent=drag.row.role+" → "+formatPrice(value)+(a?" | "+a:"")+" · proposed";};
+     handle.onpointermove=e=>{if(!drag||drag.pointer!==e.pointerId||drag.row.key!==node.row.key)return;const value=snap(drag.price(drag.y+e.clientY-drag.start),drag.row.step,drag.row.tick_rules);if(value===null)return;drag.value=value;node.line.style.top=Math.max(5,Math.min(scale.floor-5,drag.y+e.clientY-drag.start))+"px";const a=adapter.previewAmount?.(drag.row,value);handle.textContent=drag.row.role+" → "+formatPrice(value)+(a?" | "+a:"")+" · proposed";};
      handle.onpointerup=e=>{if(!drag||drag.pointer!==e.pointerId||drag.row.key!==node.row.key)return;const d=drag;cancel("end");if(same(d.row,node.row)&&node.row.editable&&d.value!==d.row.price)adapter.amendLine(d.row,d.value);};
      handle.onpointercancel=()=>cancel();handle.onlostpointercapture=()=>cancel();
      remove.onclick=()=>{activity("CLICK",node.row.role==="POSITION"?"Close position":"Cancel "+node.row.role);if(!drag&&node.row.removable)adapter.removeLine(node.row);};
@@ -56,7 +56,7 @@ const ASJROrderHandles=(()=>{
    scale=nextScale;const draft=getDraft();
    if(active&&(!scale||draft!==active.draft||!canEdit()))cancel();
    if(!draft||!scale){for(const n of nodes.values())n.line.remove();nodes.clear();return;}
-   const step=draft.symbol==="COHR"?.01:.25,multiplier={MES:5,MNQ:2,COHR:1}[draft.symbol];
+   const step=draft.tick||(draft.symbol==="COHR"?.01:.25),multiplier=draft.multiplier||{MES:5,MNQ:2,COHR:1}[draft.symbol];
    const amounts=typeof ASJRTradeAmounts!=="undefined"?ASJRTradeAmounts:null;
    for(const field of fields){
     let node=nodes.get(field);
@@ -75,7 +75,7 @@ const ASJROrderHandles=(()=>{
       if(!active||active.node!==node||active.pointer!==e.pointerId)return;
       if(getDraft()!==active.draft||!canEdit()||!scale){cancel();return;}
       const yy=Math.max(5,Math.min(scale.floor-5,e.clientY-layer.getBoundingClientRect().top-active.offset));
-      const value=snap(scale.price(yy),getDraft().symbol==="COHR"?.01:.25);
+      const value=snap(scale.price(yy),step,getDraft().tick_rules);
       if(value!==null&&value!==active.draft[field]){active.draft[field]=value;onChange();paint(scale);}
      };
      line.onpointerup=e=>finish(e,true);line.onpointercancel=e=>finish(e,false);line.onlostpointercapture=e=>finish(e,false);
