@@ -25,9 +25,10 @@ def main():
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     print("SHARED IMPORT CANDIDATE | cases=%d | failures=%d | errors=%d" %
           (result.testsRun,len(result.failures),len(result.errors)))
-    if result.wasSuccessful():
-        from .benchmark_import import main as benchmark
-        benchmark()
+    # Report the independent synthetic benchmark even when a fixture fails.
+    # Neither result can hide a failed release gate.
+    from .benchmark_import import main as benchmark
+    benchmark()
     return 0 if result.wasSuccessful() else 1
 
 if __name__=="__main__":raise SystemExit(main())
