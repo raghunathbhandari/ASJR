@@ -123,6 +123,8 @@ with sync_playwright() as p:
         for k in ['candle','vwap','footprint']:
             assert page.evaluate("""id=>{const section=document.getElementById(id+'Host').closest('.chart'),heading=section.querySelector('.chart-heading'),tools=section.querySelector('.panel-tools'),plot=document.getElementById(id+'Host');const a=heading.getBoundingClientRect(),b=tools.getBoundingClientRect(),c=plot.getBoundingClientRect();return heading.contains(tools)&&b.top>=a.top-1&&b.bottom<=a.bottom+1&&a.bottom<=c.top+1&&b.right<=section.getBoundingClientRect().right+1}""",k)
     assert_chart_headers()
+    for k in ['candle','vwap']:
+        assert page.evaluate("""id=>{const r=document.getElementById(id+'Readout'),d=r.closest('.chart-detail'),p=document.getElementById(id+'Host');const before=p.getBoundingClientRect().height,info=r.querySelector('.flow-info'),old=info.textContent;try{info.textContent='Long readout '.repeat(50);return d.getBoundingClientRect().height===22&&getComputedStyle(r).flexWrap==='nowrap'&&p.getBoundingClientRect().height===before&&r.scrollWidth>r.clientWidth}finally{info.textContent=old}}""",k)
     expect(page.locator('#quoteRows tr')).to_have_count(25)
     expect(page.locator('#quoteRows .bid-live')).to_have_count(0)
     expect(page.locator('#quoteRows .ask-live')).to_have_count(0)
