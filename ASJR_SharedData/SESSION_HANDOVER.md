@@ -500,3 +500,7 @@ User corrected order label placement to LEFT. All working order and local draft 
 
 ### V2.0.54 — direct Trade panel toggle (9 December 2026 UK)
 Moved the existing middle-panel show/hide button from the menu to the top toolbar next to Ticker. One click, dynamic Show Trade/Hide Trade text, accessible pressed state, saved visibility and Reset layout synchronization. Existing layout and chart resize mechanism retained; no broker or backend changes, no BOT restart or cooldown. Browser regression added; actual PAPER UAT pending.
+
+
+### V2.0.55 — visible secondary backfill feedback (9 December 2026 UK)
+Moved ticker action feedback above the tables. Manual Backfill immediately names the ticker and shows request progress; existing ticker API returns per-secondary recovery state (queued, active historical request, retry wait, saving, no queued gaps, missing calendar, paused/stopped/blocked). Existing 3-second dialog poll updates the selected ticker feedback. No queued gaps is not proof of complete historical coverage; no extra historical requests or pacing bypass. Existing request semantics and registry preserved. Added backend status and browser feedback fixtures. Backend release requires routine PAPER restart and 60-second handoff after CI passes. Old backend can show request acknowledgement only. No VPS action or actual backfill verification performed.
