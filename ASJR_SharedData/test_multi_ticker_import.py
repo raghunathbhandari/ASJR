@@ -134,6 +134,31 @@ class MultiTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):m.command(dict(action="primary",revision=0,symbol="MNQ",enabled=True))
             finally:db.close()
 
+    def test_backfill_status_distinguishes_worker_and_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                now=clock("2026-12-09",10)
+                o=SimpleNamespace(runtime=Path(tmp),db=db,state="CONNECTED",gap_task=None)
+                r=Registry.defaults().add_secondary(QualifiedStock("NVDA",101,"NASDAQ","0.01"))
+                m=MultiTickerImport(o,r,clock_fn=lambda:now)
+                self.assertEqual(m.backfill_status(101)["status"],"WORKER STOPPED")
+                o.gap_task=SimpleNamespace(done=lambda:False)
+                self.assertEqual(m.backfill_status(101)["status"],"WAITING FOR CALENDAR")
+                m.calendar[101]=("2026-12-09",[("2026-12-09",now-120,now+60)],m.mono())
+                m._plan(101)
+                self.assertEqual(m.backfill_status(101),dict(status="QUEUED",windows=1))
+                m.worker.recovery_key=101
+                self.assertEqual(m.backfill_status(101)["status"],"RUNNING")
+                m.worker.recovery_key=None
+                for w in m.worker.windows:m.worker.retry[w]=m.mono()+60
+                self.assertEqual(m.backfill_status(101)["status"],"RETRY WAIT")
+                m.worker.windows.clear()
+                self.assertEqual(m.backfill_status(101)["status"],"NO QUEUED GAPS")
+                m.worker.write_fault=True
+                self.assertEqual(m.backfill_status(101)["status"],"BLOCKED")
+            finally:db.close()
+
     def test_watchlist_freshness_requires_current_active_stream(self):
         with tempfile.TemporaryDirectory() as tmp:
             db=sqlite3.connect(":memory:")
