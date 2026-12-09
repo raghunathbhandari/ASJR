@@ -150,3 +150,13 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #left .candle-readout .bar-info{font-weight:500}
 #left .candle-nav{box-sizing:border-box;height:22px;min-height:22px;max-height:22px;flex:0 0 auto;flex-wrap:nowrap;align-items:center;gap:2px;padding:0 3px;white-space:nowrap}
 #left .candle-nav button{box-sizing:border-box;min-height:0;height:18px;font-size:9px;line-height:12px;padding:1px 4px;white-space:nowrap}
+
+/* Ticker manager: two distinct sections, shared theme and compact spacing. */
+#tickerDialog .ticker-section{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0 0 12px;min-width:0}
+#tickerDialog .ticker-section-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 0 8px;border-bottom:1px solid var(--border)}
+#tickerDialog .ticker-section-heading strong{font-size:13px}
+#tickerDialog .ticker-section-heading small{font-size:11px;opacity:.75;white-space:nowrap}
+#tickerDialog .ticker-section .ticker-entry:last-child{border-bottom:0}
+#tickerDialog .ticker-section .ticker-add-panel{margin-top:12px}
+#tickerDialog #secondaryTickerNote{display:block;font-size:11px;line-height:1.4;opacity:.75;margin-top:7px}
+#tickerDialog #secondaryTickerEntries .ticker-entry:has(>small:last-child){grid-template-columns:minmax(58px,1fr) minmax(100px,2fr)}
