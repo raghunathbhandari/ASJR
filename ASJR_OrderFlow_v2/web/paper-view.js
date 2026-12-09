@@ -32,14 +32,14 @@ const ASJRPaperView=(()=>{
  function risk(d,symbol,quantity=1,meta=null){const instrument=spec(symbol,meta||d);if(!d||!instrument)return null;const [step,multiplier]=instrument;if(symbol==="MES"&&quantity!==1)return null;const loss=ASJRTradeAmounts.amount(d.side,d.entry,d.sl,quantity,multiplier),reward=ASJRTradeAmounts.amount(d.side,d.entry,d.tp,quantity,multiplier);return {step,multiplier,loss,reward,rr:loss<0&&reward>0?reward/-loss:null};}
  if(typeof document==="undefined")return {match,pnl,risk,amount:ASJRTradeAmounts};
  function init(getMarket,getDraft,getStale,log,onChange){
-  const by=id=>document.getElementById(id),fmt=n=>ASJRChartCore.formatPrice(n,getMarket()?.data_mode==='candles'),count=ASJRChartCore.formatNumber;let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false;
+  const by=id=>document.getElementById(id),fmt=n=>ASJRChartCore.formatPrice(n,getMarket()?.data_mode==='candles'),count=ASJRChartCore.formatNumber;let state=null,requestSymbol=null,lastStatus=null,lastEpoch=-1,lastRevision=-1,minEpoch=-1,busy=false,capability=false,uncertain=false,received=0,dragging=false,settingsBusy=false,historyBusy=false,pendingPreview=null;
   const text=(id,v)=>{const e=by(id);if(e.textContent!==v)e.textContent=v;};
   let audio=null;
   function prepareSound(){try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;if(!audio)audio=new A();if(audio.state==="suspended")audio.resume().catch(()=>{});}catch{}}
   function beep(ok){try{if(!audio||audio.state!=="running")return;const o=audio.createOscillator(),g=audio.createGain(),n=audio.currentTime;o.frequency.value=ok?880:440;g.gain.setValueAtTime(.08,n);g.gain.exponentialRampToValueAtTime(.001,n+.16);o.connect(g);g.connect(audio.destination);o.start(n);o.stop(n+.17);}catch{}}
   function ticketLog(kind,detail){const el=by("ticketOrderLog");if(!el)return;el.querySelector(".ticket-log-empty")?.remove();const row=document.createElement("p");row.dataset.result=kind;row.textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London"})+" | "+detail;el.prepend(row);while(el.children.length>30)el.lastElementChild.remove();}
   function openLogBlocked(reason){ticketLog("blocked",reason);log("PAPER BLOCKED",reason);}
-  function invalidate(resetEpoch=false){state=null;requestSymbol=null;received=0;lastRevision=-1;if(resetEpoch){lastEpoch=-1;minEpoch=-1;}paint();}
+  function invalidate(resetEpoch=false){pendingPreview=null;state=null;requestSymbol=null;received=0;lastRevision=-1;if(resetEpoch){lastEpoch=-1;minEpoch=-1;}paint();}
   function paint(){
    const market=getMarket(),draft=getDraft(),valid=match(market,state),p=valid?pnl(market,state):null;
    const selected=valid?(state.orders||[]).filter(o=>o.conId===state.conId&&o.status!=="PendingCancel"):[],position=valid?state.position:null;
@@ -66,6 +66,7 @@ const ASJRPaperView=(()=>{
    if(!m.state||!Number.isFinite(m.age)||m.age<0||m.age>10){state=null;received=0;}
    else if(m.revision>=lastRevision){
     lastRevision=m.revision;state=m.state;received=Date.now()-m.age*1000;requestSymbol=m.symbol;
+    if(pendingPreview&&!state.pending)pendingPreview=null;
     const summary=[state.connected,state.contract,state.uncertain,state.pending,state.orders?.length,state.position?.quantity].join("/");
     if(summary!==lastStatus){lastStatus=summary;log("BROKER STATE",state.connected?"Paper state updated · "+(state.contract||m.symbol):"Paper connection unavailable");}
    }
@@ -79,6 +80,8 @@ const ASJRPaperView=(()=>{
    prepareSound();
    if(!available()||state!==broker||getMarket()?.symbol!==market.symbol)return false;
    const request={...payload,symbol:market.symbol,conId:broker.conId,confirmed:true,request_id:crypto.randomUUID()};
+   const submittedDraft=request.action==="open"?getDraft():null;
+   if(submittedDraft)submittedDraft.submitting=true;
    busy=true;by("okDraft").disabled=true;by("cancelDraft").disabled=true;for(const k of ["entry","sl","tp","buyDraft","sellDraft","limitDraft","marketDraft"])by(k).disabled=true;paint();onChange?.();
    const started=performance.now(),elapsed=()=>Math.round(performance.now()-started)+" ms";
    const summary=request.action==="open"?request.side+" "+count(request.quantity)+" "+request.symbol+" "+request.kind+" ENTRY "+fmt(request.entry)+" TP "+fmt(request.tp)+" SL "+fmt(request.sl):request.action+" "+request.symbol+(request.order_id!=null?" order "+request.order_id:"")+(request.price!=null?" "+fmt(request.expected_price)+" → "+fmt(request.price):"")+(request.expected_quantity!=null?" qty "+count(request.expected_quantity):"");log("API POST",summary+" | "+request.request_id);
@@ -90,12 +93,19 @@ const ASJRPaperView=(()=>{
     const d=await r.json();log("API RESPONSE","HTTP "+r.status+" · "+(d.outcome||"No confirmed outcome")+" · "+elapsed());ticketLog(r.ok?"pending":"blocked","HTTP "+r.status+" | "+(d.outcome||d.detail||"No confirmed outcome")+" | "+elapsed()+" | "+request.request_id);
     if(r.status===409&&d.not_sent===true){message(d.detail||"Order not sent; adjust and confirm again.");ticketLog("blocked","NOT SENT — "+(d.detail||"Preflight rejected"));return false;}
     if(!r.ok||!["acknowledged","pending"].includes(d.outcome))throw Error("No confirmed response");
-    if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();const result=d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged — not a fill confirmation";message(result);ticketLog(d.outcome==="pending"?"pending":"ack",result+" | "+request.request_id);beep(d.outcome==="acknowledged");return true;
+    if(Number.isInteger(d.account_epoch))minEpoch=Math.max(minEpoch,d.account_epoch);state=d.state||null;received=Date.now();pendingPreview=d.outcome==="pending"&&submittedDraft?{...submittedDraft,submitting:true}:null;const result=d.outcome==="pending"?"Pending broker acknowledgement — do not resend":"Broker request acknowledged — not a fill confirmation";message(result);ticketLog(d.outcome==="pending"?"pending":"ack",result+" | "+request.request_id);beep(d.outcome==="acknowledged");return true;
    }catch(e){
-    uncertain=true;state=null;received=0;
+    uncertain=true;pendingPreview=null;state=null;received=0;
     message("Result not confirmed. Inspect IBKR and reconcile; no automatic resend. Further V2 actions locked for this page.");ticketLog("uncertain","UNCERTAIN — inspect IBKR | "+elapsed()+" | "+request.request_id);beep(false);
     return false;
-   }finally{busy=false;paint();onChange?.();}
+   }finally{if(submittedDraft)submittedDraft.submitting=false;busy=false;paint();onChange?.();}
+  }
+  function pendingDraft(){
+   const m=getMarket();
+   // Only a submitted, unresolved draft preview; never represent it as a fill.
+   if(!pendingPreview||uncertain||!state?.pending||Date.now()-received>12000||
+      pendingPreview.symbol!==m?.symbol||pendingPreview.contract!==m?.contract||lines().length)return null;
+   return pendingPreview;
   }
   function submit(d){
    if(!d||!canOpen()||d.symbol!==getMarket()?.symbol||d.contract!==getMarket()?.contract)return Promise.resolve(false);
@@ -127,7 +137,7 @@ const ASJRPaperView=(()=>{
   function update(){const symbol=getMarket()?.symbol;if(requestSymbol&&symbol!==requestSymbol)invalidate();paint();}
   document.addEventListener("visibilitychange",()=>{if(document.hidden)invalidate();});
   window.addEventListener("pagehide",()=>invalidate());
-  return {update,invalidate,acceptAccount,submit,canOpen,draftMeta,openBlockReason,openLogBlocked,lines,previewAmount,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
+  return {update,invalidate,acceptAccount,submit,pendingDraft,canOpen,draftMeta,openBlockReason,openLogBlocked,lines,previewAmount,amendLine,removeLine,setDragging,setHistoryBusy(v){historyBusy=!!v;paint();onChange?.();},get busy(){return busy||dragging||settingsBusy||historyBusy;}};
  }
  return {init,match,pnl,risk,amount:ASJRTradeAmounts};
 })();
