@@ -44,7 +44,7 @@ class PaperMarket:
         rid=route_rule_id(d,route)
         increments=await asyncio.wait_for(ib.reqMarketRuleAsync(rid),8)
         rules=ExecutionRules.from_broker(d,symbol=symbol,con_id=cid,route=route,rule_id=rid,
-            increments=increments or (),primary_exchange=meta.primary_exchange if meta else getattr(contract,"primaryExchange",None))
+            increments=increments or (),primary_exchange=meta.primary_exchange if meta else (getattr(contract,"primaryExchange",None) or getattr(d.contract,"primaryExchange",None)))
         self._bind(ib)
         if len(self.cache)>=24:self.cache.clear()
         self.cache[key]=(self.clock(),rules)
@@ -105,7 +105,7 @@ class PaperMarket:
             equity=float(state.equityWithLoanAfter)
         except (AttributeError,ValueError,TypeError) as exc:
             raise ValueError("Broker margin estimate unavailable") from exc
-        if not all(math.isfinite(v) and abs(v)<1e100 for v in (margin,equity)) or margin<0 or equity<margin:
+        if getattr(state,"status","") in ("Inactive","Cancelled","ApiCancelled") or not all(math.isfinite(v) and abs(v)<1e100 for v in (margin,equity)) or margin<0 or equity<margin:
             raise ValueError("Insufficient or unverified broker margin")
 
     def clear(self):
