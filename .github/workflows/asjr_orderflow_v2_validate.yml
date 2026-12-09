@@ -1,7 +1,11 @@
 name: ASJR OrderFlow V2 offline validation
-# Automatic runs paused at operator request during UI development.
+# Normal code pushes remain manual-only; explicitly changing this workflow can request a one-off regression run.
 on:
   workflow_dispatch:
+  push:
+    branches: [develop/orderflow-v2]
+    paths:
+      - '.github/workflows/asjr_orderflow_v2_validate.yml'
 permissions:
   contents: read
 concurrency:
