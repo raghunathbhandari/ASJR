@@ -462,6 +462,7 @@ with sync_playwright() as p:
     expect(page.locator('#instrument')).to_contain_text('COHR')
     expect(page.locator('.watch-row[data-symbol="COHR"]')).to_have_attribute('aria-current','true')
     assert page.evaluate("window.selectedRequests.join(',')==='AMD,COHR'")
+    expect(page.locator('#actionFeedbackText')).to_have_text('COHR · Selection confirmed by server')
     assert page.evaluate("['candle','vwap','footprint'].every(id=>panelState(id)?.symbol==='COHR')")
     # A disabled symbol with no chart snapshot must never trap navigation.
     page.evaluate("""()=>{
@@ -552,8 +553,12 @@ with sync_playwright() as p:
     expect(page.locator('#okDraft')).to_be_disabled()
     expect(page.locator('#draftOrderLayer [data-field=entry] button')).to_contain_text('PENDING')
     assert page.evaluate("window.fixtureSocket===window.mockSocket&&window.chartChanges.length===0"),page.evaluate('window.chartChanges')
+    expect(page.locator('#actionFeedbackText')).to_contain_text('Sending to broker')
     page.evaluate("window.resolveFixtureOrder()")
     expect(page.locator('#paperActionStatus')).to_contain_text('Broker request acknowledged')
+    expect(page.locator('#actionFeedbackText')).to_contain_text('Broker request acknowledged — not a fill confirmation')
+    page.click('#dismissActionFeedback')
+    expect(page.locator('#actionFeedback')).to_be_hidden()
     expect(page.locator('#draftOrderLayer .draft-order-line')).to_have_count(0)
     expect(page.locator('#workingOrderLayer .working-order-line')).to_have_count(3)
     assert page.evaluate("""()=>[...document.querySelectorAll('#workingOrderLayer .working-order-line')].every(line=>{
