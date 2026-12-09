@@ -219,7 +219,7 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
         async with runtime_lock:
             checks=await runtime_checks(request.app.state.collector,request.app.state.visual,
                 request.app.state.collector_task,events,chart_health,demo)
-            if shared_read_only:
+            if shared_read_only or shared_paper:
                 from ASJR_SharedData.health import row as import_row
                 check=import_row(Path(runtime))
                 if check is not None:checks.append(check)
