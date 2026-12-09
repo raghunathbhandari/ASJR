@@ -441,7 +441,9 @@ with sync_playwright() as p:
       window.mockPacket.data.enabled={MES:true,COHR:true,AMD:false};
       window.mockPacket.data.watch_rows=window.mockPacket.data.watch_rows.map(r=>r.symbol==='AMD'?{...r,enabled:false,status:'DISABLED'}:r);
       window.fixtureNavigation={watchlist:['MES','COHR','AMD'],enabled:{MES:true,COHR:true,AMD:false},selected:'AMD',watch_rows:window.mockPacket.data.watch_rows};
+      window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:5,base_revision:1,revision:2,set:{enabled:window.mockPacket.data.enabled,watch_rows:window.mockPacket.data.watch_rows},remove:[]})});
     }""")
+    expect(page.locator('#ticker option[value=AMD]')).to_have_text('AMD (disabled)')
     page.select_option('#ticker','AMD')
     expect(page.locator('#status')).to_contain_text('DISABLED')
     expect(page.locator('#ticker')).to_be_enabled()
