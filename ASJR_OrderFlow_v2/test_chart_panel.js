@@ -7,8 +7,11 @@ for(const [x,y,z] of [[[],[a],"reset"],[[a],[a],"none"],[[a],[{...a,close:3}],"t
 console.log("PASS 6 series update cases");
 
 const core=global.ASJRChartCore,palette=core.paletteFor("dark","monk"),scope={reference_levels:{pdh:102,pdl:99}};
-const mainOn=panel.referencePresentation(scope,palette,{showReferenceLines:false,labelsVisible:true},true);
-const mainOff=panel.referencePresentation(scope,palette,{showReferenceLines:false,labelsVisible:false},true);
+const mainOn=panel.referencePresentation(scope,palette,{showReferenceLines:true,labelsVisible:true});
+const mainOff=panel.referencePresentation(scope,palette,{showReferenceLines:true,labelsVisible:false});
+const linesOff=panel.referencePresentation(scope,palette,{showReferenceLines:false,labelsVisible:true});
+assert.equal(linesOff.lines.length,0);assert.equal(linesOff.labels.length,0);
+assert.equal(panel.referenceAxisOptions(linesOff,palette,true).length,0);
 assert.equal(mainOn.lines.length,2);assert.deepEqual(mainOff.lines,mainOn.lines);assert.equal(mainOff.labels.length,0);
 assert.equal(panel.referencePresentation(scope,palette,{showReferenceLines:false},false).lines.length,0);
 const strokes=[],ctx={save(){},restore(){},setLineDash(){},beginPath(){},moveTo(x,y){strokes.push([x,y]);},lineTo(x,y){strokes.push([x,y]);},stroke(){}};

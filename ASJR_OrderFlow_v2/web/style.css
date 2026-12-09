@@ -103,4 +103,4 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 
 .ref-check{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:10px;cursor:pointer;color:var(--text)}.ref-check input{width:14px;height:14px;margin:0;accent-color:var(--pos)}
 
-#mainLabelsToggle{white-space:nowrap}#mainLabelsToggle[aria-pressed=false]{opacity:.75}#mainMenu:not([open])>nav{display:none!important}
+#mainMenu:not([open])>nav{display:none!important}
