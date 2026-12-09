@@ -51,7 +51,7 @@ def require_browser_json(request, https_host):
     if not request.headers.get("content-type","").startswith("application/json"):
         raise HTTPException(415,"JSON required")
 
-def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_only=False):
+def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_only=False, shared_paper=False):
     https_host=mobile_host(runtime,demo)
     events=ActivityEvents()
     chart_health=dict(status="NOT CHECKED",last_success=None,requests=0,errors=0,latency_ms=None)
@@ -59,7 +59,7 @@ def make_app(watchlist, runtime, demo, *, collector_factory=None, shared_read_on
     runtime_lock=asyncio.Lock()
     resolve_lock=asyncio.Lock()
     runtime_resolve_lock=asyncio.Lock()
-    manual_candles=ManualCandles(runtime,disabled=demo or shared_read_only)
+    manual_candles=ManualCandles(runtime,disabled=demo or shared_read_only or shared_paper)
     @asynccontextmanager
     async def lifespan(app):
         # ib_insync 0.9.86 uses the event-loop policy to obtain its loop.
@@ -371,6 +371,7 @@ if __name__=="__main__":
             shared=select(runtime)
             if shared:
                 from ASJR_SharedData.collector import Collector as SharedCollector
-                app=make_app(watchlist,runtime,False,collector_factory=SharedCollector,shared_read_only=True)
+                paper=(runtime/"enable_mckv2_paper_execution").is_file()
+                app=make_app(watchlist,runtime,False,collector_factory=SharedCollector,shared_read_only=not paper,shared_paper=paper)
             else:app=make_app(watchlist,runtime,False)
             uvicorn.run(app,host="127.0.0.1",port=args.port,workers=1,loop="asyncio")
