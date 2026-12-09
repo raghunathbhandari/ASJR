@@ -109,3 +109,35 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 
 /* Candidate middle panel: watchlist/trading tabs share the existing footprint. */
 .middle-tabs{display:flex;position:sticky;top:0;z-index:2;background:var(--panel);gap:3px;padding:4px;border-bottom:1px solid var(--border)}.middle-tabs button{flex:1;min-width:0;padding:5px 2px;font-size:11px}.middle-tabs [aria-selected=true]{border-color:var(--pos);color:var(--pos)}#middleWatch[hidden],#middleTrade[hidden]{display:none!important}.watch-group{padding:8px 5px 4px;font-size:10px;opacity:.9;font-weight:600}.watch-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 4px;width:100%;text-align:left;padding:5px;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;font-variant-numeric:tabular-nums}.watch-row[aria-current=true]{border-left:2px solid var(--pos);background:var(--panel)}.watch-row small{grid-column:1/-1;font-size:9px;overflow-wrap:anywhere}.watch-note{display:block;padding:6px;font-size:9px}.multi-ticker-row{display:flex;gap:5px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border);padding:6px 0}.multi-ticker-row strong{min-width:50px;flex:1}.multi-ticker-row small{font-size:10px}.multi-ticker-row button{padding:4px}.multi-ticker-heading{font-size:11px;margin-top:8px;color:var(--text);font-weight:600}
+
+/* PAPER feedback: lightweight responsive ticker manager */
+#tickerDialog{width:min(560px,calc(100vw - 24px));max-height:85dvh;padding:0;border-radius:12px;box-shadow:0 16px 48px #0005;box-sizing:border-box}
+#tickerForm{margin:0;min-width:0}
+#tickerDialog .ticker-dialog-heading{position:sticky;top:0;z-index:2;margin:0;padding:16px 18px;border-bottom:1px solid var(--border);background:var(--panel);align-items:center}
+#tickerTitle{display:block;font-size:17px;letter-spacing:.1px}
+#tickerDialog .ticker-dialog-heading small{display:block;font-size:11px;margin-top:3px;opacity:.7}
+#tickerDialog .ticker-close{font-size:20px;line-height:1;padding:5px 9px;min-width:32px}
+#tickerDialog .ticker-body{padding:12px 18px 16px}
+#tickerDialog .multi-ticker-heading{font-size:11px;text-transform:uppercase;letter-spacing:.6px;font-weight:600;opacity:.75;margin:12px 0 6px}
+#tickerDialog .ticker-entry{display:grid;grid-template-columns:minmax(58px,1fr) minmax(66px,1fr) auto;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}
+#tickerDialog .ticker-entry strong{font-size:14px;overflow-wrap:anywhere}
+#tickerDialog .ticker-status{font-size:11px;overflow-wrap:anywhere;opacity:.85}
+#tickerDialog .ticker-status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;opacity:.7}
+#tickerDialog .ticker-status[data-state=live]{color:var(--pos);opacity:1}
+#tickerDialog .ticker-status[data-state=off]{opacity:.55}
+#tickerDialog .ticker-row-actions{display:flex;justify-content:flex-end;align-items:center;gap:4px;flex-wrap:wrap}
+#tickerDialog button{min-height:30px;border-radius:6px;white-space:nowrap}
+#tickerDialog .ticker-row-actions button{font-size:11px;padding:5px 8px}
+#tickerDialog .ticker-remove{color:var(--neg)}
+#tickerDialog .ticker-add-panel{margin-top:18px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--bg)}
+#tickerDialog .ticker-add-title{font-weight:600;font-size:12px;margin:0 0 8px}
+#tickerDialog .ticker-add-controls{display:flex;gap:8px;align-items:stretch}
+#tickerDialog .ticker-add-controls input{flex:1;min-width:0;width:auto;border-radius:6px;font-size:13px;padding:9px;box-sizing:border-box;text-transform:uppercase}
+#tickerDialog #saveTicker{padding:7px 12px;border-color:var(--pos);color:var(--pos);font-weight:600}
+#tickerDialog .future-check{font-size:11px;margin-top:9px}
+#tickerDialog .future-check[hidden]{display:none!important}
+#tickerDialog #tickerScope{display:block;margin-top:12px;font-size:11px;line-height:1.45;opacity:.75}
+#tickerDialog #tickerMessage{font-size:12px;margin:8px 0 0;overflow-wrap:anywhere}
+#tickerDialog #tickerMessage:empty{display:none}
+#tickerDialog .ticker-empty{font-size:12px;opacity:.7;padding:8px 0;margin:0}
+@media(max-width:480px){#tickerDialog .ticker-body{padding:10px 12px 14px}#tickerDialog .ticker-dialog-heading{padding:12px}#tickerDialog .ticker-entry{grid-template-columns:minmax(56px,1fr) minmax(60px,1fr);gap:6px}#tickerDialog .ticker-row-actions{grid-column:1/-1;justify-content:flex-start}#tickerDialog .ticker-row-actions button{min-height:32px}}
