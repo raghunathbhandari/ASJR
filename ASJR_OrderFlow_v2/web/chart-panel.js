@@ -33,7 +33,9 @@ function seriesChange(before,after){
 }
 // Each chart has independent controls; Lines OFF hides all reference annotations.
 function referencePresentation(scope,palette,settings={}){
- const lines=settings.showReferenceLines!==false?core.referenceLabels(scope,palette):[];
+ const daily=settings.showReferenceLines!==false?core.referenceLabels(scope,palette):[];
+ const weekly=settings.showWeeklyLines===true?core.weeklyLabels(scope,palette):[];
+ const lines=daily.concat(weekly);
  return {lines,labels:settings.labelsVisible===false?[]:lines};
 }
 function referenceAxisOptions(presentation,palette,overlayLines){
@@ -105,7 +107,7 @@ function create(host,overlay,options={}){
  let palette=core.paletteFor("dark","monk"),theme="dark",scheme="monk",chartMode=options.mode||"normal",renkoBrick=2,latest=null,displayBars=[],lastOHLC=[],vwapKey="",identity="",refKey="",priceLines=[],markLine=null,frame=0,picked=null,labelsVisible=true,draft=null,transportStale=true,lastSettings={},brokerLines=[];
  const legend={row:"",mode:"",delta:"",bubbles:""};
  const showProfile=options.showProfile!==false,showDeltaStrip=options.showDeltaStrip!==false;
- const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:showDeltaStrip ? .18 : .08}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:(t,type)=>{if(!num(t))return null;const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;if(!num(source))return "";const date=new Date(source*1000);return type<=2?date.toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):date.toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});}},localization:{priceFormatter:money,timeFormatter:t=>{const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;return num(source)?new Date(source*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—";}}});
+ const chart=L.createChart(host,{autoSize:true,layout:{background:{color:palette.bg},textColor:palette.text},grid:{vertLines:{visible:false},horzLines:{visible:false}},rightPriceScale:{borderColor:palette.border,scaleMargins:{top:.08,bottom:showDeltaStrip ? .18 : .08}},timeScale:{timeVisible:true,secondsVisible:false,barSpacing:chartMode==="footprint"?146:18,borderColor:palette.border,tickMarkFormatter:(t,type)=>{if(!num(t))return null;const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;if(!num(source))return "";const period=latest?.timeframe>=1440?displayBars.find(b=>b.time===t)?.period_key:null;if(period)return period.slice(5);const date=new Date(source*1000);return type<=2?date.toLocaleDateString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short"}):date.toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit"});}},localization:{priceFormatter:money,timeFormatter:t=>{const source=chartMode==="renko"?displayBars.find(b=>b.time===t)?.sourceTime:t;const period=latest?.timeframe>=1440?displayBars.find(b=>b.time===t)?.period_key:null;return period|| (num(source)?new Date(source*1000).toLocaleString("en-GB",{timeZone:"Europe/London"}):"—");}}});
  const series=chart.addSeries(L.CandlestickSeries,{upColor:"rgba(0,0,0,0)",downColor:"rgba(0,0,0,0)",wickVisible:false,borderVisible:false,lastValueVisible:false,priceLineVisible:false,autoscaleInfoProvider:original=>{const info=original(),mark=latest?.bars?.at(-1)?.close;if(!info?.priceRange)return info;const prices=[mark,...(draft?[draft.entry,draft.tp,draft.sl]:[])].filter(num);if(!prices.length)return info;return {...info,priceRange:{minValue:Math.min(info.priceRange.minValue,...prices),maxValue:Math.max(info.priceRange.maxValue,...prices)}};}});
  const vw=options.vwap?chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:2,priceLineVisible:false,lastValueVisible:false}):null;
  const bandKeys=["upper1","lower1","upper2","lower2"],bands=vw?bandKeys.map((k,i)=>chart.addSeries(L.LineSeries,{color:palette.vwap,lineWidth:1,lineStyle:i<2?2:1,priceLineVisible:false,lastValueVisible:false,visible:false})):[];let bandDataKey="";
@@ -115,7 +117,7 @@ function create(host,overlay,options={}){
  function setAnalysis(settings){lastSettings={...lastSettings,analysis:settings};const margin=options.cvdPanel&&settings.cvd&&chartMode!=="renko" ? .30 : showDeltaStrip ? .18 : .08;if(margin!==analysisMargin){chart.priceScale("right").applyOptions({scaleMargins:{top:.08,bottom:margin}});analysisMargin=margin;}schedule();}
  function setReferenceVisibility(settings){
   lastSettings={...lastSettings,...settings};labelsVisible=lastSettings.labelsVisible!==false;
-  if(lastSettings.showReferenceLines===false||(options.overlayReferenceLines&&!labelsVisible)){
+  if((lastSettings.showReferenceLines===false&&!lastSettings.showWeeklyLines)||(options.overlayReferenceLines&&!labelsVisible)){
    for(const l of priceLines)series.removePriceLine(l);priceLines=[];refKey="";
   }
   schedule();
@@ -123,8 +125,8 @@ function create(host,overlay,options={}){
  function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  let linked=false;
- function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
- chart.subscribeCrosshairMove(p=>{if(!draft&&!linked){select(p.point?p.time:null);options.onCrosshair?.(p.point&&chartMode!=='renko'?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
+ function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||latest?.timeframe>=1440||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
+ chart.subscribeCrosshairMove(p=>{if(!draft&&!linked){select(p.point?p.time:null);options.onCrosshair?.(p.point&&chartMode!=='renko'&&latest?.timeframe<1440?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
  chart.subscribeClick(p=>{if(!draft)select(p.time);});
  chart.timeScale().subscribeVisibleLogicalRangeChange(schedule);
  // Only an actual navigation gesture may request older data, never an initial fit or resize.
@@ -168,14 +170,14 @@ function create(host,overlay,options={}){
   if(document.hidden)return;const w=host.clientWidth,h=host.clientHeight,dpr=Math.min(2,globalThis.devicePixelRatio||1);if(!w||!h)return;
   if(overlay.width!==Math.round(w*dpr)||overlay.height!==Math.round(h*dpr)){overlay.width=Math.round(w*dpr);overlay.height=Math.round(h*dpr);}
   const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);if(!latest)return;
-  const a=lastSettings.analysis||{},cvdVisible=options.cvdPanel&&a.cvd===true&&chartMode!=="renko";
-  const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=bottom-(cvdVisible?Math.min(64,Math.max(34,Math.floor(bottom*.25))):chartMode!=="renko"&&showDeltaStrip?28:0);if(right<60||floor<40)return;
+  const a=latest.timeframe>=1440?{}:lastSettings.analysis||{},cvdVisible=options.cvdPanel&&a.cvd===true&&chartMode!=="renko";
+  const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=bottom-(cvdVisible?Math.min(64,Math.max(34,Math.floor(bottom*.25))):chartMode!=="renko"&&showDeltaStrip&&latest.timeframe<1440?28:0);if(right<60||floor<40)return;
   ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+latest.timeframe+"m",right/2,floor/2,right*.78);ctx.restore();
   legend.row=legend.mode=legend.delta=legend.bubbles="";
   const range=chart.timeScale().getVisibleLogicalRange();
   const ix=range?Math.max(0,Math.min(displayBars.length-1,Math.floor(range.to))):displayBars.length-1;
   const atRight=ix>=displayBars.length-1;
-  const viewBar=displayBars[ix],scope=core.sessionScope(latest,atRight?null:(viewBar?.sourceTime??viewBar?.time));
+  const viewBar=displayBars[ix],scope=core.sessionScope(latest,atRight?null:(viewBar?.period_day??viewBar?.sourceTime??viewBar?.time));
   const historical=scope.reference_target_day!==latest.reference_target_day;
   const presentation=referencePresentation(scope,palette,lastSettings);
   const extra=options.overlayReferenceLines&&(a.tickVP||a.splitVP||a.nodes)&&scope.reference_target_day?core.analysis.profiles(latest,scope.reference_target_day):null;
@@ -194,6 +196,8 @@ function create(host,overlay,options={}){
   const axisOptions=referenceAxisOptions(presentation,palette,options.overlayReferenceLines===true),rk=JSON.stringify(axisOptions);
   if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=axisOptions.map(r=>series.createPriceLine(r));refKey=rk;}
   if(latest.session_levels)legend.mode="Levels "+scope.reference_target_day+(historical?" · historical session summary (not replay)":" · live session")+(scope.session_summary?"":" · unavailable")+(scope.reference_provisional?.length?" · * provisional":"");
+  if(lastSettings.showWeeklyLines)legend.mode+=" · Weekly "+(core.weeklyLabels(scope,palette).length?"OHLCV ~ / * provisional":"unavailable")+" · historical week summary, not replay";
+  if(latest.timeframe>=1440)legend.mode+=" · available minute OHLCV; partial coverage; no period footprint";
  const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode=[legend.mode,"Completed source closes only"].filter(Boolean).join(" · ");legend.delta=showDeltaStrip?"No per-brick delta":"";}return;}
  const y0=series.priceToCoordinate(mark),y1=series.priceToCoordinate(mark+base/100);
@@ -207,9 +211,9 @@ function create(host,overlay,options={}){
  const half=Math.min(73,Math.max(0,spacing/2-2));
  legend.row=chartMode==="footprint"?"Sell | OHLC | Buy | Δ · row $"+(step/100).toFixed(2)+(group>1?" (grouped)":"")+" · inferred":chartMode==="renko"?"Renko · "+money(renkoBrick)+" points · completed "+latest.timeframe+"m closes":chartMode==="balloon"?"Balloon · captured large trades":chartMode==="line"?"Line · real bar closes":"Normal · real OHLC candles";
  legend.mode=[legend.mode,chartMode==="footprint"?"Grey dot = unknown side · outline = bar POC":chartMode==="renko"?"Synthetic bricks · 2-brick reversal · real market levels":chartMode==="balloon"?"Circle size = trade size · colour = inferred side":"Gold dot = restored historical OHLC"].filter(Boolean).join(" · ");
- legend.delta=!showDeltaStrip?"":chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
+ legend.delta=!showDeltaStrip||latest.timeframe>=1440?"":chartMode==="renko"?"No per-brick delta · actual market price shown":"Bottom: captured bar delta";
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
- if(showProfile){
+ if(showProfile&&latest.timeframe<1440){
   if(extra&&(a.tickVP||a.splitVP))paintAnalysisProfiles(ctx,series,extra,right,floor,palette,!!a.splitVP);
   else if(!historical)core.profiles.profiles(ctx,series,latest,right,floor,palette);
  }
@@ -292,7 +296,7 @@ function create(host,overlay,options={}){
  }
  ctx.restore();
  // Real time-bar delta only on the main chart. Renko does not allocate inferred volume to synthetic bricks.
- if(showDeltaStrip&&chartMode!=="renko"){
+ if(showDeltaStrip&&chartMode!=="renko"&&latest.timeframe<1440){
  ctx.fillStyle=palette.strip;ctx.fillRect(0,floor,right,bottom-floor);
  for(const b of bars){const x=chart.timeScale().timeToCoordinate(b.time);if(x==null||x<0||x>edge)continue;
   const has=(b.footprint||[]).length>0;

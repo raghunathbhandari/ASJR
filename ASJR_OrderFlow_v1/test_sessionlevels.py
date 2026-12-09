@@ -25,3 +25,24 @@ class LevelsTest(unittest.TestCase):
         rows={clock("2026-12-07",10):(110,90,20)}
         r=make_sets(rows,["2026-12-09"],"2026-12-09",clock("2026-12-09",8),True)
         self.assertNotIn("pdh",r["2026-12-09"]["levels"])
+
+class WeeklyTest(unittest.TestCase):
+    def test_weekly_scope_and_missing_prior(self):
+        from sessionlevels import weekly_sets,week_key
+        now=clock("2026-12-09",10)
+        rows={clock("2026-12-04",10):(110,90,20),clock("2026-12-07",10):(105,95,5),clock("2026-12-09",9,30):(108,98,3),clock("2026-12-10",10):(999,1,10)}
+        r=weekly_sets(rows,["2026-12-04","2026-12-07","2026-12-09"],"2026-12-09",now,False)
+        self.assertEqual(week_key("2026-12-09"),"2026-12-07")
+        self.assertEqual(r["2026-12-07"]["current"]["levels"]["high"],108)
+        self.assertEqual(r["2026-12-07"]["previous"]["levels"]["low"],90)
+        self.assertTrue(r["2026-12-07"]["current"]["provisional"])
+        self.assertEqual(r["2026-11-30"]["previous"]["levels"],{})
+    def test_period_aggregation(self):
+        from sessionlevels import period_candles
+        r={clock("2026-12-06",18):(100,105,99,104,2),clock("2026-12-07",10):(104,108,103,106,3),clock("2026-12-07",18):(106,110,105,109,4)}
+        d=period_candles(r,"2026-12-08",True)
+        self.assertEqual([b["period_key"] for b in d],["2026-12-07","2026-12-08"])
+        self.assertEqual(d[0]["volume"],5)
+        w=period_candles(r,"2026-12-08",True,True)
+        self.assertEqual((w[0]["open"],w[0]["high"],w[0]["low"],w[0]["close"],w[0]["volume"]),(100,110,99,109,9))
+        self.assertEqual(w[0]["footprint"],[])

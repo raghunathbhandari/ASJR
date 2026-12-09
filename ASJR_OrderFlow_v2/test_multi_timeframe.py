@@ -12,6 +12,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(requested_frames({}), (5,))
         self.assertEqual(requested_frames({'minutes':'15'}),(15,))
         self.assertEqual(requested_frames({'frames':'5,15,60'}),(5,15,60))
+        self.assertEqual(requested_frames({'frames':'5,1440,10080'}),(5,1440,10080))
         for p in ({'frames':'5,5'},{'frames':'5,15,60,240'},{'frames':'2'},
                   {'frames':''},{'frames':'5','minutes':'5'}):
             with self.subTest(p=p), self.assertRaises(ValueError):

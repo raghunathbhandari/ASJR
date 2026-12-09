@@ -417,8 +417,9 @@ class Collector:
         cache=getattr(self,"_v2_aggregate_cache",None)
         if cache is None:
             cache=self._v2_aggregate_cache=FlowSnapshotCache()
+        long_frame=minutes in (1440,10080)
         with cache.activate(self.flow(s)):
-            state=self.snapshot(s,minutes)
+            state=self.snapshot(s,240 if long_frame else minutes)
         if not self.demo and (self.futures.get(s,False) or self.gapfill):
             levels=getattr(self,"_v2_session_levels",None)
             if levels is None:levels=self._v2_session_levels=SessionLevels(self.db)
@@ -427,6 +428,14 @@ class Collector:
             schedules=self.future_fill.schedules.get(key,(0,[]))[1] if future else None
             asof=None if self.enabled.get(s,False) else self.saved_asof(s,self.flow(s))
             state.update(levels.snapshot(s,key,future,self.flow(s),asof,schedules))
+            if long_frame:
+                state["bars"]=levels.long_bars(s,key,future,self.flow(s),minutes,asof)
+        elif long_frame:
+            # Demo/unavailable historical source must not pretend intraday candles are daily.
+            state["bars"]=[]
+        if long_frame:
+            state.update(bubbles=[],vwap_points=[],period_provenance="Session-aligned available 1m OHLCV; partial coverage; no period footprint",
+                         vwap_provenance="Unavailable for daily/weekly candles")
         return state
 
     def clear_v2_cache(self):

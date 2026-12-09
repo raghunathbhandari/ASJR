@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 
 LOG = logging.getLogger('orderflow.v2')
 ROOT = Path(__file__).resolve().parent
-TIMEFRAMES = (1, 5, 15, 60, 240)
+TIMEFRAMES = (1, 5, 15, 60, 240, 1440, 10080)
 RELEASE_VERSION = (ROOT/'RELEASE_VERSION').read_text(encoding='ascii').strip()
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', RELEASE_VERSION):
     raise ValueError('Invalid V2 release version')

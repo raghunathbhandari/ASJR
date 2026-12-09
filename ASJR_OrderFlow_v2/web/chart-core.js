@@ -140,6 +140,7 @@ const ASJRLabels=(()=>{
   return a;
  }
  function remaining(s,tf,now){
+  if(s.timeframe>=1440)return null;
   const b=s.bars?.at(-1);
   if(!b||!["RECEIVING","WAITING / STALE","DEMO"].includes(s.status)||!Number.isFinite(s.age)||s.age>30||!s.last_ts)return null;
   const start=Math.floor(now/tf)*tf;
@@ -343,9 +344,14 @@ const analysis=(()=>{
   for(const k of ["pdh","pdl","ovh","ovl","orh","orl","rthh","rthl"])if(Number.isFinite(refs[k]))result[k]=refs[k];
   return Object.fromEntries(Object.entries(result).filter(([,v])=>Number.isFinite(v)));
  }
+ function weekKey(day){
+  if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day))return null;
+  const d=new Date(day+"T00:00:00Z");if(!Number.isFinite(d.getTime()))return null;
+  d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10);
+ }
  function sessionScope(s,t){
   if(!s?.session_levels)return s;
-  const day=Number.isFinite(t)?sessionKey(t,s.volume_unit==="contracts"):s.reference_target_day;
+  const day=typeof t==="string"?t:Number.isFinite(t)?sessionKey(t,s.volume_unit==="contracts"):s.reference_target_day;
   const set=s.session_levels[day];
   return {...s,reference_target_day:day,reference_day:set?.prior_day,reference_levels:set?.levels||{},reference_provisional:set?.provisional||[],session_summary:set||null,opening_range_minutes:set?.opening_range_minutes||15};
  }
@@ -355,7 +361,21 @@ const analysis=(()=>{
    return {price,name:prefix+name+((s.reference_provisional||[]).includes(label)?" *":""),...fullLevelStyle(key,palette)};
   });
  }
+ function weeklyLabels(s,palette){
+  const w=s.weekly_levels?.[weekKey(s.reference_target_day)];
+  if(!w)return [];
+  const out=[];
+  for(const [prefix,group] of [["W0",w.current],["W-1",w.previous]]){
+   for(const [k,price] of Object.entries(group?.levels||{})){
+    if(!Number.isFinite(price))continue;
+    const name=prefix+" "+k.replace("_est","").toUpperCase()+(k.endsWith("_est")?" ~":"")+(group.provisional?" *":"");
+    out.push({price,name,color:prefix==="W0"?palette.ov:palette.va,lineWidth:k==="high"||k==="low"?2:1,lineStyle:prefix==="W0"?2:1});
+   }
+  }
+  return out;
+ }
  function capturedVWAP(s){
+  if(s.timeframe>=1440)return [];
   if(Array.isArray(s.vwap_points))return s.vwap_points.filter(p=>Number.isFinite(p.time)&&Number.isFinite(p.vwap));
   let day=null,pv=0,vol=0,mean=0,m2=0;
   return (s.bars||[]).filter(b=>Number.isFinite(b.time)).map(b=>{
@@ -371,6 +391,6 @@ const analysis=(()=>{
   const fresh=s.status==="RECEIVING"&&!s.demo&&Number.isFinite(s.age)&&s.age<=30&&Number.isFinite(s.last_ts)&&now-s.last_ts<=30&&s.last_ts<=now+5;
   return {price,fresh,label:fresh?ASJRLabels.remaining(s,Number(s.timeframe||s.chart_tf||5)*60,now)||"LAST":"STALE"};
  }
- return {formatPrice,formatNumber,parsePrice,paletteFor,levels,referenceLabels,sessionScope,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP,analysis};
+ return {formatPrice,formatNumber,parsePrice,paletteFor,levels,referenceLabels,weeklyLabels,weekKey,sessionScope,capturedVWAP,mark,contrast,sessionKey,profiles:ASJRSessionProfiles,labels:ASJRLabels,modes:ASJRChartModes,vp:ASJRVP,analysis};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartCore;

@@ -34,3 +34,13 @@ assert.equal(panel.footprintDeltaBar(0,100,22),null);
 assert.equal(panel.footprintDeltaBar(null,100,22),null);
 assert.equal(panel.footprintDeltaBar(NaN,100,22),null);
 console.log("PASS per-price footprint delta bar sign and width");
+
+// Independent weekly and daily controls; missing week is not replaced by older levels.
+const ws={reference_target_day:"2026-12-09",reference_levels:{pdh:102},weekly_levels:{"2026-12-07":{current:{levels:{high:110,poc_est:105},provisional:true},previous:{levels:{low:90}}}}};
+assert.equal(core.weekKey("2026-12-09"),"2026-12-07");
+assert.equal(panel.referencePresentation(ws,palette,{showReferenceLines:false,showWeeklyLines:true}).lines.length,3);
+assert.equal(panel.referencePresentation(ws,palette,{showReferenceLines:true,showWeeklyLines:false}).lines.length,1);
+assert.equal(panel.referencePresentation(ws,palette,{showReferenceLines:false,showWeeklyLines:false}).lines.length,0);
+assert.equal(panel.referencePresentation(ws,palette,{showWeeklyLines:true,labelsVisible:false}).labels.length,0);
+assert.equal(core.weeklyLabels({...ws,reference_target_day:"2026-12-16"},palette).length,0);
+assert.ok(core.weeklyLabels(ws,palette).some(r=>r.name==="W0 POC ~ *"));

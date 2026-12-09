@@ -105,6 +105,78 @@ def make_sets(rows,days,target,cutoff,future,calendar=None,prior_days=None,windo
                       historical=day!=target,opening_range_minutes=OR_MINUTES)
     return out
 
+def week_key(day):
+    d=datetime.fromisoformat(day).date()
+    return (d-timedelta(days=d.weekday())).isoformat()
+
+def weekly_sets(rows,days,target,cutoff,future,calendar=None,windows=None):
+    """Trading-week summaries. Equities RTH, futures full session.
+    No fallback to another week; OHLCV-estimated profile, no tick claims.
+    Historical weeks are end-of-week summaries, not point-in-time replay.
+    """
+    calendar=calendar or {};windows=windows or {}
+    grouped={}
+    for t,r in rows.items():
+        if t<cutoff:grouped.setdefault(trading_day(t,future),{})[t]=r
+    def one_week(key):
+        data=[];available=expected=0;known=True
+        for i in range(5):
+            day=shift(key,i)
+            if day>target:break
+            a,b=nominal(day,future)
+            session=windows.get(day,[]) if future else []
+            if future:
+                if session:a,b=min(x for x,y in session),max(y for x,y in session)
+                else:known=False
+            else:
+                if day in calendar:a,b=calendar[day]
+                else:a,b=clock(day,9,30),clock(day,16);known=False
+            stop=min(b,cutoff)
+            for x,y in session or [(a,b)]:
+                lo=max(a,x);hi=min(stop,y)
+                if hi<=lo:continue
+                expected+=(hi-lo)//60
+                selected=[r for t,r in grouped.get(day,{}).items() if lo<=t<hi]
+                data.extend(selected);available+=len(selected)
+        values={};pair=extrema(data)
+        if pair:values.update(high=pair[0],low=pair[1])
+        profile=full_swing_profile(data,tick=.25 if future else .01)
+        if profile:values.update({k+"_est":profile[k] for k in ("poc","vah","val")})
+        developing=key==week_key(target) and cutoff<nominal(shift(key,4),future)[1]
+        return dict(week=key,levels=values,available=available,expected=expected,
+                    provisional=developing or not known or expected<=0 or available<expected,
+                    method="1m OHLCV estimate",scope="CME full session" if future else "US equity RTH")
+    keys={week_key(d) for d in days}|{week_key(target)}
+    all_weeks={w:one_week(w) for w in keys|{shift(w,-7) for w in keys}}
+    return {w:dict(current=all_weeks[w],previous=all_weeks[shift(w,-7)]) for w in sorted(keys)}
+
+def valid_ohlcv(rows):
+    return {int(t):(float(o),float(h),float(l),float(c),float(v))
+            for t,o,h,l,c,v in rows if t%60==0 and all(math.isfinite(x) for x in (o,h,l,c,v))
+            and h>=max(o,c)>=min(o,c)>=l>0 and v>=0}
+
+def period_candles(rows,target,future,weekly=False):
+    """Aggregate actual available minutes into exchange trading dates/weeks.
+    No synthetic candles or footprint; gaps remain partial.
+    """
+    result={}
+    for t,(o,h,l,c,v) in sorted(rows.items()):
+        day=trading_day(t,future)
+        if day>target:continue
+        a,b=nominal(day,future)
+        if not a<=t<b:continue
+        key=week_key(day) if weekly else day
+        stamp=nominal(key,future)[0]
+        bar=result.get(key)
+        if bar is None:
+            bar=result[key]=dict(time=stamp,open=o,high=h,low=l,close=c,volume=v,
+                period_key=key,period_day=day,minute_count=1,source="historical",
+                footprint=[],delta=None,unknown=None,period_partial=True)
+        else:
+            bar.update(high=max(bar["high"],h),low=min(bar["low"],l),close=c,
+                       volume=bar["volume"]+v,period_day=day,minute_count=bar["minute_count"]+1)
+    return list(result.values())
+
 class SessionLevels:
     def __init__(self,db):self.db=db;self.cache={}
     def snapshot(self,symbol,key,future,flow,now=None,schedules=None):
@@ -120,26 +192,49 @@ class SessionLevels:
             for d,a,b in schedules or []:windows.setdefault(d,[]).append((a,b))
             dates=sorted(windows)
             for a,b in zip(dates,dates[1:]):prior[b]=a
-            rows=valid_rows(self.db.execute("SELECT ts,high,low,volume FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,lower,cutoff)))
+            ohlcv=valid_ohlcv(self.db.execute("SELECT ts,open,high,low,close,volume FROM future_bars WHERE storage_key=? AND ts>=? AND ts<?",(key,lower,cutoff)))
         else:
             calendar={d:(a,b) for d,a,b in self.db.execute("SELECT day,rth_start,rth_end FROM reference_calendar WHERE symbol=? AND day>=?",(symbol,start_day)) }
             prior={d:p for d,p in self.db.execute("SELECT target_day,prev_day FROM reference_sessions WHERE symbol=? AND target_day>=?",(symbol,start_day))}
-            rows=valid_rows(self.db.execute("SELECT ts,high,low,volume FROM reference_bars WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff)))
+            ohlcv=valid_ohlcv(self.db.execute("SELECT ts,open,high,low,close,volume FROM reference_bars WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff)))
             # Historical reference bars take precedence over partially captured minutes.
-            for t,h,l,v in self.db.execute("SELECT ts,high,low,volume FROM candle_backfill WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff)):
-                if t%60==0 and all(math.isfinite(x) for x in (h,l,v)) and h>=l>0 and v>=0:rows.setdefault(t,(h,l,v))
-        for t,b in flow.bars.items():
-            if lower<=t<cutoff and t%60==0 and all(math.isfinite(b[k]) for k in ("high","low","volume")) and b["high"]>=b["low"]>0 and b["volume"]>=0:rows.setdefault(t,(b["high"],b["low"],b["volume"]))
+            for t,b in valid_ohlcv(self.db.execute("SELECT ts,open,high,low,close,volume FROM candle_backfill WHERE symbol=? AND ts>=? AND ts<?",(symbol,lower,cutoff))).items():
+                ohlcv.setdefault(t,b)
+        for t,b in valid_ohlcv((t,b["open"],b["high"],b["low"],b["close"],b["volume"]) for t,b in flow.bars.items() if lower<=t<cutoff).items():
+            ohlcv.setdefault(t,b)
+        rows={t:(h,l,v) for t,(o,h,l,c,v) in ohlcv.items()}
         days=sorted({trading_day(t,future) for t in rows}|{target})
         # Do not silently skip a missing weekday and use an older day's levels.
         sets=make_sets(rows,days[-MAX_DAYS:],target,cutoff,future,calendar,prior,windows)
         current=sets[target]
-        result=dict(session_levels=sets,reference_target_day=target,reference_day=current["prior_day"],
+        weeks=weekly_sets(rows,days[-MAX_DAYS:],target,cutoff,future,calendar,windows)
+        result=dict(session_levels=sets,weekly_levels=weeks,reference_target_day=target,reference_day=current["prior_day"],
                     reference_levels=current["levels"],reference_provisional=current["provisional"],
                     opening_range_minutes=OR_MINUTES,
                     opening_range_status="15m opening range; provisional until verified",
                     reference_status="Trading-date 1m OHLCV estimates; * provisional / incomplete")
         for k in list(self.cache):
             if k[0]==symbol and k!=cache_key:del self.cache[k]
-        self.cache[cache_key]=(cutoff,result)
+        self.cache[cache_key]=(cutoff,result,period_candles(ohlcv,target,future),period_candles(ohlcv,target,future,True))
         return result
+
+    def long_bars(self,symbol,key,future,flow,minutes,now=None):
+        now=int(time.time()) if now is None else int(now)
+        cutoff=now//60*60
+        entry=self.cache.get((symbol,key))
+        if not entry:return []
+        target=entry[1]["reference_target_day"]
+        bars=[dict(b) for b in entry[2 if minutes==1440 else 3]]
+        live=flow.bars.get(cutoff)
+        if live and trading_day(cutoff,future)==target:
+            row=valid_ohlcv([(cutoff,live["open"],live["high"],live["low"],live["close"],live["volume"])])
+            partial=period_candles(row,target,future,minutes==10080)
+            if partial:
+                b=partial[0]
+                if bars and bars[-1]["period_key"]==b["period_key"]:
+                    last=bars[-1]
+                    last.update(high=max(last["high"],b["high"]),low=min(last["low"],b["low"]),
+                        close=b["close"],volume=last["volume"]+b["volume"],
+                        period_day=b["period_day"],minute_count=last["minute_count"]+1)
+                else:bars.append(b)
+        return bars
