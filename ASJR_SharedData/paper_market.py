@@ -1,4 +1,4 @@
-"""Contract rules and one on-demand L1 snapshot on the existing PAPER owner.
+"""Contract rules and one selected L1 stream on the existing PAPER owner.
 
 No independent connection, background worker or order placement.
 """
@@ -6,7 +6,6 @@ import asyncio
 import copy
 import math
 import time
-from datetime import datetime, timezone
 from .execution_rules import ExecutionRules, route_rule_id
 from .ticker_registry import QualifiedStock
 
@@ -15,10 +14,14 @@ class PaperMarket:
         self.clock=clock
         self.cache={}
         self.owner=None
+        self.quote_contract=None
+        self.quote_ticker=None
+        self.quote_callback=None
+        self.bid_at=self.ask_at=None
 
     def _bind(self,ib):
         if self.owner is not ib:
-            self.cache.clear()
+            self.clear()
             self.owner=ib
         if not ib.isConnected():raise ValueError("Paper broker disconnected")
 
@@ -47,22 +50,41 @@ class PaperMarket:
         self.cache[key]=(self.clock(),rules)
         return rules
 
+    def select_quote(self,ib,contract):
+        """At most one selected real-time L1 stream; no per-order snapshot."""
+        self._bind(ib)
+        if self.quote_contract is not None and self.quote_contract.conId==contract.conId:return
+        self.stop_quote()
+        ticker=ib.reqMktData(contract,"",False,False)
+        self.quote_contract=contract
+        self.quote_ticker=ticker
+        def updated(t):
+            if t is not self.quote_ticker or getattr(t,"marketDataType",None)!=1:return
+            kinds={x.tickType for x in t.ticks}
+            now=self.clock()
+            if 0 in kinds or 1 in kinds:self.bid_at=now
+            if 2 in kinds or 3 in kinds:self.ask_at=now
+        self.quote_callback=updated
+        ticker.updateEvent+=updated
+
+    def stop_quote(self):
+        if self.quote_ticker is None:return
+        if self.owner and self.owner.isConnected():
+            self.owner.cancelMktData(self.quote_contract)
+        self.quote_ticker.updateEvent-=self.quote_callback
+        self.quote_contract=self.quote_ticker=self.quote_callback=None
+        self.bid_at=self.ask_at=None
+
     async def quote(self,ib,contract):
-        """One fresh non-regulatory snapshot when user confirms a new order."""
-        self._bind(ib)
-        start=datetime.now(timezone.utc).timestamp()
-        ticks=await asyncio.wait_for(ib.reqTickersAsync(contract),15)
-        self._bind(ib)
-        if len(ticks)!=1:raise ValueError("Fresh L1 quote unavailable")
-        t=ticks[0]
-        if getattr(t.contract,"conId",None)!=contract.conId or getattr(t,"marketDataType",None)!=1:
-            raise ValueError("Real-time quote for exact contract required")
-        stamp=getattr(t,"time",None)
-        if not isinstance(stamp,datetime) or stamp.tzinfo is None:
-            raise ValueError("Quote timestamp unavailable")
-        now=datetime.now(timezone.utc).timestamp()
-        if not start-1<=stamp.timestamp()<=now or now-stamp.timestamp()>15:
-            raise ValueError("L1 quote stale")
+        self.select_quote(ib,contract)
+        t=self.quote_ticker
+        now=self.clock()
+        if (self.bid_at is None or self.ask_at is None or
+                not 0<=now-self.bid_at<=15 or not 0<=now-self.ask_at<=15 or
+                getattr(t,"marketDataType",None)!=1):
+            raise ValueError("Wait for fresh real-time bid/ask")
+        if getattr(t.contract,"conId",None)!=contract.conId:
+            raise ValueError("L1 contract mismatch")
         bid,ask=t.bid,t.ask
         if not all(math.isfinite(x) and x>0 for x in (bid,ask)) or bid>ask:
             raise ValueError("Valid bid/ask required")
@@ -87,5 +109,6 @@ class PaperMarket:
             raise ValueError("Insufficient or unverified broker margin")
 
     def clear(self):
+        self.stop_quote()
         self.cache.clear()
         self.owner=None
