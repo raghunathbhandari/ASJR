@@ -28,18 +28,21 @@ def recovered(root,now=None):
     raw=path.read_bytes()
     if len(raw)>16384:raise ValueError("Capture hold oversized")
     hold=json.loads(raw)
+    if not isinstance(hold,dict):raise ValueError("Invalid capture hold")
     events=hold.get("events")
     if (hold.get("format")!=1 or hold.get("event_overflow") or hold.get("legacy_scope_unknown")
         or not isinstance(events,list) or not 1<=len(events)<=32):
         raise ValueError("Capture scope is not bounded")
     scope={}
     for event in events:
+        if not isinstance(event,dict):raise ValueError("Invalid incident")
         stamp=event.get("detected")
         if event.get("reason") not in TRANSIENT or type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp>now:
             raise ValueError("Non-transient capture incident")
         affected=event.get("affected")
         if not isinstance(affected,list) or not 1<=len(affected)<=2:raise ValueError("Unknown capture scope")
         for item in affected:
+            if not isinstance(item,dict):raise ValueError("Invalid affected stream")
             key=item.get("storage_key")
             if not isinstance(key,str) or not key:raise ValueError("Unknown storage key")
             for kind in ("quote","trade"):
@@ -62,7 +65,7 @@ def recovered(root,now=None):
             if first is None or newest is None or not 0<=now-newest<=30:raise ValueError("Fresh committed recovery not yet confirmed: "+key+" "+kind)
             evidence.append(dict(storage_key=key,kind=kind,last_accepted=last,first_committed_after_event=first,last_committed=newest))
     finally:db.close()
-    return dict(sha256=hashlib.sha256(raw).hexdigest(),hold=hold,recovery=evidence,reviewed_epoch=now,
+    return dict(sha256=hashlib.sha256(raw).hexdigest(),hold=hold,original_hold_utf8=raw.decode("utf-8"),recovery=evidence,reviewed_epoch=now,
                 historical_coverage="unverified",writer_run=run)
 
 def archive(root,proof):
@@ -71,11 +74,11 @@ def archive(root,proof):
     path=root/COVERAGE_HOLD
     raw=path.read_bytes()
     digest=hashlib.sha256(raw).hexdigest()
-    if digest!=proof["sha256"]:raise ValueError("New capture incident; review again")
+    if digest!=proof["sha256"] or proof.get("original_hold_utf8")!=raw.decode("utf-8"):raise ValueError("New capture incident; review again")
     dest=root/("shared_import_capture_gap_"+digest+".json")
     if dest.exists():
         old=json.loads(dest.read_text())
-        if old.get("sha256")!=digest:raise ValueError("Existing capture archive differs")
+        if old.get("sha256")!=digest or hashlib.sha256(old.get("original_hold_utf8","").encode("utf-8")).hexdigest()!=digest:raise ValueError("Existing capture archive differs")
     else:atomic_json(dest,proof)
     # Notice must be durable before releasing the blocking incident.
     atomic_json(root/NOTICE,dict(format=1,latest_archive=dest.name,warning=WARNING,
