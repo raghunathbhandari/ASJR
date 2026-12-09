@@ -30,6 +30,30 @@ class ManualRepairTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute("SELECT ts,close FROM future_bars ORDER BY ts").fetchall(),[(60,100.0),(120,101.0)])
             self.assertEqual(await repair.download(ib,db,"MES",None,key,"2026-12-09",60,240,"CME"),0)
             ib.reqHistoricalDataAsync.assert_awaited_once()
+    async def test_duplicate_start_rejected_before_second_task(self):
+        m=ManualCandles("/not-a-live-runtime")
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        async def job(collector):
+            entered.set()
+            await release.wait()
+        collector=SimpleNamespace(ib=SimpleNamespace(isConnected=lambda:True))
+        with patch.object(m,"available",return_value=True),patch("manual_candles.active",return_value=False),patch("manual_candles.GUARD.sample",return_value=""),patch.object(m,"run",side_effect=job) as run:
+            m.start(collector)
+            first=m.task
+            try:
+                with self.assertRaisesRegex(ValueError,"already running"):
+                    m.start(collector)
+                self.assertIs(m.task,first)
+                await asyncio.wait_for(entered.wait(),1)
+                with self.assertRaisesRegex(ValueError,"already running"):
+                    m.start(collector)
+                self.assertIs(m.task,first)
+                run.assert_awaited_once_with(collector)
+            finally:
+                release.set()
+                await first
+
     async def test_disabled(self):
         m=ManualCandles("/not-a-live-runtime",disabled=True)
         with self.assertRaisesRegex(ValueError,"unavailable"):
