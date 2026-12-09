@@ -36,6 +36,14 @@ class PayloadTests(unittest.TestCase):
         self.assertTrue(q["history_byte_limited"])
         self.assertLess(q["history_shown"],500)
         with self.assertRaises(ValueError):build_packet(self.state,self.tape,'MES',1,history_limit=501)
+    def test_weekly_metadata_and_long_frames(self):
+        self.state["weekly_levels"]={"2026-12-07":{"current":{"levels":{"high":110}}}}
+        self.state["period_provenance"]="partial"
+        for m in (1440,10080):
+            p,_=build_packet(self.state,self.tape,"MES",m)
+            self.assertEqual(p["timeframe"],m)
+            self.assertEqual(p["weekly_levels"],self.state["weekly_levels"])
+            self.assertEqual(p["period_provenance"],"partial")
     def test_sanitized_errors(self):
         p, _ = build_packet(self.state, self.tape, 'MES', 5)
         self.assertEqual(p['source_error_code'], '10189')

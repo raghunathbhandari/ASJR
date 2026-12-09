@@ -46,3 +46,11 @@ class WeeklyTest(unittest.TestCase):
         w=period_candles(r,"2026-12-08",True,True)
         self.assertEqual((w[0]["open"],w[0]["high"],w[0]["low"],w[0]["close"],w[0]["volume"]),(100,110,99,109,9))
         self.assertEqual(w[0]["footprint"],[])
+
+    def test_invalid_ohlcv_and_closed_window(self):
+        from sessionlevels import period_candles,valid_ohlcv
+        t=clock("2026-12-07",10)
+        rows=valid_ohlcv([(t,100,105,99,104,2),(t+60,None,105,99,104,2),(t+120,100,105,99,104,2)])
+        self.assertEqual(len(rows),2)
+        r=period_candles(rows,"2026-12-07",True,windows={"2026-12-07":[(t,t+60)]})
+        self.assertEqual(r[0]["minute_count"],1)

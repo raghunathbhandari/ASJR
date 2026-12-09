@@ -151,11 +151,15 @@ def weekly_sets(rows,days,target,cutoff,future,calendar=None,windows=None):
     return {w:dict(current=all_weeks[w],previous=all_weeks[shift(w,-7)]) for w in sorted(keys)}
 
 def valid_ohlcv(rows):
-    return {int(t):(float(o),float(h),float(l),float(c),float(v))
-            for t,o,h,l,c,v in rows if t%60==0 and all(math.isfinite(x) for x in (o,h,l,c,v))
-            and h>=max(o,c)>=min(o,c)>=l>0 and v>=0}
+    out={}
+    for t,o,h,l,c,v in rows:
+        if not isinstance(t,(int,float)) or not math.isfinite(t) or t%60:continue
+        if not all(isinstance(x,(int,float)) and math.isfinite(x) for x in (o,h,l,c,v)):continue
+        if h>=max(o,c)>=min(o,c)>=l>0 and v>=0:
+            out[int(t)]=(float(o),float(h),float(l),float(c),float(v))
+    return out
 
-def period_candles(rows,target,future,weekly=False):
+def period_candles(rows,target,future,weekly=False,windows=None):
     """Aggregate actual available minutes into exchange trading dates/weeks.
     No synthetic candles or footprint; gaps remain partial.
     """
@@ -165,6 +169,7 @@ def period_candles(rows,target,future,weekly=False):
         if day>target:continue
         a,b=nominal(day,future)
         if not a<=t<b:continue
+        if future and windows and day in windows and not any(x<=t<y for x,y in windows[day]):continue
         key=week_key(day) if weekly else day
         stamp=nominal(key,future)[0]
         bar=result.get(key)
@@ -215,7 +220,7 @@ class SessionLevels:
                     reference_status="Trading-date 1m OHLCV estimates; * provisional / incomplete")
         for k in list(self.cache):
             if k[0]==symbol and k!=cache_key:del self.cache[k]
-        self.cache[cache_key]=(cutoff,result,period_candles(ohlcv,target,future),period_candles(ohlcv,target,future,True))
+        self.cache[cache_key]=(cutoff,result,period_candles(ohlcv,target,future,windows=windows),period_candles(ohlcv,target,future,True,windows),windows)
         return result
 
     def long_bars(self,symbol,key,future,flow,minutes,now=None):
@@ -228,7 +233,7 @@ class SessionLevels:
         live=flow.bars.get(cutoff)
         if live and trading_day(cutoff,future)==target:
             row=valid_ohlcv([(cutoff,live["open"],live["high"],live["low"],live["close"],live["volume"])])
-            partial=period_candles(row,target,future,minutes==10080)
+            partial=period_candles(row,target,future,minutes==10080,entry[4])
             if partial:
                 b=partial[0]
                 if bars and bars[-1]["period_key"]==b["period_key"]:

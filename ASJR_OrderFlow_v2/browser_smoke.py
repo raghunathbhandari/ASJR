@@ -38,6 +38,8 @@ for i,b in enumerate(packet['data']['bars']):
     b['footprint']=[dict(cents=10100,buy=3,sell=1,unknown=0)]
 packet['data'].update(age=1,last_ts=now-1,volume_unit='contracts',bin_cents=25,day='2026-12-08',
     reference_levels={'pdh':102,'pdl':99,'poc_est':101,'vah_est':102,'val_est':99},
+    reference_target_day='2026-12-08',
+    weekly_levels={'2026-12-07':{'current':{'levels':{'high':103,'poc_est':101},'provisional':True},'previous':{'levels':{'low':98},'provisional':True}}},
     current_session_profile={'rows':[dict(price=101,volume=4,delta=2)],'coverage':'fixture'},
     previous_session_profile={'rows':[4,2],'bottom':100,'step':.25,'coverage':'fixture'})
 source=(ROOT/'web/index.html').read_text()
@@ -53,7 +55,7 @@ with sync_playwright() as p:
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
-      window.WebSocket=class{constructor(url){window.mockSocket=this;this.params=new URLSearchParams(url.split('?')[1]);this.frames=this.params.get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
+      window.WebSocket=class{constructor(url){window.mockSocket=this;this.params=new URLSearchParams(url.split('?')[1]);this.frames=this.params.get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;if(tf>=1440){const b=p.data.bars.at(-1);p.data.bars=[{...b,period_key:tf===1440?'2026-12-08':'2026-12-07',period_day:'2026-12-08',minute_count:30,footprint:[],delta:null,unknown:null}];p.data.vwap_points=[];p.data.bubbles=[];}this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
       window.fetch=async(input,options={})=>{
        const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
        window.requests.push({path:u.pathname,method});
@@ -96,7 +98,7 @@ with sync_playwright() as p:
         expect(page.locator('#'+k+'Legend')).not_to_be_empty()
     expect(page.locator('#lastPrice')).to_contain_text('101.00')
     for k in ['candle','vwap','footprint']:
-        expect(page.locator('[data-panel-tf='+k+'] option')).to_have_count(5)
+        expect(page.locator('[data-panel-tf='+k+'] option')).to_have_count(7)
         expect(page.locator('[data-mode='+k+'] option')).to_have_count(5)
         # An actual painted overlay is required, not just a visible empty canvas.
         page.wait_for_function("""id=>{const c=document.getElementById(id),ctx=c.getContext('2d');if(!c.width||!c.height)return false;const d=ctx.getImageData(0,0,c.width,c.height).data;let opaque=0;for(let i=3;i<d.length;i+=4)if(d[i]>200&&++opaque>1000)return getComputedStyle(c).zIndex==='2';return false;}""",arg=k)
@@ -230,6 +232,24 @@ with sync_playwright() as p:
     expect(page.locator('#candle')).to_have_attribute('data-reference-lines','0')
     expect(page.locator('#footprint')).to_have_attribute('data-reference-lines','5')
     page.locator('[data-panel-lines=candle]').check()
+    page.locator('[data-panel-weekly=footprint]').check()
+    expect(page.locator('#footprint')).to_have_attribute('data-reference-lines','8')
+    page.locator('[data-panel-lines=footprint]').uncheck()
+    expect(page.locator('#footprint')).to_have_attribute('data-reference-lines','3')
+    expect(page.locator('#candle')).to_have_attribute('data-reference-lines','5')
+    page.locator('[data-panel-weekly=footprint]').uncheck()
+    expect(page.locator('#footprint')).to_have_attribute('data-reference-lines','0')
+    page.locator('[data-panel-lines=footprint]').check()
+    page.select_option('[data-panel-tf=candle]','1440')
+    expect(page.locator('#candleTf')).to_have_text('1D')
+    expect(page.locator('[data-mode=candle]')).to_be_disabled()
+    page.select_option('[data-panel-tf=vwap]','10080')
+    expect(page.locator('#vwapTf')).to_contain_text('1W')
+    expect(page.locator('[data-mode=vwap]')).to_be_disabled()
+    page.select_option('[data-panel-tf=candle]','5')
+    page.select_option('[data-panel-tf=vwap]','5')
+    expect(page.locator('#candleTf')).to_have_text('5m')
+    expect(page.locator('[data-mode=candle]')).to_be_enabled()
     page.locator('#mainMenu summary').click()
     page.locator('#mainMenu').evaluate("e=>document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))")
     assert not page.locator('#mainMenu').evaluate('e=>e.open')

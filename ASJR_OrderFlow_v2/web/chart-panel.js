@@ -114,7 +114,7 @@ function create(host,overlay,options={}){
  const candleColors=up=>{const fill=up?palette.up:palette.down;return {fill,outline:theme==="light"&&fill==="#f2f4f5"?"#59666f":theme==="light"&&fill==="#e8c64d"?"#94721b":fill};};
  function schedule(){if(!frame&&!document.hidden&&host.clientWidth>0&&host.clientHeight>0)frame=requestAnimationFrame(()=>{frame=0;draw();});}
  let analysisMargin=null;
- function setAnalysis(settings){lastSettings={...lastSettings,analysis:settings};const margin=options.cvdPanel&&settings.cvd&&chartMode!=="renko" ? .30 : showDeltaStrip ? .18 : .08;if(margin!==analysisMargin){chart.priceScale("right").applyOptions({scaleMargins:{top:.08,bottom:margin}});analysisMargin=margin;}schedule();}
+ function setAnalysis(settings){lastSettings={...lastSettings,analysis:settings};const margin=latest?.timeframe>=1440 ? .08 : options.cvdPanel&&settings.cvd&&chartMode!=="renko" ? .30 : showDeltaStrip ? .18 : .08;if(margin!==analysisMargin){chart.priceScale("right").applyOptions({scaleMargins:{top:.08,bottom:margin}});analysisMargin=margin;}schedule();}
  function setReferenceVisibility(settings){
   lastSettings={...lastSettings,...settings};labelsVisible=lastSettings.labelsVisible!==false;
   if((lastSettings.showReferenceLines===false&&!lastSettings.showWeeklyLines)||(options.overlayReferenceLines&&!labelsVisible)){
@@ -138,7 +138,7 @@ function create(host,overlay,options={}){
  function setPalette(t,s){if(theme===t&&scheme===s)return;theme=t;scheme=s;palette=core.paletteFor(t,s);refKey="";chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});vw?.applyOptions({color:palette.vwap});for(const band of bands)band.applyOptions({color:palette.vwap});if(latest)update(latest,lastSettings);}
  function clear(){latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;brokerLines=[];for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);for(const band of bands)band.setData([]);bandDataKey='';schedule();}
  function update(s,settings={}){
-  const previous=latest;latest=s;lastSettings=settings;transportStale=!!settings.stale;draft=settings.draft||null;brokerLines=settings.brokerLines||[];labelsVisible=settings.labelsVisible!==false;
+  const previous=latest;latest=s;lastSettings=settings;if((previous?.timeframe>=1440)!==(s.timeframe>=1440))setAnalysis(settings.analysis||{});transportStale=!!settings.stale;draft=settings.draft||null;brokerLines=settings.brokerLines||[];labelsVisible=settings.labelsVisible!==false;
   const key=[s.symbol,s.contract,s.day,s.timeframe,chartMode,renkoBrick].join("/"),changed=key!==identity;
   if(previous?.bars!==s.bars||changed||(chartMode==='renko'&&previous!==s)){
    const previousBars=displayBars,previousRange=chart.timeScale().getVisibleLogicalRange();
@@ -172,7 +172,7 @@ function create(host,overlay,options={}){
   const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);if(!latest)return;
   const a=latest.timeframe>=1440?{}:lastSettings.analysis||{},cvdVisible=options.cvdPanel&&a.cvd===true&&chartMode!=="renko";
   const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=bottom-(cvdVisible?Math.min(64,Math.max(34,Math.floor(bottom*.25))):chartMode!=="renko"&&showDeltaStrip&&latest.timeframe<1440?28:0);if(right<60||floor<40)return;
-  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+latest.timeframe+"m",right/2,floor/2,right*.78);ctx.restore();
+  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+(latest.timeframe===1440?"1D":latest.timeframe===10080?"1W":latest.timeframe+"m"),right/2,floor/2,right*.78);ctx.restore();
   legend.row=legend.mode=legend.delta=legend.bubbles="";
   const range=chart.timeScale().getVisibleLogicalRange();
   const ix=range?Math.max(0,Math.min(displayBars.length-1,Math.floor(range.to))):displayBars.length-1;
