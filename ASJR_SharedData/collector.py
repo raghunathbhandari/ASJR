@@ -730,6 +730,8 @@ class Collector:
         if self.multi is not None:
             result.update(self.watchlist_state())
             result["data_mode"]="ticks"
+        if (self.runtime/"shared_import_capture_gap_notice.json").is_file():
+            result["capture_gap_warning"]="Capture resumed; historical gap unverified"
         return annotate(result,flow,minutes)
 
     def close(self):
