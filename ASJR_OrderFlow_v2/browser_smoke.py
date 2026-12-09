@@ -71,6 +71,13 @@ with sync_playwright() as p:
        if(u.pathname==='/api/paper-account')return json({mode:'PAPER',filled:[{contract:'MESZ6',side:'BUY',filled:1,price:101,time:'Broker time',status:'Filled'}],fill_status:'Fixture completed orders'});
        if(u.pathname==='/api/transaction-report')return json({start:u.searchParams.get('start'),end:u.searchParams.get('end'),coverage:'Fixture retained history',rows:[{contract:'MESZ6',side:'SELL',quantity:1,time:'2026-12-08T09:30:00Z',price:102,gross:5,currency:'USD',commission:null,realized:null}]});
        if(u.pathname==='/api/visual/settings'&&method==='GET')return json({multiple_trades:true,multiple_pending_orders:true});
+       if(u.pathname==='/api/select'&&method==='POST'){
+        const {symbol}=JSON.parse(options.body);
+        if(!['MES','COHR','AMD'].includes(symbol))throw Error('Invalid fixture symbol');
+        window.selectedRequests=(window.selectedRequests||[]).concat(symbol);
+        window.mockPacket.data.symbol=symbol;window.mockPacket.data.contract=symbol==='MES'?'MESZ6':symbol;
+        return json({selected:symbol,desired:['MES','COHR']});
+       }
        if(u.pathname==='/api/v2/tickers'&&method==='GET')return json({available:false});
        if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES','AMD'],enabled:{MES:true,AMD:false},desired:['MES'],selected:'MES',futures:{MES:true,AMD:false}});
        if(u.pathname==='/api/v2/manual-candles'){
@@ -377,6 +384,32 @@ with sync_playwright() as p:
         expect(page.locator('#left')).to_be_hidden()
         page.click('[data-maximize=footprint]')
         expect(page.locator('#left')).to_be_visible()
+    # Live watchlist quote updates preserve the pointer target. Test a row not
+    # present in the dropdown, then a primary row; all frames must follow.
+    page.click('#watchTab')
+    page.evaluate("""()=>{
+      const rows=[{symbol:'MES',mode:'ticks',price:101,status:'LIVE'},{symbol:'COHR',mode:'ticks',price:100,status:'LIVE'},{symbol:'AMD',mode:'candles',price:99,status:'LIVE'}];
+      window.mockPacket.data.watch_rows=rows;
+      window.mockPacket.data.watchlist=['MES','COHR'];
+      window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:5,base_revision:1,revision:2,set:{watch_rows:rows,watchlist:['MES','COHR']},remove:[]})});
+    }""")
+    expect(page.locator('.watch-row[data-symbol="AMD"]')).to_be_visible()
+    page.evaluate("""()=>{
+      window.savedWatchButton=document.querySelector('.watch-row[data-symbol="AMD"]');
+      const rows=window.mockPacket.data.watch_rows.map(r=>({...r,price:r.price+1}));
+      window.mockPacket.data.watch_rows=rows;
+      window.mockSocket.onmessage({data:JSON.stringify({type:'patch',timeframe:5,base_revision:2,revision:3,set:{watch_rows:rows},remove:[]})});
+    }""")
+    expect(page.locator('.watch-row[data-symbol="AMD"]')).to_contain_text('100.00')
+    assert page.evaluate("window.savedWatchButton===document.querySelector('.watch-row[data-symbol=AMD]')")
+    page.click('.watch-row[data-symbol="AMD"]')
+    expect(page.locator('#instrument')).to_contain_text('AMD')
+    expect(page.locator('.watch-row[data-symbol="AMD"]')).to_have_attribute('aria-current','true')
+    page.click('.watch-row[data-symbol="COHR"]')
+    expect(page.locator('#instrument')).to_contain_text('COHR')
+    expect(page.locator('.watch-row[data-symbol="COHR"]')).to_have_attribute('aria-current','true')
+    assert page.evaluate("window.selectedRequests.join(',')==='AMD,COHR'")
+    assert page.evaluate("['candle','vwap','footprint'].every(id=>panelState(id)?.symbol==='COHR')")
     page.set_viewport_size({'width':390,'height':844})
     assert_chart_headers()
     page.click('[data-maximize=footprint]')
