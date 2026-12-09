@@ -69,4 +69,25 @@ class PilotTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"Backfill"):
                     pilot.check_health(rows)
 
+    def test_routine_uat_allows_only_stopped_backfill_without_masking_diagnostic(self):
+        from .restart_shared_paper import check_uat_release_health
+        names=("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")
+        rows={n:dict(name=n,status="PASS") for n in names}
+        rows["Backfill"].update(status="FAIL",evidence="Historical worker not running")
+        check_uat_release_health(rows)
+        self.assertEqual(rows["Backfill"]["status"],"FAIL")
+        with self.assertRaisesRegex(RuntimeError,"Backfill"):
+            pilot.check_health(rows)
+        for name in ("IBKR API","SQLite","Order journal","Disk","Collector task"):
+            with self.subTest(name=name):
+                rows[name]["status"]="FAIL"
+                with self.assertRaisesRegex(RuntimeError,name):
+                    check_uat_release_health(rows)
+                rows[name]["status"]="PASS"
+        for status,evidence in [("WARN","Resource guard active"),("FAIL","Unexpected historical failure"),("UNKNOWN","Worker not verified"),("SKIP","New imports paused")]:
+            rows["Backfill"].update(status=status,evidence=evidence)
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(RuntimeError,"Backfill"):
+                    check_uat_release_health(rows)
+
 if __name__=="__main__":unittest.main()
