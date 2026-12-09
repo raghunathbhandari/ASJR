@@ -923,6 +923,10 @@ class VisualTrading:
                                 raise ValueError("Confirm cancel and retain opposite exit in V2")
                             if len(ts)!=2:
                                 raise ValueError("Exact two working exits required")
+                            fresh={key(x):x for x in self.broker_orders if owned(x) and x.order.account==self.account and x.contract.conId==cid}
+                            if any(key(x) not in fresh or fresh[key(x)].order.orderRef!=x.order.orderRef for x in (t,sibling)):
+                                raise ValueError("Both exits must be confirmed open by IBKR")
+                            t,sibling=fresh[key(t)],fresh[key(sibling)]
                             replacement=retained_exit_order(t,p,sibling,rid,self.account)
                     if a=="modify":
                         if self.modification_unresolved(symbol):
