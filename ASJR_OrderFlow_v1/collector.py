@@ -201,7 +201,7 @@ class Collector:
             settings[s]=True
         types[s]=futures
         self.save_watchlist(settings,types)
-        self.selected=s
+        # Adding a ticker never changes the chart selection.
         return self.watchlist
 
     def set_enabled(self,symbol,enabled):
