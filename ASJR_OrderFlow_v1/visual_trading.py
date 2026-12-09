@@ -210,6 +210,7 @@ async def connect_paper(ib):
 class VisualTrading:
     def __init__(self,collector,runtime,demo=False):
         self.collector=collector
+        self.runtime=Path(runtime)
         self.enabled=not demo and os.getenv("OF_TRADE_MODE","PAPER").upper()=="PAPER"
         self.ib=None
         self.account=None
@@ -691,6 +692,10 @@ class VisualTrading:
             self.finish(rid,"uncertain")
             raise
 
+    def preflight_not_sent(self,rid):
+        return bool(getattr(self,"paper_market",None) is not None and self.db is not None and isinstance(rid,str)
+                    and not self.db.execute("SELECT 1 FROM requests WHERE id=?",(rid,)).fetchone())
+
     async def remove_ticker(self,d):
         """Serialize registry removal with every order action on this single owner."""
         multi=getattr(self.collector,"multi",None)
@@ -719,6 +724,8 @@ class VisualTrading:
         a,rid=d.get("action"),d.get("request_id")
         symbol=d.get("symbol","MES")
         self.instrument(symbol)
+        if a=="open" and getattr(self,"paper_market",None) is not None and not (self.runtime/"enable_mckv2_paper_execution").is_file():
+            raise ValueError("PAPER opening permission disabled")
         if getattr(self,"paper_market",None) is not None and d.get("confirmed") is not True:
             raise ValueError("Explicit manual confirmation required")
         if a=="open" and symbol=="MES" and (type(d.get("quantity")) is not int or d["quantity"]!=1):
