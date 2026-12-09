@@ -38,6 +38,15 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=1601)
         (self.live/"enable_mckv2_paper_execution").touch()
         with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+    def test_paper_approval_requires_registry_and_marker(self):
+        self.approve()
+        p=self.live/APPROVAL
+        data=json.loads(p.read_text());data["mode"]="PAPER";p.write_text(json.dumps(data))
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+        (self.live/"enable_mckv2_paper_execution").touch()
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+        (self.live/"multi_ticker_registry.json").touch()
+        self.assertTrue(select(self.live,commit="a"*40,now=700))
     def test_recovery_approval_blocks_normal_startup(self):
         (self.live/RECOVERY_APPROVAL).touch()
         self.assertTrue(legacy_fenced(self.live))
