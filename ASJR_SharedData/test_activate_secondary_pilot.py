@@ -32,6 +32,21 @@ class PilotTests(unittest.TestCase):
         self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":True,"positions":False,"working_orders":0,"unresolved":0}))
         self.assertTrue(pilot.paper_verified({"valid":True,"account_verified":True,"positions":0,"working_orders":0,"unresolved":0}))
 
+    def test_routine_release_retains_prior_migration_evidence(self):
+        from .restart_shared_paper import restart_approval
+        from .startup import REQUIRED
+        old=dict.fromkeys(REQUIRED,True)
+        old.update(mode="PAPER",commit="a"*40)
+        with self.assertRaisesRegex(RuntimeError,"cooldown"):
+            restart_approval(old,"b"*40,100,"b"*40,159)
+        d=restart_approval(old,"b"*40,100,"b"*40,160)
+        self.assertTrue(d["shared_restart"])
+        self.assertEqual(d["mode"],"PAPER")
+        self.assertEqual(d["commit"],"b"*40)
+        self.assertEqual(d["last_history_stopped_epoch"],100)
+        self.assertTrue(all(d[k] is True for k in REQUIRED))
+        self.assertEqual(old["commit"],"a"*40)
+
     def test_backfill_active_retry_not_failure(self):
         names=("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")
         rows={n:dict(name=n,status="PASS") for n in names}
