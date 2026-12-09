@@ -244,6 +244,40 @@ def register_preview(app, https_host, tape, execution_enabled=lambda: False):
         return bool(execution_enabled() and getattr(getattr(app.state,'visual',None), 'enabled', False)
                     and not getattr(app.state.collector, 'demo', True))
 
+    @app.get('/api/v2/trading-mode')
+    async def trading_mode():
+        owner=getattr(app.state,'visual',None)
+        enabled=paper_enabled()
+        return dict(active_mode='PAPER' if getattr(owner,'enabled',False) else 'DISABLED',
+                    paper_enabled=enabled,live_enabled=False,mes_quantity=1)
+
+    @app.post('/api/v2/trading-mode/validate')
+    async def validate_mode(request: Request):
+        if not origin_allowed(request.headers,https_host):
+            raise HTTPException(403,'Same-origin browser required')
+        if request.headers.get('content-type','').split(';',1)[0].strip().lower()!='application/json':
+            raise HTTPException(415,'JSON required')
+        try:
+            data=await request.json()
+        except ValueError:
+            raise HTTPException(400,'Invalid JSON')
+        if not isinstance(data,dict) or set(data)!={'mode'} or data.get('mode') not in ('PAPER','LIVE'):
+            raise HTTPException(400,'Choose PAPER or LIVE')
+        mode=data['mode']
+        status=await trading_mode()
+        if mode=='PAPER' and not status['paper_enabled']:
+            result=dict(valid=False,account_verified=False,switch_ready=False,
+                        blockers=['PAPER execution disabled by server'])
+        else:
+            owner=app.state.visual
+            validator=getattr(owner,'validate_trading_mode',None)
+            if validator is None:
+                result=dict(valid=False,account_verified=False,switch_ready=False,
+                            blockers=['Trading-mode validation unavailable'])
+            else:
+                result=await validator(mode)
+        return dict(status,requested_mode=mode,**result)
+
     @app.get('/api/v2/paper/capability')
     async def paper_capability():
         return {'enabled': paper_enabled(), 'mode': 'PAPER', 'mes_quantity': 1}
