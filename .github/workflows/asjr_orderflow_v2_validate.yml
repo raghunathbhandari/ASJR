@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline regression V2.0.52: disabled ticker navigation, historical-only chart and no-snapshot recovery.
+# Request offline regression V2.0.53: left-aligned draft and working order labels.
 on:
   workflow_dispatch:
   push:
