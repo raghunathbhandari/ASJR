@@ -460,6 +460,7 @@ with sync_playwright() as p:
     }""")
     page.select_option('#ticker','AMD')
     expect(page.locator('#instrument')).to_contain_text('DISABLED')
+    page.wait_for_function("state?.symbol==='AMD' && state.bars.length>0")
     expect(page.locator('#buyDraft')).to_be_disabled()
     expect(page.locator('#ticker')).to_be_enabled()
     page.evaluate("window.mockPacket.data.status='RECEIVING';window.mockPacket.data.age=1;window.mockPacket.data.last_ts=Math.floor(Date.now()/1000)-1")
