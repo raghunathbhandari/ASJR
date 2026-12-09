@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from .integration import make_fixture_app,preflight
 from .collector import Collector
-from .december_ohlcv import HISTORY_LOCK,manual_allowed
+from .december_ohlcv import HISTORY_LOCK,manual_allowed,shared_fenced
 from .health import COVERAGE_HOLD
 
 class IntegrationTests(unittest.TestCase):
@@ -45,6 +45,15 @@ class IntegrationTests(unittest.TestCase):
         (self.runtime/COVERAGE_HOLD).unlink()
         (self.runtime/"shared_import_pilot_approval.json").touch()
         self.assertFalse(manual_allowed(self.runtime))
+
+    def test_manual_downloader_guard_compatibility(self):
+        self.assertFalse(shared_fenced(self.runtime))
+        for name in ("enable_shared_import_v2","shared_import_recovery_approval.json","secondary_candle_persistence_hold.json"):
+            marker=self.runtime/name
+            marker.symlink_to(self.runtime/"missing")
+            self.assertTrue(shared_fenced(self.runtime))
+            self.assertFalse(manual_allowed(self.runtime))
+            marker.unlink()
 
     def test_missing_evidence_blocks(self):
         result=preflight(self.runtime,{})
