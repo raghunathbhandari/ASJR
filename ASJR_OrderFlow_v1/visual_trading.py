@@ -124,6 +124,40 @@ def cancellation_group(t,p,orders):
     return [t]+[x for x in orders if owned(x) and x.contract.conId==t.contract.conId
                 and x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
 
+def sibling_exit(t,orders):
+    r=role(t,None)
+    if r not in ("TP","SL"):return None
+    siblings=[x for x in orders if key(x)!=key(t) and owned(x)
+        and x.contract.conId==t.contract.conId and x.order.account==t.order.account
+        and x.order.clientId==t.order.clientId
+        and x.order.orderRef.rsplit(":",1)[0]==t.order.orderRef.rsplit(":",1)[0]
+        and role(x,None) in ("TP","SL") and role(x,None)!=r]
+    if len(siblings)>1:raise ValueError("Multiple sibling exits; inspect IBKR")
+    return siblings[0] if siblings else None
+
+def retained_exit_order(t,p,sibling,rid,account):
+    """Build one standalone exit only for a fully filled position."""
+    r=role(sibling,p)
+    o=sibling.order
+    n=abs(float(p.position))
+    if (r not in ("TP","SL") or not owned(t) or not owned(sibling)
+        or not account.startswith("DU") or t.order.account!=account or o.account!=account
+        or p.contract.conId!=sibling.contract.conId or p.contract.conId!=t.contract.conId
+        or not math.isfinite(n) or n<1 or int(n)!=n or n>100
+        or (p.contract.symbol=="MES" and n!=1)
+        or any(x.orderStatus.status not in WORKING or x.orderStatus.filled!=0
+               or x.order.totalQuantity!=n or x.order.action!=("SELL" if p.position>0 else "BUY")
+               for x in (t,sibling))
+        or o.orderType!=("LMT" if r=="TP" else "STP")):
+        raise ValueError("Exact filled position and unfilled exits required; inspect IBKR")
+    price=order_price(o)
+    if not isinstance(price,(int,float)) or not math.isfinite(price) or not 0<price<1e7:
+        raise ValueError("Invalid surviving exit price")
+    return Order(account=account,action=o.action,orderType=o.orderType,
+                 totalQuantity=int(n),tif=o.tif,outsideRth=o.outsideRth,transmit=True,
+                 orderRef=PREFIX+rid+":"+r,
+                 **({"lmtPrice":price} if r=="TP" else {"auxPrice":price}))
+
 def clear_candidates(positions,orders):
     """Only ASJR pilot orders, and only when no pilot position is open."""
     if positions:raise ValueError("Open position exists; use Close position, not Clear pending")
@@ -667,6 +701,38 @@ class VisualTrading:
             await asyncio.sleep(.1)
         raise ValueError("Cancellation not confirmed; inspect IBKR")
 
+    async def cancel_retain_exit(self,rid,t,sibling,p,replacement):
+        """One explicit operator command, never retry uncertain outcomes."""
+        from paper_account import broker
+        symbol=p.contract.symbol
+        cid=p.contract.conId
+        original_quantity=float(p.position)
+        self.targets(rid,[t,sibling])
+        await self.cancel_wait([t])
+        # IBKR may cancel the OCA sibling asynchronously. Never replace
+        # while any previous exit could still execute.
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline and self.ib.isConnected():
+            if sibling.orderStatus.status in TERMINAL:break
+            await asyncio.sleep(.1)
+        if any(x.orderStatus.status not in ("Cancelled","ApiCancelled") or x.orderStatus.filled!=0
+               for x in (t,sibling)):
+            raise ValueError("Sibling cancellation not positively confirmed; inspect IBKR; no replacement sent")
+        ps,ts=await broker(self)
+        current=[x for x in ps if x.contract.symbol==symbol or x.contract.conId==cid]
+        working=[x for x in ts if x.contract.symbol==symbol or x.contract.conId==cid]
+        local=[x for x in self.ib.openTrades() if x.contract.symbol==symbol or x.contract.conId==cid]
+        if (len(current)!=1 or current[0].contract.conId!=cid or float(current[0].position)!=original_quantity
+            or working or any(x.orderStatus.status not in TERMINAL for x in local)):
+            raise ValueError("Position or orders changed; no replacement sent; inspect IBKR")
+        replacement.orderId=self.ib.client.getReqId()
+        self.db.execute("INSERT OR IGNORE INTO request_targets VALUES(?,?)",(rid,replacement.orderRef))
+        self.db.commit()
+        new=self.ib.placeOrder(sibling.contract,replacement)
+        outcome=await self.ack([new])
+        if outcome!="acknowledged":raise ValueError("Replacement exit acknowledgement uncertain; inspect IBKR")
+        return outcome
+
     async def clear_pending(self,d,symbol,ps,ts):
         """Called under the execution lock; never global-cancel or place an order."""
         if d.get("confirmed") is not True:raise ValueError("Confirm clearing all ASJR pending orders")
@@ -837,6 +903,15 @@ class VisualTrading:
                     if a=="cancel":
                         if d.get("expected_role")!=r:raise ValueError("Order role changed; confirm again")
                         group=cancellation_group(t,p,ts)
+                        sibling=sibling_exit(t,ts) if getattr(self,"paper_market",None) is not None else None
+                        if sibling is not None:
+                            if not p or any(role(x,p)=="ENTRY" for x in ts):
+                                raise ValueError("Linked exits on pending/partial entry: edit levels or cancel entry; independent cancellation requires filled position")
+                            if d.get("retain_other_exit") is not True:
+                                raise ValueError("Confirm cancel and retain opposite exit in V2")
+                            if len(ts)!=2:
+                                raise ValueError("Exact two working exits required")
+                            replacement=retained_exit_order(t,p,sibling,rid,self.account)
                     if a=="modify":
                         if self.modification_unresolved(symbol):
                             raise ValueError("Previous price modification unresolved; inspect IBKR")
@@ -866,7 +941,7 @@ class VisualTrading:
                 LOG.warning("Paper order blocked: scheduled IBKR maintenance")
                 raise ValueError(blocked_message())
             if a=="open":assign_bracket_ids(orders,self.ib.client)
-            self.record(rid,a,symbol)
+            self.record(rid,"cancel_retain" if a=="cancel" and sibling is not None else a,symbol)
             started=time.monotonic()
             AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s sending",a,symbol,rid)
             outcome="acknowledged"
@@ -885,8 +960,10 @@ class VisualTrading:
                                for x in self.broker_orders):
                         outcome="pending"
                 elif a=="cancel":
-                    self.targets(rid,group)
-                    await self.cancel_wait(group)
+                    if sibling is not None:outcome=await self.cancel_retain_exit(rid,t,sibling,p,replacement)
+                    else:
+                        self.targets(rid,group)
+                        await self.cancel_wait(group)
                 elif a=="close":
                     # Use the same contract qualification and exit routine as the verified account flatten.
                     from paper_account import prepare_contract,close_one
