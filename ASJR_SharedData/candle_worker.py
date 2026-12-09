@@ -218,6 +218,7 @@ class CandleWorker:
         for bars,callback,_ in self.active.values():
             bars.updateEvent -= callback
         self.active.clear();self.developing.clear();self.updated.clear()
+        self.accept_updates=False
         self.next_stream=max(self.next_stream,self.mono()+RETRY_SECONDS)
 
     def bar_reset(self,ib,req_id):

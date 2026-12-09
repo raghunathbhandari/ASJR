@@ -20,7 +20,7 @@ from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
 from .health import PORT_HOLD, COVERAGE_HOLD, latch_port, latch_coverage, publish, heartbeat
 from .reviewed_repair import load_reviewed,restore_rows,annotate
 from .ticker_registry import RegistryStore
-from .multi_ticker_import import MultiTickerImport
+from .multi_ticker_import import MultiTickerImport,CANDLE_HOLD
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent.parent / 'ASJR_OrderFlow_v1'  # existing config location, not import ownership
@@ -72,6 +72,9 @@ class Collector:
             raise ValueError("OF_ACTIVE_LIMIT must be 1 or 2 for V1")
         self.multi=None
         registry_store=RegistryStore(self.runtime)
+        if not demo and os.path.lexists(self.runtime/CANDLE_HOLD):
+            self.db.close()
+            raise RuntimeError("Secondary candle persistence hold; reviewed recovery required")
         # Private explicit registry opt-in inside the already fenced shared candidate.
         # No automatic creation/migration or change to the legacy V1 importer.
         if not demo and os.path.lexists(registry_store.path):
@@ -582,7 +585,7 @@ class Collector:
                     self.connection_error=''
                 LOG.info("Collector socket connected")
                 self.ib.reqMarketDataType(1)
-                if self.multi is not None:self.multi.connected()
+                if self.multi is not None and self.state=="CONNECTED":self.multi.connected()
                 if self.gapfill:
                     gap_task=asyncio.create_task(self.gapfill.run(self))
                     self.gap_task=gap_task
@@ -626,8 +629,10 @@ class Collector:
                 if self.multi is not None:
                     self.multi.disconnected()
                     # Flush already accepted closed bars; never flush a developing bar.
-                    while self.multi.worker.pending:
-                        self.multi.worker.flush()
+                    try:
+                        while self.multi.worker.pending:
+                            self.multi.worker.flush()
+                    finally:self.multi.persist_fault()
             self._writer_check()
             self.reconnect_attempts=min(5,self.reconnect_attempts+1)
             await asyncio.sleep(min(300,20*2**(self.reconnect_attempts-1)))

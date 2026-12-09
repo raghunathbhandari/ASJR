@@ -72,3 +72,44 @@ class MultiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(m.worker.accept_updates)
                 self.assertFalse(m.worker.updated)
             finally:db.close()
+
+    def test_fault_evidence_survives_restart(self):
+        from .multi_ticker_import import CANDLE_HOLD
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                o=SimpleNamespace(runtime=Path(tmp),db=db)
+                m=MultiTickerImport(o,Registry.defaults())
+                m.worker.write_fault=True
+                m.persist_fault()
+                self.assertTrue((o.runtime/CANDLE_HOLD).is_file())
+                with self.assertRaises(RuntimeError):MultiTickerImport(o,Registry.defaults())
+            finally:db.close()
+
+    async def test_history_connection_failure_does_not_restart_ticks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                o=SimpleNamespace(runtime=Path(tmp),db=db,reconnect_required=False)
+                r=Registry.defaults().add_secondary(QualifiedStock("NVDA",101,"NASDAQ","0.01"))
+                m=MultiTickerImport(o,r)
+                async def fail():raise ConnectionError("fixture")
+                s=SimpleNamespace(allowed=lambda:True,delay=lambda:0,ensure=fail)
+                self.assertTrue(await m.step(s))
+                self.assertFalse(o.reconnect_required)
+            finally:db.close()
+
+    async def test_uncertain_start_cancellation_requires_reconnect(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as tmp:
+            db=sqlite3.connect(":memory:")
+            try:
+                o=SimpleNamespace(runtime=Path(tmp),db=db,reconnect_required=False)
+                r=Registry.defaults().add_secondary(QualifiedStock("NVDA",101,"NASDAQ","0.01"))
+                m=MultiTickerImport(o,r)
+                async def yes():return True
+                async def cancelled(operation):raise asyncio.CancelledError()
+                s=SimpleNamespace(allowed=lambda:True,delay=lambda:0,ensure=yes,external_request=cancelled)
+                with self.assertRaises(asyncio.CancelledError):await m.step(s)
+                self.assertTrue(o.reconnect_required)
+            finally:db.close()

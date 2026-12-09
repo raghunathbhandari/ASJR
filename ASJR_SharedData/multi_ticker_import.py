@@ -5,17 +5,21 @@ HistorySession is the sole scheduler/lease for initial streams and recovery.
 """
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import asyncio
+import os
 import time
 import sqlite3
 from .ticker_registry import RegistryStore, PRIMARY_FUTURES
 from .candle_worker import CandleStore, CandleWorker, RecoveryWindow
 from .referencefill import schedule_sessions, clock
 from .history_session import HistoryDeferred
+from .health import atomic_json
 
 ET=ZoneInfo("America/New_York")
 CALENDAR_REFRESH=1800
 GAP_CHECK=300
 ERROR_RETRY=60
+CANDLE_HOLD="secondary_candle_persistence_hold.json"
 
 def session_plan(con_id,sessions,now):
     """Use broker dates and windows; never assume a holiday/overnight session.
@@ -52,6 +56,8 @@ def stock_contract(meta):
 class MultiTickerImport:
     def __init__(self,owner,registry,clock_fn=time.time,mono=time.monotonic,contract_for=stock_contract):
         self.owner=owner
+        if os.path.lexists(owner.runtime/CANDLE_HOLD):
+            raise RuntimeError("Secondary candle persistence hold; reviewed recovery required")
         self.clock,self.mono,self.contract_for=clock_fn,mono,contract_for
         self.store=RegistryStore(owner.runtime)
         self.worker=CandleWorker(CandleStore(owner.db),clock_fn,mono)
@@ -146,10 +152,27 @@ class MultiTickerImport:
         for w in list(self.worker.windows):
             if w.con_id==key and (w.day,w.start) not in allowed:
                 self.worker.windows.pop(w,None);self.worker.retry.pop(w,None)
-        self.worker.queue_windows(plan["windows"])
+        # Avoid requeuing fully stored windows on every five-minute check.
+        needed=[]
+        for w in plan["windows"]:
+            if self.worker.store.missing(key,w.start,w.stop):
+                needed.append(w)
+            else:
+                for old in list(self.worker.windows):
+                    if (old.con_id,old.day,old.start)==(key,w.day,w.start):
+                        self.worker.windows.pop(old,None);self.worker.retry.pop(old,None)
+        self.worker.queue_windows(needed)
+
+    def persist_fault(self):
+        """Keep durable evidence until a separately reviewed recovery."""
+        if self.worker.write_fault and not os.path.lexists(self.owner.runtime/CANDLE_HOLD):
+            h=self.worker.health()
+            atomic_json(self.owner.runtime/CANDLE_HOLD,dict(format=1,created=self.clock(),
+                reason="secondary_candle_persistence_unverified",
+                pending_rows=h["pending_rows"],dropped=h["dropped"]))
 
     def maintenance(self):
-        """Fast owner-loop work, no broker requests or sleeps."""
+        """Fast owner-loop work, no new broker requests or sleeps."""
         self.reload()
         if self.owner.ib and self.owner.ib.isConnected():
             for key,(_,_,meta) in list(self.worker.active.items()):
@@ -162,6 +185,7 @@ class MultiTickerImport:
             except sqlite3.OperationalError:
                 # Keep buffered rows and latch a visible fault; no silent data loss.
                 pass
+        self.persist_fault()
         if self.mono()>=self.next_check:
             self.next_check=self.mono()+GAP_CHECK
             for key in self.worker.desired:self._plan(key)
@@ -184,11 +208,21 @@ class MultiTickerImport:
         if not w.stream_busy and w.mono()>=w.next_stream and any(k not in w.active and w.mono()>=w.stream_retry.get(k,0) for k in w.desired):
             try:
                 if not await session.ensure():return False
+            except HistoryDeferred:return False
+            except Exception:
+                # Historical socket trouble must not restart the healthy tick owner.
+                return True
+            try:
                 # Reserve the same durable global history budget before the
                 # live client starts its keepUpToDate historical subscription.
                 await session.external_request(lambda:w.reconcile(self.owner.ib,self.contract_for,session.allowed))
                 return True
             except HistoryDeferred:return False
+            except asyncio.CancelledError:
+                # ib_insync may have sent a keepUpToDate request before cancellation.
+                # Only a confirmed disconnect can fence unknown subscription ownership.
+                self.owner.reconnect_required=True
+                raise
             except Exception:
                 # Unknown cancellation/ownership: reconnect live socket, never duplicate.
                 self.owner.reconnect_required=True
