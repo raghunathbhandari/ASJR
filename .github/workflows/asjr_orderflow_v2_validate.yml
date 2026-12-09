@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.50 validate chart-scoped frame updates, settings, layout and preserved shared feed.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.51 validate direct TP/SL amendment, stable pending overlay and guarded sibling retention.
 on:
   workflow_dispatch:
   push:
