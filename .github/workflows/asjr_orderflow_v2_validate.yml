@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.45 validate routine shared PAPER restart, 60-second owner handover and retained request pacing.
+# Normal code pushes remain manual-only; explicitly changing this workflow requests a regression run. V2.0.46 validate final bracket ID allocation after what-if margin checks.
 on:
   workflow_dispatch:
   push:
