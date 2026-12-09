@@ -55,6 +55,10 @@ def probe_chart():
     with opener.open(BASE+"/api/state?symbol=MES&minutes=5&view=v2",timeout=35) as response:
         require(response.status==200,"Chart endpoint did not respond successfully")
 
+def paper_verified(p):
+    return (p.get("valid") is True and p.get("account_verified") is True and
+            all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved")))
+
 def online():
     probe_chart()
     current=api("/api/v2/tickers")
@@ -69,8 +73,7 @@ def online():
         require(r["status"] not in ("FAIL","UNKNOWN"),"Health blocker: "+n)
         require(r["status"]!="WARN" or n in ("Port 4002","IBKR events"),"Review health warning: "+n)
     p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
-    require(p.get("valid") is True and p.get("account_verified") is True and
-            all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved")),
+    require(paper_verified(p),
             "Fresh broker flat/no orders/zero unresolved not verified")
     result=plan(api("/api/watchlist"))
     require(set(result["primary_enabled"])=={"MES","COHR"} and result["primary_disabled"]==["MNQ"],
@@ -200,7 +203,7 @@ def main():
                 require(reg.desired_ticks()==("MES","COHR") and any(s.instrument.symbol=="AMD" and not s.enabled for s in reg.secondary),
                         "Unexpected active registry")
                 p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
-                if not (p.get("valid") is True and p.get("account_verified") is True and all(type(p.get(k)) is int and p[k]==0 for k in ("positions","working_orders","unresolved"))):
+                if not (paper_verified(p)):
                     time.sleep(5)
                     continue
                 print("PAPER ACTIVE | Secondary Add available; verified flat PAPER account. Test secondary feed and chart readiness in the UI.")
