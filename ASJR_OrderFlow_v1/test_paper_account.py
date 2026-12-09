@@ -23,6 +23,18 @@ class AccountTest(unittest.TestCase):
         self.assertFalse(safe_position(N(position=1.5,contract=N(conId=1,secType="FUT"))))
         self.assertFalse(safe_position(N(position=1,contract=N(conId=1,secType="OPT"))))
 
+    def test_market_session_uses_broker_calendar(self):
+        from datetime import datetime,timezone
+        from paper_account import market_session_open
+        d=N(timeZoneId="US/Eastern",liquidHours="20261209:0930-20261209:1600;20261210:CLOSED")
+        for hour,minute,expected in [(14,29,False),(14,30,True),(20,59,True),(21,0,False),(21,1,False)]:
+            self.assertEqual(market_session_open(d,datetime(2026,12,9,hour,minute,tzinfo=timezone.utc)),expected)
+        self.assertFalse(market_session_open(d,datetime(2026,12,10,15,tzinfo=timezone.utc)))
+        d.liquidHours="20261127:0930-20261127:1300"
+        self.assertFalse(market_session_open(d,datetime(2026,11,27,18,tzinfo=timezone.utc)))
+        d.liquidHours="unverified"
+        self.assertFalse(market_session_open(d,datetime(2026,11,27,16,tzinfo=timezone.utc)))
+
     def test_operator_review_keeps_original_rows(self):
         import sqlite3
         from paper_account import dismiss_stale
