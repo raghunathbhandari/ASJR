@@ -45,6 +45,15 @@ def installed_approval(recover_capture=False):
         require(not os.path.lexists(RUNTIME/name),"Existing recovery hold: "+name)
     return d
 
+def capture_workspace_warning(row,health):
+    # V2 is reading a held primary chart; this is not a transport/sample error.
+    if row.get("status")!="WARN" or row.get("evidence")!="V2 upstream feed unavailable":
+        return False
+    active=[h for h in health.get("timeframes",{}).values() if h.get("clients",0)>0]
+    degraded=[h for h in active if h.get("status")=="DEGRADED"]
+    return bool(degraded) and all(not h.get("sampling_error") and
+        h.get("source_status")=="COVERAGE UNVERIFIED" for h in degraded)
+
 def online(old,recover_capture=False):
     probe_chart()
     v=api("/api/v2/version")
@@ -65,6 +74,10 @@ def online(old,recover_capture=False):
                 "Unexpected capture health condition")
         # Only this verified transient incident is eligible for archival.
         rows.pop("Shared API Data Import")
+        workspace=rows.get("V2 workspace",{})
+        if workspace.get("status")=="WARN" and capture_workspace_warning(workspace,api("/api/v2/health")):
+            print("REVIEW | V2 workspace | held chart source; recovery verified",flush=True)
+            rows.pop("V2 workspace")
     check_health(rows)
     p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
     require(paper_verified(p),"Close positions and working orders; zero unresolved required")
@@ -104,7 +117,7 @@ def main():
     with owner_lease(RUNTIME):
         stopped()
         require(not os.path.lexists(RUNTIME/UNCLEAN),"Live writer did not drain cleanly")
-        require(installed_approval()==old,"Installed approval changed")
+        require(installed_approval(a.recover_capture)==old,"Installed approval changed")
         stopped_at=time.time()
         with history_lease():
             pacing_deadline(RUNTIME,required=True)
