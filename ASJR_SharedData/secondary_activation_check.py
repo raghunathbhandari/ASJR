@@ -86,7 +86,7 @@ def main():
         print("PAPER |",json.dumps({"verified":paper.get("account_verified") is True,**counts}))
         if paper.get("valid") is not True or paper.get("account_verified") is not True or any(type(v) is not int or v!=0 for v in counts.values()):
             blockers.append("Positive flat PAPER account, zero working orders and zero unresolved requests required")
-    health=check("Health",lambda:api("/api/diagnostics"))
+    health=check("Health",lambda:api("/api/diagnostics",{}))
     if health:
         rows=health.get("checks",[])
         if not isinstance(rows,list):blockers.append("Invalid diagnostic checks")
