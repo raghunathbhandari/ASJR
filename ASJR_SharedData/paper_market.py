@@ -3,6 +3,7 @@
 No independent connection, background worker or order placement.
 """
 import asyncio
+import copy
 import math
 import time
 from datetime import datetime, timezone
@@ -68,6 +69,22 @@ class PaperMarket:
         if not all(math.isfinite(x) and x>0 for x in (t.bidSize,t.askSize)):
             raise ValueError("Positive bid/ask sizes required")
         return bid,ask
+
+    async def buying_power(self,ib,contract,entry):
+        """Broker what-if only, not a guarantee of margin or fill."""
+        self._bind(ib)
+        order=copy.copy(entry)
+        order.transmit=True
+        order.parentId=0
+        state=await asyncio.wait_for(ib.whatIfOrderAsync(contract,order),8)
+        self._bind(ib)
+        try:
+            margin=float(state.initMarginAfter)
+            equity=float(state.equityWithLoanAfter)
+        except (AttributeError,ValueError,TypeError) as exc:
+            raise ValueError("Broker margin estimate unavailable") from exc
+        if not all(math.isfinite(v) and abs(v)<1e100 for v in (margin,equity)) or margin<0 or equity<margin:
+            raise ValueError("Insufficient or unverified broker margin")
 
     def clear(self):
         self.cache.clear()
