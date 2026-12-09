@@ -32,4 +32,15 @@ class PilotTests(unittest.TestCase):
         self.assertFalse(pilot.paper_verified({"valid":True,"account_verified":True,"positions":False,"working_orders":0,"unresolved":0}))
         self.assertTrue(pilot.paper_verified({"valid":True,"account_verified":True,"positions":0,"working_orders":0,"unresolved":0}))
 
+    def test_backfill_active_retry_not_failure(self):
+        names=("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")
+        rows={n:dict(name=n,status="PASS") for n in names}
+        rows["Backfill"].update(status="WARN",evidence="Worker active; MES; 2 recent failure/retry events (bounded)")
+        pilot.check_health(rows)
+        for status,evidence in [("WARN","Resource guard active"),("FAIL","Historical worker not running"),("UNKNOWN","Worker not verified"),("SKIP","New imports paused")]:
+            rows["Backfill"].update(status=status,evidence=evidence)
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(RuntimeError,"Backfill"):
+                    pilot.check_health(rows)
+
 if __name__=="__main__":unittest.main()
