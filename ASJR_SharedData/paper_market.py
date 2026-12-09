@@ -96,6 +96,7 @@ class PaperMarket:
         """Broker what-if only, not a guarantee of margin or fill."""
         self._bind(ib)
         order=copy.copy(entry)
+        order.orderId=0  # simulation receives its own broker request ID
         order.transmit=True
         order.parentId=0
         state=await asyncio.wait_for(ib.whatIfOrderAsync(contract,order),8)
