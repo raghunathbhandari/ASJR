@@ -47,6 +47,29 @@ const ASJRWorkspaceTools=(()=>{
   function move(step){const p=getPanel(active),bars=p?.bars||[];if(!bars.length)return;if(step===0)p.select(null);else{const ix=bars.findIndex(b=>b.time===getSelected(active)),i=ix<0?bars.length-1:ix;p.select(bars[Math.max(0,Math.min(bars.length-1,i+step))].time);}refreshReview();}
   by("reviewPrev").onclick=()=>move(-1);by("reviewNext").onclick=()=>move(1);by("reviewLatest").onclick=()=>move(0);
   initWatchlist(onSaved);
+  // Read the actual server mode; selecting a requested mode is not activation.
+  const modeDialog=by("tradingModeDialog"),modeChoice=by("requestedTradingMode"),modeStatus=by("activeTradingMode"),modeResult=by("tradingModeResult"),modeCheck=by("validateTradingMode");
+  let modeBusy=false;
+  async function modeRequest(path,data){
+   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),30000);
+   try{const r=await fetch(path,data?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),signal:ctl.signal}:{cache:"no-store",signal:ctl.signal});const result=await r.json();if(!r.ok)throw Error("Mode validation unavailable");return result;}finally{clearTimeout(timer);}
+  }
+  function showMode(r){modeStatus.textContent="Active mode: "+r.active_mode+(r.paper_enabled?" · PAPER execution enabled":" · execution disabled");}
+  function modeLock(v){modeBusy=v;modeChoice.disabled=modeCheck.disabled=by("closeTradingMode").disabled=v;}
+  by("openTradingMode").onclick=async()=>{
+   if(modeBusy)return;
+   modeChoice.value="PAPER";modeStatus.textContent="Checking server mode…";modeResult.textContent="Choose a mode and validate; no connection is switched.";
+   modeDialog.showModal();modeLock(true);
+   try{showMode(await modeRequest("/api/v2/trading-mode"));}catch{modeStatus.textContent="Active mode: unknown";modeResult.textContent="Server mode unavailable.";}finally{modeLock(false);}
+  };
+  modeChoice.onchange=()=>{modeResult.textContent="Validation required. Current mode is unchanged.";};
+  modeCheck.onclick=async()=>{
+   if(modeBusy)return;modeLock(true);modeResult.textContent="Validating…";
+   try{const r=await modeRequest("/api/v2/trading-mode/validate",{mode:modeChoice.value});showMode(r);modeResult.textContent=r.valid?"PAPER account verified, flat, no working or unresolved orders. Mode unchanged.":"Blocked: "+(r.blockers||["Validation unavailable"]).join(" · ");}catch{modeResult.textContent="Validation unavailable. Mode unchanged.";}finally{modeLock(false);}
+  };
+  by("closeTradingMode").onclick=()=>{if(!modeBusy)modeDialog.close();};
+  modeDialog.addEventListener("cancel",e=>{if(modeBusy)e.preventDefault();});
+
   const clock=()=>{by("ukClock").textContent=new Date().toLocaleTimeString("en-GB",{timeZone:"Europe/London",hour12:false})+" UK";};clock();setInterval(()=>{if(!document.hidden)clock();},1000);
   return {refreshReview};
  }
