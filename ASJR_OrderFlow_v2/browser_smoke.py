@@ -418,7 +418,66 @@ with sync_playwright() as p:
     expect(page.locator('#mainChart')).to_be_visible()
     expect(page.locator('#footprint')).to_be_visible()
     assert page.evaluate("window.requests.every(r=>r.path!=='/api/v2/paper/order')")
+    # Isolated mocked acknowledgement: no chart reset, no socket reconnect,
+    # one pending draft layer which hands off to the same broker overlay.
+    page.set_viewport_size({'width':1920,'height':1000})
+    page.evaluate("window.mockPacket.data.last_ts=Math.floor(Date.now()/1000)-1;window.mockPacket.data.age=1")
+    page.evaluate("selectTicker('MES')")
+    expect(page.locator('#instrument')).to_contain_text('MESZ6')
+    expect(page.locator('#status')).to_have_text('Receiving')
+    page.click('#tradeTab')
+    page.evaluate("""()=>{
+      window.fixtureBroker={connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true};
+      paperView.acceptAccount({type:'account',symbol:'MES',epoch:0,revision:2,capability:true,age:0,state:window.fixtureBroker});
+      const original=window.fetch;
+      window.fetch=(input,options={})=>{
+        const path=new URL(String(input),location.href).pathname;
+        if(path!=='/api/v2/paper/order')return original(input,options);
+        const request=JSON.parse(options.body);
+        if(request.action!=='open'||request.symbol!=='MES'||request.quantity!==1||request.confirmed!==true)throw Error('Invalid simulated order');
+        window.requests.push({path,method:'POST',fixture:true});
+        return new Promise(resolve=>{
+          window.resolveFixtureOrder=()=>{
+            const orders=[['ENTRY',request.entry],['TP',request.tp],['SL',request.sl]].map(([role,price],i)=>({id:100+i,conId:42,role,price,kind:role==='SL'?'STP':'LMT',side:role==='ENTRY'?'BUY':'SELL',quantity:1,filled:0,status:'Submitted',owned:true,editable:true,cancellable:true}));
+            window.fixtureBroker={...window.fixtureBroker,orders,can_open:false};
+            resolve(new Response(JSON.stringify({outcome:'acknowledged',account_epoch:1,state:window.fixtureBroker}),{headers:{'Content-Type':'application/json'}}));
+          };
+        });
+      };
+    }""")
+    expect(page.locator('#paperCapability')).to_contain_text('Paper route available')
+    page.click('#buyDraft');page.click('#limitDraft')
+    for field,value in [('sl','100'),('tp','102')]:
+        page.locator('#'+field).fill(value);page.locator('#'+field).press('Tab')
+    expect(page.locator('#draftOrderLayer .draft-order-line')).to_have_count(3)
+    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    page.evaluate("""()=>{
+      window.fixtureSocket=window.mockSocket;window.chartChanges=[];
+      for(const id of ['candle','vwap','footprint'])for(const method of ['update','clear','fit']){
+        const panel=panels[id],original=panel[method];
+        panel[method]=function(...args){window.chartChanges.push(id+':'+method);return original.apply(this,args)};
+      }
+    }""")
+    page.click('#okDraft')
+    expect(page.locator('#draftOrderLayer [data-submitting=true]')).to_have_count(3)
+    expect(page.locator('#okDraft')).to_be_disabled()
+    expect(page.locator('#draftOrderLayer [data-field=entry] button')).to_contain_text('PENDING')
+    assert page.evaluate("window.fixtureSocket===window.mockSocket&&window.chartChanges.length===0"),page.evaluate('window.chartChanges')
+    page.evaluate("window.resolveFixtureOrder()")
+    expect(page.locator('#paperActionStatus')).to_contain_text('Broker request acknowledged')
+    expect(page.locator('#draftOrderLayer .draft-order-line')).to_have_count(0)
+    expect(page.locator('#workingOrderLayer .working-order-line')).to_have_count(3)
+    expect(page.locator('#workingOrderLayer [data-role=ENTRY] button').first).to_contain_text('BUY LIMIT')
+    page.evaluate("""()=>{
+      window.savedTp=document.querySelector('#workingOrderLayer [data-role=TP]');
+      const orders=window.fixtureBroker.orders.map(o=>o.role==='TP'?{...o,price:102.25}:o);
+      paperView.acceptAccount({type:'account',symbol:'MES',epoch:1,revision:2,capability:true,age:0,state:{...window.fixtureBroker,orders}});
+    }""")
+    expect(page.locator('#workingOrderLayer [data-role=TP] button').first).to_contain_text('102.25')
+    assert page.evaluate("window.savedTp===document.querySelector('#workingOrderLayer [data-role=TP]')&&window.fixtureSocket===window.mockSocket&&window.chartChanges.length===0"),page.evaluate('window.chartChanges')
+    assert page.evaluate("window.requests.filter(r=>r.path==='/api/v2/paper/order').length===1&&window.requests.find(r=>r.path==='/api/v2/paper/order').fixture===true")
+    capture(page,'04-order-overlay-handoff')
     assert page.evaluate('window.unexpected.length===0'),page.evaluate('window.unexpected')
     assert not errors,errors
     browser.close()
-print('PASS: actual vendor browser fixture; charts, data patch, dialogs, test draft, logs, recovery display, mobile; no broker orders')
+print('PASS: actual vendor browser fixture; charts, data patch, dialogs, test draft, logs, recovery display, mobile, mocked order-overlay handoff; no broker orders')
