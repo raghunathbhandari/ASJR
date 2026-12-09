@@ -184,9 +184,13 @@ class DecemberCandles:
         else:collector.future_fill.cache.pop(f"FUT:{s}:{c.conId}",None)
         LOG.info("DECEMBER OHLCV | %s | %s %s returned_minutes=%d",s,day,kind,len(rows))
 
-def manual_allowed(runtime):
+def shared_fenced(runtime):
+    # Match the V1 ManualCandles import contract; retain fail-closed shared ownership.
     from .health import ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD
-    return not any((Path(runtime)/name).exists() for name in (ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,'shared_import_pilot_approval.json'))
+    return any(os.path.lexists(Path(runtime)/name) for name in (ENABLE,PORT_HOLD,UNCLEAN,COVERAGE_HOLD,'shared_import_pilot_approval.json','shared_import_recovery_approval.json','secondary_candle_persistence_hold.json'))
+
+def manual_allowed(runtime):
+    return not shared_fenced(runtime)
 
 async def manual_import():
     if not manual_allowed(RUNTIME):raise SystemExit('Shared import ownership or safety hold: manual seed disabled')
