@@ -63,7 +63,7 @@ with sync_playwright() as p:
     page.add_style_tag(content=(ROOT/'web/style.css').read_text())
     page.evaluate('''packet=>{
       window.mockPacket=packet;window.requests=[];window.unexpected=[];
-      window.WebSocket=class{constructor(url){window.mockSocket=this;this.params=new URLSearchParams(url.split('?')[1]);this.frames=this.params.get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;if(tf>=1440){const b=p.data.bars.at(-1);p.data.bars=[{...b,period_key:tf===1440?'2026-12-08':'2026-12-07',period_day:'2026-12-08',minute_count:30,footprint:[],delta:null,unknown:null}];p.data.vwap_points=[];p.data.bubbles=[];}this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
+      window.WebSocket=class{constructor(url){window.mockSocket=this;this.params=new URLSearchParams(url.split('?')[1]);this.frames=this.params.get('frames').split(',').map(Number);setTimeout(()=>{for(const tf of this.frames){if(window.fixtureHoldSymbol===window.mockPacket.data.symbol){this.onmessage?.({data:JSON.stringify({type:'waiting',timeframe:tf})});continue;}const p=structuredClone(window.mockPacket);p.timeframe=tf;p.data.timeframe=tf;if(tf>=1440){const b=p.data.bars.at(-1);p.data.bars=[{...b,period_key:tf===1440?'2026-12-08':'2026-12-07',period_day:'2026-12-08',minute_count:30,footprint:[],delta:null,unknown:null}];p.data.vwap_points=[];p.data.bubbles=[];}this.onmessage?.({data:JSON.stringify(p)});}this.onmessage?.({data:JSON.stringify({type:'account',symbol:'MES',epoch:0,revision:1,capability:false,age:0,state:{connected:true,mode:'PAPER',symbol:'MES',contract:'MESZ6',conId:42,position:null,positions:[],orders:[],can_open:true,can_manage:true}})});},20)}close(){this.onclose?.()}};
       window.fetch=async(input,options={})=>{
        const u=new URL(String(input),'http://localhost:8765'),method=options.method||'GET';
        window.requests.push({path:u.pathname,method});
@@ -79,7 +79,7 @@ with sync_playwright() as p:
         return json({selected:symbol,desired:['MES','COHR']});
        }
        if(u.pathname==='/api/v2/tickers'&&method==='GET')return json({available:false});
-       if(u.pathname==='/api/watchlist'&&method==='GET')return json({watchlist:['MES','AMD'],enabled:{MES:true,AMD:false},desired:['MES'],selected:'MES',futures:{MES:true,AMD:false}});
+       if(u.pathname==='/api/watchlist'&&method==='GET')return json(window.fixtureNavigation||{watchlist:['MES','AMD'],enabled:{MES:true,AMD:false},desired:['MES'],selected:'MES',futures:{MES:true,AMD:false}});
        if(u.pathname==='/api/v2/manual-candles'){
         if(method==='POST'){if(options.body!=='{}')throw Error('Unexpected downloader parameters');window.manualState='RUNNING';return json({state:'RUNNING',available:true,logs:['Fixture downloader started']});}
         return json({state:window.manualState||'IDLE',available:true,logs:window.manualState?['Fixture downloader started']:[]});
@@ -435,6 +435,35 @@ with sync_playwright() as p:
     expect(page.locator('.watch-row[data-symbol="COHR"]')).to_have_attribute('aria-current','true')
     assert page.evaluate("window.selectedRequests.join(',')==='AMD,COHR'")
     assert page.evaluate("['candle','vwap','footprint'].every(id=>panelState(id)?.symbol==='COHR')")
+    # A disabled symbol with no chart snapshot must never trap navigation.
+    page.evaluate("""()=>{
+      window.fixtureHoldSymbol='AMD';
+      window.mockPacket.data.enabled={MES:true,COHR:true,AMD:false};
+      window.mockPacket.data.watch_rows=window.mockPacket.data.watch_rows.map(r=>r.symbol==='AMD'?{...r,enabled:false,status:'DISABLED'}:r);
+      window.fixtureNavigation={watchlist:['MES','COHR','AMD'],enabled:{MES:true,COHR:true,AMD:false},selected:'AMD',watch_rows:window.mockPacket.data.watch_rows};
+    }""")
+    page.select_option('#ticker','AMD')
+    expect(page.locator('#status')).to_contain_text('DISABLED')
+    expect(page.locator('#ticker')).to_be_enabled()
+    expect(page.locator('#buyDraft')).to_be_disabled()
+    expect(page.locator('.watch-row[data-symbol="COHR"]')).to_be_enabled()
+    assert page.evaluate("state===null")
+    page.click('.watch-row[data-symbol="COHR"]')
+    expect(page.locator('#instrument')).to_contain_text('COHR')
+    # A disabled symbol with stored bars remains viewable but not tradable.
+    page.evaluate("""()=>{
+      window.fixtureHoldSymbol=null;
+      window.mockPacket.data.status='DISABLED';
+      window.mockPacket.data.age=null;
+    }""")
+    page.select_option('#ticker','AMD')
+    expect(page.locator('#instrument')).to_contain_text('DISABLED')
+    expect(page.locator('#buyDraft')).to_be_disabled()
+    expect(page.locator('#ticker')).to_be_enabled()
+    page.evaluate("window.mockPacket.data.status='RECEIVING';window.mockPacket.data.age=1;window.mockPacket.data.last_ts=Math.floor(Date.now()/1000)-1")
+    page.select_option('#ticker','COHR')
+    expect(page.locator('#instrument')).to_contain_text('COHR')
+    expect(page.locator('#status')).to_have_text('Receiving')
     page.set_viewport_size({'width':390,'height':844})
     assert_chart_headers()
     page.click('[data-maximize=footprint]')
