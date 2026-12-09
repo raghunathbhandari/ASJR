@@ -34,7 +34,7 @@ const ASJROrderHandles=(()=>{
     }
     node.row=row;node.line.dataset.role=row.role;node.line.dataset.pending=String(["PendingSubmit","ApiPending","PendingCancel"].includes(row.status));node.line.style.zIndex=(drag?.row.key||raised)===row.key?"100":"1";node.line.dataset.pnl=row.pnlValue>0?'positive':row.pnlValue<0?'negative':'flat';const y=scale?.y(row.price);
     node.line.style.display=Number.isFinite(y)&&y>=5&&y<=scale.floor-5?"flex":"none";
-    if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=orderLabel(row).trim()+" "+count(row.remaining??row.quantity)+" · "+formatPrice(row.price)+(row.amount?" | "+row.amount:"")+(node.line.dataset.pending==="true"?" · PENDING":"")+(row.stale?" · LAST KNOWN":"");}
+    if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=orderLabel(row).trim()+" "+count(row.remaining??row.quantity)+" · "+formatPrice(row.price)+(row.amount?" | "+row.amount:"")+(row.unconfirmed?" · UNCONFIRMED":node.line.dataset.pending==="true"?" · PENDING":"")+(row.stale?" · LAST KNOWN":"");}
     const crowded=rows.some(other=>other.key!==row.key&&Number.isFinite(scale?.y(other.price))&&Math.abs(scale.y(other.price)-y)<24);
     node.line.style.justifyContent=crowded?(row.role==="TP"?"flex-start":row.role==="SL"?"flex-end":"center"):"center";node.line.style.width=Math.max(0,scale?.axis||0)+"px";node.handle.disabled=!row.editable;node.remove.hidden=!row.removable;node.remove.disabled=!!drag;node.remove.setAttribute("aria-label",row.role==="POSITION"?"Close position":"Cancel "+row.role);
    }
