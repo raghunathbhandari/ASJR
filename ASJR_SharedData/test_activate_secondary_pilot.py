@@ -76,6 +76,19 @@ class PilotTests(unittest.TestCase):
         rows["Backfill"].update(status="FAIL",evidence="Historical worker not running")
         check_uat_release_health(rows)
         self.assertEqual(rows["Backfill"]["status"],"FAIL")
+        rows["Shared API Data Import"]=dict(name="Shared API Data Import",status="FAIL",evidence="Historical worker stopped")
+        check_uat_release_health(rows)
+        self.assertEqual(rows["Shared API Data Import"]["status"],"FAIL")
+        for fault in ("Live persistence fault","Secondary candle persistence fault","Importer heartbeat missing or stale","Interrupted capture; coverage review required","Live persistence backlog exceeds threshold"):
+            rows["Shared API Data Import"]["evidence"]=fault
+            with self.subTest(fault=fault):
+                with self.assertRaisesRegex(RuntimeError,"Shared API Data Import"):
+                    check_uat_release_health(rows)
+        rows["Shared API Data Import"]["evidence"]="Historical worker stopped"
+        rows["Backfill"]["status"]="PASS"
+        with self.assertRaisesRegex(RuntimeError,"Shared API Data Import"):
+            check_uat_release_health(rows)
+        rows["Backfill"]["status"]="FAIL"
         with self.assertRaisesRegex(RuntimeError,"Backfill"):
             pilot.check_health(rows)
         for name in ("IBKR API","SQLite","Order journal","Disk","Collector task"):
