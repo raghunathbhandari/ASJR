@@ -273,7 +273,7 @@ async def command(v,d):
             if len(targets)!=1 or not order_row(targets[0])["cancellable"]:raise ValueError("Order not owned by this client or cancellation already pending; use IBKR")
             # Avoid cancelling a bracket's protection or a partially filled entry.
             t=targets[0]
-            if any(p.contract.conId==t.contract.conId for p in ps):raise ValueError("Position exists; close via pilot controls or Close All")
+            if any(p.contract.conId==t.contract.conId for p in ps) and not ((t.order.orderRef or "").startswith("ASJRACCOUNT:") or (t.order.orderRef or "").startswith("ASJRVT:") and (t.order.orderRef or "").endswith(":CLOSE")):raise ValueError("Position exists; close via pilot controls or Close All")
             if t.order.parentId:raise ValueError("Cancel the entry parent rather than its protective child")
             targets += [x for x in ts if x.order.clientId==t.order.clientId and x.order.parentId==t.order.orderId]
         elif action=="cancel_all":
@@ -290,7 +290,7 @@ async def command(v,d):
         if not selected and not targets:return dict(outcome="nothing_to_do")
         qualified=[(p,await prepare_contract(v,p)) for p in selected]
         policies={c.conId:await close_policy(v,c,d.get("limit_price")) for p,c in qualified}
-        if action=="close" and any(t.order.orderRef.startswith("ASJRACCOUNT:") or t.order.orderRef.endswith(":CLOSE") for t in targets):
+        if action=="close" and any((t.order.orderRef or "").startswith("ASJRACCOUNT:") or (t.order.orderRef or "").endswith(":CLOSE") for t in targets):
             raise ValueError("A close order is already working; manage it in IBKR before submitting another")
         # Recheck after qualification; no order if positions or orders changed.
         ps2,ts2=await broker(v)
