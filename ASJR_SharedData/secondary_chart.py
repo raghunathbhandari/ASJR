@@ -114,9 +114,9 @@ class SecondaryCharts:
         updated=m.worker.updated.get(k)
         age=max(0,now-updated) if updated is not None else None
         watch_status=m.secondary_status(k,now)
-        status={"LIVE":"RECEIVING","CLOSED / UNVERIFIED":"SESSION CLOSED / UNVERIFIED",
+        status={"LIVE":"RECEIVING","BACKFILLING":"RECEIVING","CLOSED / UNVERIFIED":"SESSION CLOSED / UNVERIFIED",
                 "ERROR / UNVERIFIED":"COVERAGE UNVERIFIED"}.get(watch_status,watch_status)
-        return dict(payload,symbol=meta.symbol,contract=None,con_id=k,data_mode="candles",
+        return dict(payload,symbol=meta.symbol,contract=meta.symbol,con_id=k,data_mode="candles",
             instrument_meta=dict(con_id=k,min_tick=meta.min_tick,multiplier=1,currency="USD"),
             volume_unit="shares",bin_cents=1,status=status,connection=m.owner.state,demo=False,
             age=age,last_ts=updated if updated is not None else None,bars=bars,
