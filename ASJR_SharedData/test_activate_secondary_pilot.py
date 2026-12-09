@@ -47,6 +47,17 @@ class PilotTests(unittest.TestCase):
         self.assertTrue(all(d[k] is True for k in REQUIRED))
         self.assertEqual(old["commit"],"a"*40)
 
+    def test_recovery_workspace_warning_requires_held_source(self):
+        from .restart_shared_paper import capture_workspace_warning
+        row=dict(status="WARN",evidence="V2 upstream feed unavailable")
+        h=dict(timeframes={"5":dict(clients=1,status="DEGRADED",source_status="COVERAGE UNVERIFIED",sampling_error=None)})
+        self.assertTrue(capture_workspace_warning(row,h))
+        h["timeframes"]["5"]["sampling_error"]="fixture failure"
+        self.assertFalse(capture_workspace_warning(row,h))
+        h["timeframes"]["5"].update(sampling_error=None,source_status="DISCONNECTED")
+        self.assertFalse(capture_workspace_warning(row,h))
+        self.assertFalse(capture_workspace_warning(dict(status="FAIL"),h))
+
     def test_backfill_active_retry_not_failure(self):
         names=("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")
         rows={n:dict(name=n,status="PASS") for n in names}
