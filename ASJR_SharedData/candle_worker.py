@@ -118,6 +118,7 @@ class CandleWorker:
         self.stream_retry={}
         self.epoch=0
         self.recovery_busy=False
+        self.recovery_key=None
         self.stream_busy=False
         self.recovery_next=0.
         self.write_fault=False
@@ -317,6 +318,7 @@ class CandleWorker:
                 contract=contract_for(self.desired[w.con_id])
                 if (contract.conId,contract.secType,contract.currency,contract.exchange)!=(w.con_id,"STK","USD","SMART"):
                     raise ValueError("Contract identity mismatch")
+                self.recovery_key=w.con_id
                 bars=await session.reqHistoricalDataAsync(contract,
                     endDateTime=datetime.fromtimestamp(w.stop,timezone.utc),
                     durationStr="1 D",barSizeSetting="1 min",whatToShow="TRADES",
@@ -340,6 +342,7 @@ class CandleWorker:
                     self.windows.move_to_end(w)
                 return False
             finally:
+                self.recovery_key=None
                 self.recovery_busy=False
                 self.recovery_next=self.mono()+25
         return False
