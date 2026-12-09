@@ -141,3 +141,12 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 #tickerDialog #tickerMessage:empty{display:none}
 #tickerDialog .ticker-empty{font-size:12px;opacity:.7;padding:8px 0;margin:0}
 @media(max-width:480px){#tickerDialog .ticker-body{padding:10px 12px 14px}#tickerDialog .ticker-dialog-heading{padding:12px}#tickerDialog .ticker-entry{grid-template-columns:minmax(56px,1fr) minmax(60px,1fr);gap:6px}#tickerDialog .ticker-row-actions{grid-column:1/-1;justify-content:flex-start}#tickerDialog .ticker-row-actions button{min-height:32px}}
+
+/* Supporting charts: always reserve one compact OHLC row; never resize the plot on data updates. */
+#left .chart-detail{box-sizing:border-box;height:22px;min-height:22px;max-height:22px;flex:0 0 22px;flex-wrap:nowrap;overflow:hidden}
+#left .candle-readout{box-sizing:border-box;height:22px;min-height:22px;max-height:22px;flex:1 1 0;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;gap:5px;padding:0 4px;font-size:9px;line-height:12px;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#left .candle-readout::-webkit-scrollbar{display:none}
+#left .candle-readout>span{flex:0 0 auto;white-space:nowrap}
+#left .candle-readout .bar-info{font-weight:500}
+#left .candle-nav{box-sizing:border-box;height:22px;min-height:22px;max-height:22px;flex:0 0 auto;flex-wrap:nowrap;align-items:center;gap:2px;padding:0 3px;white-space:nowrap}
+#left .candle-nav button{box-sizing:border-box;min-height:0;height:18px;font-size:9px;line-height:12px;padding:1px 4px;white-space:nowrap}
