@@ -220,6 +220,7 @@ class VisualTrading:
         self.paper_market=None
         self._rules={}
         self._rule_retry={}
+        self._observed_contracts={}
         if self.enabled and getattr(collector,"multi",None) is not None:
             from ASJR_SharedData.paper_market import PaperMarket
             self.paper_market=PaperMarket()
@@ -261,7 +262,7 @@ class VisualTrading:
 
     def entry_feed_ready(self,symbol):
         meta=self.secondary(symbol)
-        if meta is None:return True
+        if meta is None:return getattr(self,"paper_market",None) is None or self.collector.enabled.get(symbol,False)
         multi=self.collector.multi
         return multi.secondary_status(meta.con_id,multi.clock()) in ("LIVE","BACKFILLING")
 
@@ -280,6 +281,15 @@ class VisualTrading:
         future=symbol!="COHR"
         if (not self.collector.enabled.get(symbol,False)
             or bool(self.collector.futures.get(symbol,False))!=future):
+            if getattr(self,"paper_market",None) is not None:
+                observed=getattr(self,"_observed_contracts",{}).get(symbol,{})
+                if len(observed)==1:
+                    c=copy.copy(next(iter(observed.values())))
+                    c.exchange="CME" if future else "SMART"
+                    if future:
+                        info=self.collector.future_fill.info(symbol)
+                        if info and int(info[0].rsplit(":",1)[-1])==c.conId:return c.conId,info[1],c
+                    else:return c.conId,symbol,c
             return None,None,None
         active=self.collector.active.get(symbol)
         c=active[0] if active else None
@@ -342,6 +352,12 @@ class VisualTrading:
         for t in self.ib.openTrades():
             if owned(t) and self.supports_contract(t.contract) and t.order.account==self.account and t.orderStatus.status not in TERMINAL:
                 ts[key(t)]=t
+        if getattr(self,"paper_market",None) is not None:
+            observed={}
+            for x in ps+list(ts.values()):
+                c=x.contract
+                observed.setdefault(c.symbol,{})[c.conId]=c
+            self._observed_contracts=observed
         return ps,list(ts.values())
 
     def reconcile(self,ts,history,broker_orders=()):
@@ -549,8 +565,11 @@ class VisualTrading:
         async with self.lock:
             try:
                 ps,ts=await self.reconciled()
-                if self.secondary(symbol) is not None:
+                if getattr(self,"paper_market",None) is not None:
                     cid,_,c=self.chart_contract(symbol)
+                    if c and self.entry_feed_ready(symbol):
+                        self.paper_market.select_quote(self.ib,c)
+                    else:self.paper_market.stop_quote()
                     if c and time.monotonic()>=self._rule_retry.get(cid,0):
                         try:await self.contract_rules(c,symbol)
                         except Exception:
@@ -700,6 +719,8 @@ class VisualTrading:
         a,rid=d.get("action"),d.get("request_id")
         symbol=d.get("symbol","MES")
         self.instrument(symbol)
+        if getattr(self,"paper_market",None) is not None and d.get("confirmed") is not True:
+            raise ValueError("Explicit manual confirmation required")
         if a=="open" and symbol=="MES" and (type(d.get("quantity")) is not int or d["quantity"]!=1):
             raise ValueError("MES opening quantity is fixed at 1 contract")
         async with self.lock:
@@ -729,7 +750,6 @@ class VisualTrading:
                     if self.secondary(symbol) is not None and market.get("con_id")!=cid:
                         raise ValueError("Chart contract changed")
                     bid,ask=await self.paper_market.quote(self.ib,c)
-                    quote_checked=time.monotonic()
                     rules.bracket(d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"))
                     if d.get("kind")=="MARKET":
                         mark=ask if d.get("side")=="BUY" else bid
@@ -737,19 +757,17 @@ class VisualTrading:
                             raise ValueError("Market quote moved outside bracket; adjust and confirm again")
                     if self.collector.selected!=symbol or self.chart_contract(symbol)[0]!=cid or not self.entry_feed_ready(symbol):
                         raise ValueError("Instrument changed while checking quote")
-                    # Recheck account after the awaited quote, never trust a stale flat state.
-                    ps,ts=await self.reconciled()
-                    state=self.state(ps,ts,symbol)
-                    if not state["can_open"]:raise ValueError(state["message"] or "Broker state changed")
-                    if time.monotonic()-quote_checked>10:raise ValueError("Quote expired during reconciliation; confirm again")
                 orders=bracket([self.ib.client.getReqId() for _ in range(3)],self.account,PREFIX+str(rid),
                                d.get("side"),d.get("kind"),d.get("quantity"),d.get("entry"),d.get("tp"),d.get("sl"),symbol,rules=rules)
                 if rules is not None:
                     await self.paper_market.buying_power(self.ib,c,orders[0])
-                    if time.monotonic()-quote_checked>15:raise ValueError("Quote expired during margin check; confirm again")
                     ps,ts=await self.reconciled()
                     if not self.state(ps,ts,symbol)["can_open"]:raise ValueError("Broker state changed; confirm again")
-                    if time.monotonic()-quote_checked>15:raise ValueError("Quote expired; confirm again")
+                    bid,ask=await self.paper_market.quote(self.ib,c)
+                    if d.get("kind")=="MARKET":
+                        mark=ask if d.get("side")=="BUY" else bid
+                        if not (d["sl"]<mark<d["tp"] if d["side"]=="BUY" else d["tp"]<mark<d["sl"]):
+                            raise ValueError("Market moved outside bracket; adjust and confirm again")
             elif a in ("modify","cancel","close"):
                 if a in ("cancel","close") and d.get("confirmed") is not True:
                     raise ValueError("Explicit cancellation/close confirmation required")
