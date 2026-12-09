@@ -121,3 +121,14 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.store.write([(101,*Candle.from_bar(bar(T-60,99)).values(),"history")])
         self.assertEqual(self.store.bars(101,T-60,T)[0]["close"],101)
         self.assertEqual(self.store.bars(101,T-60,T)[0]["footprint"],[])
+
+    async def test_failed_ticker_does_not_block_next(self):
+        self.w.apply_registry(self.r.add_secondary(QualifiedStock("AMD",102,"NASDAQ","0.01")))
+        def resolver(meta):
+            if meta.con_id==101:raise ValueError("fixture")
+            return contract(meta)
+        self.assertFalse(await self.w.reconcile(self.ib,resolver,lambda:True))
+        self.monotonic+=26
+        self.assertTrue(await self.w.reconcile(self.ib,resolver,lambda:True))
+        self.assertIn(102,self.w.active)
+        self.assertNotIn(101,self.w.active)

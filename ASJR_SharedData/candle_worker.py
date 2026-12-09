@@ -115,6 +115,7 @@ class CandleWorker:
         self.retry={}
         self.errors={}
         self.next_stream=0.
+        self.stream_retry={}
         self.epoch=0
         self.recovery_busy=False
         self.stream_busy=False
@@ -130,7 +131,7 @@ class CandleWorker:
         if desired==self.desired:return
         self.epoch+=1
         for key in set(self.desired)-set(desired):
-            self.developing.pop(key,None);self.updated.pop(key,None);self.errors.pop(key,None)
+            self.developing.pop(key,None);self.updated.pop(key,None);self.errors.pop(key,None);self.stream_retry.pop(key,None)
         self.desired=desired
         for w in list(self.windows):
             if w.con_id not in desired:
@@ -226,7 +227,8 @@ class CandleWorker:
             if getattr(bars,"reqId",None)==req_id:
                 self._cancel(ib,key)
                 self.errors[key]="BAR RESET"
-                self.next_stream=max(self.next_stream,self.mono()+RETRY_SECONDS)
+                self.stream_retry[key]=self.mono()+RETRY_SECONDS
+                self.next_stream=max(self.next_stream,self.mono()+25)
                 return True
         return False
 
@@ -242,7 +244,7 @@ class CandleWorker:
             if self.desired.get(key)!=meta:self._cancel(ib,key)
         if self.write_fault or self.mono()<self.next_stream:return False
         for key,meta in self.desired.items():
-            if key in self.active:continue
+            if key in self.active or self.mono()<self.stream_retry.get(key,0):continue
             if not permit():return False
             self.stream_busy=True;epoch=self.epoch
             self.next_stream=self.mono()+max(25,spacing)
@@ -265,13 +267,13 @@ class CandleWorker:
                 self.active[key]=(bars,callback,meta)
                 bars.updateEvent += callback
                 self._seed(key,bars)
-                self.errors.pop(key,None)
+                self.errors.pop(key,None);self.stream_retry.pop(key,None)
                 return True
             except Exception as exc:
                 if key in self.active:self._cancel(ib,key)
                 elif bars is not None and ib.isConnected():ib.cancelHistoricalData(bars)
                 self.errors[key]=type(exc).__name__
-                self.next_stream=max(self.next_stream,self.mono()+RETRY_SECONDS)
+                self.stream_retry[key]=self.mono()+RETRY_SECONDS
                 return False
             finally:self.stream_busy=False
         return False
@@ -303,10 +305,10 @@ class CandleWorker:
         for w in list(self.windows):
             if w.con_id not in self.desired:
                 self.windows.pop(w,None);self.retry.pop(w,None);continue
-            if self.mono()<self.retry.get(w,0):continue
             missing=self.store.missing(w.con_id,w.start,w.stop)
             if not missing:
                 self.windows.pop(w,None);self.retry.pop(w,None);continue
+            if self.mono()<self.retry.get(w,0):continue
             if not session.allowed() or session.delay()>0:return False
             self.recovery_busy=True;epoch=self.epoch
             try:
@@ -325,13 +327,17 @@ class CandleWorker:
                     b=self._valid(raw)
                     if b and b.ts in expected:self._enqueue(w.con_id,b,"history")
                 # Sparse/no-trade windows stay unverified; avoid endless hot retries.
-                self.retry[w]=self.mono()+EMPTY_RETRY_SECONDS
+                if w in self.windows:
+                    self.retry[w]=self.mono()+EMPTY_RETRY_SECONDS
+                    self.windows.move_to_end(w)
                 return True
             except HistoryDeferred:
                 return False
             except Exception as exc:
                 self.errors[w.con_id]=type(exc).__name__
-                self.retry[w]=self.mono()+RETRY_SECONDS
+                if w in self.windows:
+                    self.retry[w]=self.mono()+RETRY_SECONDS
+                    self.windows.move_to_end(w)
                 return False
             finally:
                 self.recovery_busy=False
