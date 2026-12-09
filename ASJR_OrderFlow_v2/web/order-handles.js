@@ -35,8 +35,8 @@ const ASJROrderHandles=(()=>{
     node.row=row;node.line.dataset.role=row.role;node.line.dataset.pending=String(["PendingSubmit","ApiPending","PendingCancel"].includes(row.status));node.line.style.zIndex=(drag?.row.key||raised)===row.key?"100":"1";node.line.dataset.pnl=row.pnlValue>0?'positive':row.pnlValue<0?'negative':'flat';const y=scale?.y(row.price);
     node.line.style.display=Number.isFinite(y)&&y>=5&&y<=scale.floor-5?"flex":"none";
     if(drag?.row.key!==row.key){node.line.style.top=y+"px";node.handle.textContent=orderLabel(row).trim()+" "+count(row.remaining??row.quantity)+" · "+formatPrice(row.price)+(row.amount?" | "+row.amount:"")+(row.unconfirmed?" · UNCONFIRMED":node.line.dataset.pending==="true"?" · PENDING":"")+(row.stale?" · LAST KNOWN":"");}
-    const crowded=rows.some(other=>other.key!==row.key&&Number.isFinite(scale?.y(other.price))&&Math.abs(scale.y(other.price)-y)<24);
-    node.line.style.justifyContent=crowded?(row.role==="TP"?"flex-start":row.role==="SL"?"flex-end":"center"):"center";node.line.style.width=Math.max(0,scale?.axis||0)+"px";node.handle.disabled=!row.editable;node.remove.hidden=!row.removable;node.remove.disabled=!!drag;node.remove.setAttribute("aria-label",row.role==="POSITION"?"Close position":"Cancel "+row.role);
+    // Full-width price line; every working order label is anchored on the left.
+    node.line.style.justifyContent="flex-start";node.line.style.width=Math.max(0,scale?.axis||0)+"px";node.handle.disabled=!row.editable;node.remove.hidden=!row.removable;node.remove.disabled=!!drag;node.remove.setAttribute("aria-label",row.role==="POSITION"?"Close position":"Cancel "+row.role);
    }
    for(const [key,node] of nodes)if(!keep.has(key)){node.line.remove();nodes.delete(key);}
   }
@@ -85,9 +85,8 @@ const ASJROrderHandles=(()=>{
     const y=scale.y(draft[field]),fixed=!canEdit()||(field==="entry"&&draft.kind==="MARKET");
     node.line.style.display=Number.isFinite(y)&&y>=0&&y<=scale.floor?"block":"none";
     node.line.style.top=y+"px";node.line.style.width=scale.axis+"px";
-    // Use separate label lanes only when nearby price levels would overlap.
-    const crowded=fields.some(other=>other!==field&&Number.isFinite(scale.y(draft[other]))&&Math.abs(scale.y(draft[other])-y)<24);
-    node.handle.style.left=crowded?({entry:"50%",tp:"18%",sl:"82%"}[field]):"50%";
+    // Draft labels share the same left anchor as acknowledged orders.
+    node.handle.style.left="var(--order-label-inset)";
     node.line.dataset.active=String(active?.field===field);node.line.dataset.fixed=String(fixed);node.line.dataset.submitting=String(!!draft.submitting);node.line.dataset.uncertain=String(!!draft.uncertain);node.handle.disabled=fixed;
     const a=amounts?.amount(draft.side,draft.entry,field==="entry"?getMark():draft[field],draft.quantity,multiplier);
     node.handle.textContent=(field==="entry"?draft.side+" "+draft.kind+(draft.kind==="MARKET"?" REF":"")+": "+count(draft.quantity)+" - ":field.toUpperCase()+": ")+formatPrice(draft[field])+(Number.isFinite(a)?" | "+(field==="entry"?"Est. ":"")+amounts.text(a):"")+(draft.uncertain?" · UNCONFIRMED":draft.submitting?" · PENDING":"");
