@@ -14,6 +14,7 @@
   if(path)try{const u=new URL(path,location.origin);if(u.origin===location.origin&&["/static/visual-full.html","/static/visual-v1.html","/static/institutional-v1.html"].includes(u.pathname)){for(const a of document.querySelectorAll("[data-return]"))a.href=u.pathname+u.search;}}catch{}
  }
  const q=s=>d.querySelector(s);
+ const resultNode=q("[data-result]");q(".pa-toolbar")?.after(resultNode);
  let state=null,tab="positions",busy=false,page=0,sortKey="contract",dir=1;
  const size=10,labels={orders:"Working Orders",filled:"Filled Orders",positions:"Running Positions"};
  const cols={orders:[["contract","Symbol"],["side","Side"],["type","Type"],["quantity","Qty"],["price","Order price"],["filled","Filled"],["status","Status"]],filled:[["contract","Symbol"],["side","Side"],["quantity","Order qty"],["filled","Filled qty"],["price","Fill price"],["status","Status"],["time","Broker time"]],positions:[["contract","Symbol"],["side","Side"],["type","Type"],["quantity","Position qty"],["avgCost","Avg cost"],["currency","CCY"]]};
@@ -49,7 +50,15 @@
    const td=document.createElement("td");tr.append(td);const p=state.positions.find(p=>p.conId===x.conId);let action=null,extra={},label="";
    if(tab==="orders"&&x.cancellable){action="cancel";extra={key:x.key};label="Cancel";}
    if(tab==="positions"&&p){action="close";extra={conId:p.conId};label="Close position";}
-   if(action){const btn=document.createElement("button");btn.className="pa-danger";btn.textContent=label;btn.disabled=busy;btn.onclick=()=>send(action,extra,label+" "+x.contract+"?");td.append(btn);}
+   if(action){const btn=document.createElement("button");btn.className="pa-danger";btn.textContent=label;btn.disabled=busy;btn.onclick=()=>{
+    let payload={...extra},question=label+" "+x.contract+"?";
+    if(action==="close"&&p.type==="STK"){
+     const raw=prompt("Close "+p.contract+" — "+(p.quantity>0?"SELL":"BUY")+" limit price (Outside RTH enabled). Leave blank for regular-hours Market close.","");
+     if(raw===null)return;
+     if(raw.trim()){const price=Number(raw);if(!Number.isFinite(price)||price<=0){q("[data-result]").textContent="Invalid closing limit price — no order sent";return;}payload.limit_price=price;question="Close "+p.contract+" at LIMIT "+price+" · Outside RTH enabled; may remain unfilled?";}
+    }
+    return send(action,payload,question);
+   };td.append(btn);}
    else td.textContent="—";
   }
  }
@@ -64,7 +73,7 @@
   const token=state.token;
   busy=true;render();q("[data-status]").textContent="Awaiting broker confirmation…";
   let message="";
-  try{const r=await fetch("/api/paper-account/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...extra,action,token,confirmed:true,request_id:crypto.randomUUID()})});const x=await r.json();if(!r.ok)throw Error(x.detail);message="Broker result: "+x.outcome;}
+  try{const r=await fetch("/api/paper-account/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...extra,action,token,confirmed:true,request_id:crypto.randomUUID()})});const x=await r.json();if(!r.ok)throw Error(x.detail);message=x.outcome==="working"?"Outside RTH close order working — position not yet closed":"Broker result: "+x.outcome;}
   catch(e){message=String(e)+" — inspect IBKR before retrying.";}
   finally{busy=false;await refresh();q("[data-result]").textContent=message;}
  }
