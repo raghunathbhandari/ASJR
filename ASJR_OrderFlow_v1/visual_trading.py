@@ -470,7 +470,9 @@ class VisualTrading:
             elif action in ("cancel","close","clear_pending"):
                 refs=[r[0] for r in self.db.execute("SELECT ref FROM request_targets WHERE id=?",(rid,))]
                 if refs and all(evidence.get(r) in TERMINAL for r in refs):
-                    self.finish(rid,"acknowledged")
+                    if action=="close" and evidence.get(PREFIX+rid+":CLOSE") in ("Cancelled","ApiCancelled"):
+                        self.finish(rid,"resolved_terminal")
+                    else:self.finish(rid,"acknowledged")
 
     def matches_price(self,t,ref,cid,price):
         return (owned(t) and t.order.account==self.account and self.supports_contract(t.contract)
@@ -912,9 +914,13 @@ class VisualTrading:
                 if a=="close":
                     if not p:raise ValueError("No open position")
                     if d.get("expected_quantity")!=float(p.position):raise ValueError("Position size changed; confirm again")
-                    from paper_account import prepare_contract,require_market_session
+                    from paper_account import prepare_contract,close_policy
+                    if any(role(x,p)=="CLOSE" for x in ts):raise ValueError("Close order already working; manage it before resubmitting")
+                    # Do not send a second close while a previous close outcome is unknown.
+                    if self.db.execute("SELECT 1 FROM requests WHERE action IN ('close','account_cleanup') AND state IN ('sending','uncertain','pending') LIMIT 1").fetchone():
+                        raise ValueError("Prior close request unresolved; verify in IBKR before submitting another")
                     exit_contract=await prepare_contract(self,p)
-                    await require_market_session(self,exit_contract)
+                    exit_policy=await close_policy(self,exit_contract,d.get("limit_price"))
                 else:
                     t=next((x for x in ts if owned(x) and x.contract.conId==cid and x.order.orderId==d.get("order_id")),None)
                     allowed=CANCELLABLE if a=="cancel" else WORKING
@@ -971,6 +977,7 @@ class VisualTrading:
             started=time.monotonic()
             AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s sending",a,symbol,rid)
             outcome="acknowledged"
+            close_working=False
             try:
                 if a=="open":
                     submitted=[self.ib.placeOrder(c,o) for o in orders]
@@ -1003,12 +1010,13 @@ class VisualTrading:
                         if p2.position*p.position<=0 or abs(p2.position)>abs(p.position):raise ValueError("Position direction or size changed; inspect IBKR")
                         n=abs(p2.position)
                         if not n or int(n)!=n:raise ValueError("Unexpected position quantity")
-                        await close_one(self,p2,exit_contract,rid,order_ref=PREFIX+rid+":CLOSE",
-                                        on_submit=lambda t:self.targets(rid,[t]))
+                        result=await close_one(self,p2,exit_contract,rid,order_ref=PREFIX+rid+":CLOSE",
+                                        on_submit=lambda t:self.targets(rid,[t]),policy=exit_policy)
                         outcome="acknowledged"
+                        close_working=result=="working"
                 self.finish(rid,outcome)
                 AUDIT.info("PAPER TEST | action=%s symbol=%s request=%s outcome=%s elapsed_ms=%d",a,symbol,rid,outcome,int((time.monotonic()-started)*1000))
-                return {"accepted":outcome=="acknowledged","outcome":outcome,"state":self.state(*(await self.reconciled()),symbol=symbol)}
+                return {"accepted":outcome=="acknowledged","outcome":outcome,"close_working":close_working,"state":self.state(*(await self.reconciled()),symbol=symbol)}
             except BaseException as exc:
                 self.finish(rid,"uncertain")
                 AUDIT.warning("PAPER TEST | action=%s symbol=%s request=%s uncertain elapsed_ms=%d error=%s",a,symbol,rid,int((time.monotonic()-started)*1000),type(exc).__name__)
