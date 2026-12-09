@@ -1,0 +1,28 @@
+import unittest
+from unittest.mock import patch
+from . import activate_secondary_pilot as pilot
+from .ticker_registry import QualifiedStock
+
+class PilotTests(unittest.TestCase):
+    def test_preserve_disabled_amd(self):
+        # Synthetic identifier for offline test only.
+        reg=pilot.migration_registry(QualifiedStock("AMD",123,"NASDAQ","0.01"))
+        self.assertEqual(reg.desired_ticks(),("MES","COHR"))
+        self.assertEqual(reg.desired_candles(),())
+        self.assertEqual(reg.secondary[0].instrument.symbol,"AMD")
+        self.assertFalse(reg.secondary[0].enabled)
+    def test_wrong_instrument(self):
+        with self.assertRaises(RuntimeError):
+            pilot.migration_registry(QualifiedStock("NVDA",123,"NASDAQ","0.01"))
+    def test_ci_scope(self):
+        sha="a"*40
+        with patch.object(pilot,"checked_commit",return_value="b"*40),patch.object(pilot,"run"),patch.object(pilot,"git",return_value="ASJR_OrderFlow_v2/README.md"):
+            self.assertEqual(pilot.evidence(sha),"b"*40)
+        with patch.object(pilot,"checked_commit",return_value="b"*40),patch.object(pilot,"run"),patch.object(pilot,"git",return_value="ASJR_SharedData/startup.py"):
+            with self.assertRaises(RuntimeError):pilot.evidence(sha)
+    def test_paper_nonflat_blocks(self):
+        rows=[dict(name=n,status="PASS") for n in ("Disk","RAM","CPU load","Runtime","Gateway process","BOT process","Other BOT/probe","Port 8765","Web API","IBKR maintenance","Collector task","IBKR API","SQLite","Watchlist","Backfill","Paper execution","Order journal","Chart API")]
+        with patch.object(pilot,"api",side_effect=[{},{"available":False},{"checks":rows},{"valid":False,"account_verified":True,"positions":1,"working_orders":0,"unresolved":0}]):
+            with self.assertRaisesRegex(RuntimeError,"Fresh broker flat"):pilot.online()
+
+if __name__=="__main__":unittest.main()
