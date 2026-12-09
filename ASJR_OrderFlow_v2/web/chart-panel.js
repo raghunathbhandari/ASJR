@@ -42,13 +42,13 @@ function referenceAxisOptions(presentation,palette,overlayLines){
  // With main labels OFF there are no reference price-line objects at all.
  // Main horizontal strokes are entirely separate from these native axis tags.
  const refs=overlayLines?presentation.labels:presentation.lines;
- return refs.map(r=>({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,lineVisible:!overlayLines,axisLabelVisible:presentation.labels.includes(r),axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));
+ return refs.map(r=>({price:r.price,color:r.color,lineStyle:r.lineStyle,lineWidth:r.lineWidth,lineVisible:!overlayLines&&!r.dashDot,axisLabelVisible:presentation.labels.includes(r),axisLabelColor:r.color,axisLabelTextColor:core.contrast(r.color,"#ffffff")>=core.contrast(r.color,"#111315")?"#ffffff":"#111315",title:""}));
 }
 function drawReferenceStrokes(ctx,series,refs,right,floor){
  ctx.save();
  for(const r of refs){
   const y=series.priceToCoordinate(r.price);if(!num(y)||y<0||y>floor)continue;
-  ctx.strokeStyle=r.color;ctx.lineWidth=r.lineWidth;ctx.setLineDash(r.lineStyle===2?[5,5]:r.lineStyle===1?[2,3]:[]);
+  ctx.strokeStyle=r.color;ctx.lineWidth=r.lineWidth;ctx.setLineDash(r.dashDot?[12,4,2,4]:r.lineStyle===2?[5,5]:r.lineStyle===1?[2,3]:[]);
   ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(right,y);ctx.stroke();
  }
  ctx.restore();
@@ -313,7 +313,7 @@ function create(host,overlay,options={}){
 
   // Main chart lines are explicitly painted above custom footprint/profile graphics.
   // Axis tags remain native and independently toggleable; no duplicate native strokes.
-  if(options.overlayReferenceLines)drawReferenceStrokes(ctx,series,allRefs,right,floor);
+  drawReferenceStrokes(ctx,series,options.overlayReferenceLines?allRefs:allRefs.filter(r=>r.dashDot),right,floor);
   // Native price tag plus an explicit full-width market-price line above custom graphics.
   const market=core.mark(latest),marketY=market?series.priceToCoordinate(market.price):null;
   if(num(marketY)&&marketY>=0&&marketY<=floor){ctx.save();ctx.strokeStyle=palette.close;ctx.lineWidth=1;ctx.setLineDash([2,3]);ctx.beginPath();ctx.moveTo(0,marketY);ctx.lineTo(right,marketY);ctx.stroke();ctx.restore();}
