@@ -84,6 +84,19 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(other.delay(),590)
         self.assertFalse(other.metrics()["lease_held"])
 
+    async def test_restart_keeps_remaining_pacing_after_owner_handover(self):
+        import json
+        import time
+        from .history_session import pacing_deadline
+        now=time.time()
+        path=self.root/"shared_history_pacing.json"
+        path.write_text(json.dumps(dict(format=1,owner="previous-owner",written=now-60,blocked_until=now+540)))
+        path.chmod(0o600)
+        self.assertFalse(await self.s.ensure())
+        self.assertGreater(self.s.delay(),530)
+        self.assertEqual(len(self.clients),0)
+        self.assertEqual(pacing_deadline(self.root,required=True)[1],"previous-owner")
+
     async def test_history_response_invalidated_on_loss(self):
         await self.s.ensure()
         async def lost(*a,**kw):
