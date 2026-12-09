@@ -151,7 +151,7 @@ def main():
           "Confirm no other operators or manual/history jobs, no maintenance, prior coverage reviewed,\n"
           "private Gateway/firewall and watchdog wiring reviewed, and CI passed for the specified commit.\n"
           "Existing startup gates remain. No automatic rollback. Historical handoff requires 600 seconds.",flush=True)
-    require(input("Type START READ_ONLY to confirm reviewed evidence: ").strip()=="START READ_ONLY","Not approved")
+    require(input("Type START READ_ONLY only if you verified every review item above: ").strip()=="START READ_ONLY","Not approved")
     require(evidence(a.ci_commit)==actual,"Source changed")
     markers()
     require(online()==result,"Current configuration changed")
@@ -176,8 +176,12 @@ def main():
         # Keep original PAPER marker in the verified private backup.
         archived=RUNTIME.parent/("paper-marker-before-read-only-"+str(time.time_ns()))
         (RUNTIME/PAPER).rename(archived)
-        approval=dict.fromkeys(REQUIRED,True)
-        approval.update(mode="READ_ONLY",commit=actual,last_history_stopped_epoch=stopped_at,approved_epoch=time.time())
+        approval=dict(old_bot_stopped=True,history_stopped=True,execution_reconciled=True,
+                      backup_verified=True,release_ci_passed=True,coverage_reviewed=True,
+                      no_maintenance=True,watchdog_wiring_ready=True,operator_approval=True,
+                      mode="READ_ONLY",commit=actual,last_history_stopped_epoch=stopped_at,
+                      approved_epoch=time.time(),reviewed_ci_commit=a.ci_commit)
+        require(all(approval.get(k) is True for k in REQUIRED),"Required evidence incomplete")
         atomic_json(RUNTIME/APPROVAL,approval)
         with (RUNTIME/ENABLE).open("x"):pass
         require(select(RUNTIME,commit=actual),"Shared startup gate did not approve")
