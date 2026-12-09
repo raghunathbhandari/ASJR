@@ -154,7 +154,36 @@ async def prepare_contract(v,p):
         raise ValueError("Exact closing contract could not be qualified")
     return qualified[0]
 
+def market_session_open(details,now=None):
+    """Use broker contract liquid-hours calendar, including holidays/early closes."""
+    from datetime import datetime,timezone
+    from zoneinfo import ZoneInfo
+    now=now or datetime.now(timezone.utc)
+    zone=getattr(details,"timeZoneId","")
+    if zone in ("EST","EDT","US/Eastern"):zone="America/New_York"
+    try:
+        tz=ZoneInfo(zone)
+        for item in details.liquidHours.split(";"):
+            if not item or item.endswith(":CLOSED"):continue
+            left,right=item.split("-")
+            start=datetime.strptime(left,"%Y%m%d:%H%M").replace(tzinfo=tz)
+            end=datetime.strptime(right,"%Y%m%d:%H%M").replace(tzinfo=tz)
+            if start<=now<end:return True
+    except (AttributeError,ValueError,KeyError,TypeError):return False
+    return False
+
+async def require_market_session(v,c):
+    if c.secType!="STK":return
+    try:
+        details=await asyncio.wait_for(v.ib.reqContractDetailsAsync(c),8)
+        matches=[d for d in details if d.contract.conId==c.conId]
+    except Exception as exc:
+        raise ValueError("Stock regular session unverified; no market order sent") from exc
+    if len(matches)!=1 or not market_session_open(matches[0]):
+        raise ValueError("Stock market orders require regular trading hours; use an eligible Outside RTH limit order in IBKR. No new market order sent.")
+
 async def close_one(v,p,c,rid,order_ref=None,on_submit=None):
+    await require_market_session(v,c)
     ps,ts=await broker(v)
     if any(t.contract.conId==c.conId for t in ts):raise ValueError("Open orders remain for position; no exit sent")
     found=[x for x in ps if x.contract.conId==c.conId]
@@ -241,6 +270,7 @@ async def command(v,d):
             targets=ts
         if not selected and not targets:return dict(outcome="nothing_to_do")
         qualified=[(p,await prepare_contract(v,p)) for p in selected]
+        for p,c in qualified:await require_market_session(v,c)
         # Recheck after qualification; no order if positions or orders changed.
         ps2,ts2=await broker(v)
         if fingerprint(ps2,ts2)!=d.get("token"):raise ValueError("Account changed during preflight; refresh")
