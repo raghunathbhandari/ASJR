@@ -1,5 +1,36 @@
 # 08 — AI session handoff (2026-12-06, 20:43 UK)
 
+## Current operator instruction — two-command PAPER test releases (9 December 2026 UK)
+
+This is the latest instruction and supersedes older multi-command routine test-release examples below. Single operator, existing PAPER test workspace only. Give exactly two operator command blocks per routine release, for the requested access method (SSH or Discord). Do not ask the operator to repeat separate status, health, logs or confirmation commands for a normal test update. AI prepares the candidate, reviews scope and reports the exact version/SHA, test status and whether main has been promoted; operator performs test acceptance. If main is not promoted, clearly label the commands conditional. Never represent unrun tests as passed.
+
+**Discord — two commands, run separately:**
+
+```text
+!GITPULL
+```
+
+```text
+!runSCommand orderflow-restart
+```
+
+The existing Git helper fetches and fast-forwards main, refusing tracked local changes and divergence. The restart helper checks Gateway/BOT, starts Gateway only if needed, stops/starts BOT, reports final status and recent logs. It is not a broker order reconciliation or full acceptance test.
+
+**SSH — two commands, run separately:**
+
+```bash
+cd /root/trading/ASJR && git pull --ff-only origin main
+```
+
+```bash
+cd /root/trading/ASJR && { bash ASJR_OrderFlow_v1/bot.sh off && bash ASJR_OrderFlow_v1/bot.sh start; rc=$?; bash ASJR_OrderFlow_v1/bot.sh status; bash ASJR_OrderFlow_v1/bot.sh logs; test "$rc" -eq 0; }
+```
+
+Only run the second command after the first succeeds and confirms the intended update. Operator must ensure PAPER account is flat, zero working/uncertain orders, no active draft or concurrent release, safe maintenance-free window, and no intentional recovery hold. Stop on refusal or error; no automatic retry, forced reset, stash, marker bypass or order cancellation. Refresh browser to verify version. Routine PAPER test release only; production acceptance, live execution, shared importer cutover, recovery and activation remain distinct reviewed procedures with their existing safeguards. The two-command preference does not authorize changing broker/activation markers or promoting unreviewed code automatically. Existing guarded scripts remain available for non-routine releases.
+
+Current application candidate V2.0.29 at `9d27153cb312ff7f447b81dd2d6b0ba0b6c765fd`; tests and main promotion pending at this documentation update. Documentation-only change; no runtime code or application version increment.
+
+
 
 ## Dec 7 — Manual December candle seed and rolling tick policy
 Operator scope: MES/MNQ futures and COHR stock only. Live collection and two-symbol streaming cap unchanged; the third enabled pilot ticker can qualify read-only through the serial history worker without a live subscription. Explicit SSH `december_ohlcv.py start` requests one-time Dec 1–6 trading-date 1-minute OHLCV (available broker sessions, December futures contracts; no historical ticks). `status` reports returned/pending/unverified windows; returned counts do not prove full coverage. Existing historical candles inserted without overwrite, existing ticks/checkpoints retained. Routine historical candles and ticks restricted to trading dates Dec 7 onward for the three pilot symbols, with the existing D0/D-1 window and eligible candles before ticks; rotate eligible tick pages across symbols. Older D-1 candles must be seeded manually. UI coverage/pending counters exclude pre-cutoff historical tick work; historical candle-only rows keep delta/footprint blank, no synthetic order flow. Existing two-session chart scope unchanged; older archive is stored privately, not a new date browser. Current reference calculations still need parity/ORH/ORL work. Tests added; VPS regression and actual import not verified. Controlled BOT restart once after successful tests and broker-order check; no Gateway restart. No new IB connection or competing importer. All three must be enabled with correct types; disabling continues to pause recovery.
