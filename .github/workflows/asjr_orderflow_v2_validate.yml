@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline regression V2.0.57: stock Outside RTH defaults and broker session close preflight.
+# Request offline regression V2.0.58: nonflat routine PAPER restart with journal preservation.
 on:
   workflow_dispatch:
   push:
