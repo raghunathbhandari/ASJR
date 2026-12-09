@@ -6,15 +6,16 @@ const ASJRTradeHistory=(()=>{
   const f=k=>p.find(x=>x.type===k).value;return f("year")+"-"+f("month")+"-"+f("day");
  }
  function formatNumber(n){return Number.isFinite(n)?n.toLocaleString("en-GB",{maximumFractionDigits:4}):"—";}
- function money(n,c){return Number.isFinite(n)?(n>0?"+":"")+n.toFixed(2)+(c?" "+c:""):"—";}
+ function price(n){return Number.isFinite(n)?n.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:true}):"—";}
+ function money(n,c){return Number.isFinite(n)?(n>0?"+":"")+n.toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:true})+(c?" "+c:""):"—";}
  function ukTime(v){const t=typeof v==="string"?Date.parse(v):NaN;return Number.isFinite(t)?new Date(t).toLocaleString("en-GB",{timeZone:"Europe/London",hourCycle:"h23"}):"—";}
  function normalize(tab,data,day){
   if(tab==="filled"){
    if(data?.mode!=="PAPER"||!Array.isArray(data.filled))throw Error("Paper history unavailable");
-   return {headers:["Contract","Side","Filled qty","Average price","Broker time","Status"],note:data.fill_status||"Available broker history only",rows:data.filled.map(r=>[r.contract||r.symbol||"—",r.side||"—",formatNumber(r.filled),formatNumber(r.price),r.time||"—",r.status||"—"])};
+   return {headers:["Contract","Side","Filled qty","Average price","Broker time","Status"],note:data.fill_status||"Available broker history only",rows:data.filled.map(r=>[r.contract||r.symbol||"—",r.side||"—",formatNumber(r.filled),price(r.price),r.time||"—",r.status||"—"])};
   }
   if(tab!=="today"||data?.start!==day||data?.end!==day||!Array.isArray(data.rows))throw Error("Today’s report unavailable");
-  return {headers:["Contract","Side","Qty","Time UK","Fill price","Gross est.","Fee","Realized P&L"],note:[data.refresh,data.coverage].filter(Boolean).join(" · "),rows:data.rows.map(r=>[r.contract||r.symbol||"—",r.side||"—",formatNumber(r.quantity),ukTime(r.time),formatNumber(r.price),money(r.gross,r.currency),money(r.commission,r.commission_currency),money(r.realized,r.commission_currency||r.currency)])};
+  return {headers:["Contract","Side","Qty","Time UK","Fill price","Gross est.","Fee","Realized P&L"],note:[data.refresh,data.coverage].filter(Boolean).join(" · "),rows:data.rows.map(r=>[r.contract||r.symbol||"—",r.side||"—",formatNumber(r.quantity),ukTime(r.time),price(r.price),money(r.gross,r.currency),money(r.commission,r.commission_currency),money(r.realized,r.commission_currency||r.currency)])};
  }
  if(typeof document==="undefined")return {normalize,ukDay};
  function init(adapter,getDraft,log){

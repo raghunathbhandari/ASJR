@@ -9,7 +9,7 @@ const ASJRWorkspaceTools=(()=>{
  }
  function review(s,bar,renko,core){
   const fmt=core.formatPrice,t=renko?null:core.vp.totals(bar),mes=s.symbol==="MES"&&s.volume_unit==="contracts";
-  return {totals:t,footprint:t?[...t.rows].sort((a,b)=>b.cents-a.cents).map(r=>[fmt(r.cents/100),qty(r.sell),qty(r.buy),qty(r.unknown),signed(r.buy-r.sell)]):[["Unavailable","—","—","—","—"]],ranges:core.vp.ranges(core.levels(s)).map(r=>[r.upper+" → "+r.lower,fmt(r.hi)+" → "+fmt(r.lo),qty(r.distance),mes?((Number.isInteger(r.distance/.25)?"":"~")+qty(r.distance/.25)):"—",mes?"$"+fmt(r.distance*5):"—"]),nodes:core.vp.nodes(s.profile,Number(s.bin_cents)).slice(0,100).map(r=>[r.kind,fmt(r.price),qty(r.volume),r.ratio.toFixed(2)+"×"])};
+  return {totals:t,footprint:t?[...t.rows].sort((a,b)=>b.cents-a.cents).map(r=>[fmt(r.cents/100),qty(r.sell),qty(r.buy),qty(r.unknown),signed(r.buy-r.sell)]):[["Unavailable","—","—","—","—"]],ranges:core.vp.ranges(core.levels(s)).map(r=>[r.upper+" → "+r.lower,fmt(r.hi)+" → "+fmt(r.lo),qty(r.distance),mes?((Number.isInteger(r.distance/.25)?"":"~")+qty(r.distance/.25)):"—",mes?"$"+fmt(r.distance*5):"—"]),nodes:core.vp.nodes(s.profile,Number(s.bin_cents)).slice(0,100).map(r=>[r.kind,fmt(r.price),qty(r.volume),fmt(r.ratio)+"×"])};
  }
  if(typeof document==="undefined")return {ladder,review};
  const by=id=>document.getElementById(id);

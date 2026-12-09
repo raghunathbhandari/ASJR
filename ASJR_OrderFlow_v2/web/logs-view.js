@@ -48,19 +48,20 @@ const ASJRLogs=(()=>{
   if(!Array.isArray(d.bars)||d.symbol!==symbol||d.demo)throw Error("No matching non-demo 1-minute snapshot");
   const future=symbol!=="COHR",d0=sessionDay(now,future),d1=d.day===d0&&typeof d.reference_day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d.reference_day)&&d.reference_day<d0?d.reference_day:priorDay(d0);
   const valid=new Map();for(const b of d.bars)if(Number.isInteger(b.time)&&b.time%60===0&&[b.open,b.high,b.low,b.close].every(v=>Number.isFinite(v)&&v>0)&&b.low<=Math.min(b.open,b.close)&&b.high>=Math.max(b.open,b.close))valid.set(b.time,b);
+  const count=ASJRChartCore.formatNumber;
   const output=[],lines=[symbol+" | Stream: "+(d.status||"UNKNOWN")+" | snapshot day "+(d.day||"unknown")];
   for(const [name,day] of [["D0",d0],["D-1",d1]]){
    const [lo,end]=sessionWindow(day,future),hi=Math.min(end,Math.floor(now/60)*60),rlo=etStamp(day,9,30),rhi=etStamp(day,16);
    const missing=[];let expected=0,available=0,rthGaps=0;
    for(let t=lo;t<hi;t+=60){expected++;if(valid.has(t))available++;else{missing.push(t);if(t>=rlo&&t<rhi)rthGaps++;}}
-   output.push([symbol,name+" "+day,expected,available,missing.length,rthGaps]);
-   lines.push(name+" "+day+" | "+available+"/"+expected+" candles | "+missing.length+" absent minute(s) | RTH gaps "+rthGaps);
+   output.push([symbol,name+" "+day,count(expected),count(available),count(missing.length),count(rthGaps)]);
+   lines.push(name+" "+day+" | "+count(available)+"/"+count(expected)+" candles | "+count(missing.length)+" absent minute(s) | RTH gaps "+count(rthGaps));
    if(missing.length)lines.push(missingRanges(missing));
   }
   const refs=ASJRChartCore.levels(d),keys=["pdh","pdl","ovh","ovl","orh","orl"],provisional=d.reference_provisional||[];
   lines.push("SR snapshot: "+keys.map(k=>k.toUpperCase()+" "+(Number.isFinite(refs[k])?ASJRChartCore.formatPrice(refs[k])+(provisional.includes(k)?" (provisional)":""):"UNAVAILABLE")).join(" | "));
   lines.push("SR values present do not certify full session coverage.");
-  for(const [name,day] of [["D0",d0],["D-1",d1]]){const coverage=(d.tick_coverage_by_day||[]).filter(x=>x.day===day);lines.push(name+" historical tick recovery: "+(coverage.length?coverage.map(x=>(x.route?x.route+" ":"")+(x.live_minutes!=null?x.live_minutes+" live, ":"")+x.recovered_minutes+" recovered, "+x.pending_minutes+" pending").join(" | "):"Not reported"));}
+  for(const [name,day] of [["D0",d0],["D-1",d1]]){const coverage=(d.tick_coverage_by_day||[]).filter(x=>x.day===day);lines.push(name+" historical tick recovery: "+(coverage.length?coverage.map(x=>(x.route?x.route+" ":"")+(x.live_minutes!=null?count(x.live_minutes)+" live, ":"")+count(x.recovered_minutes)+" recovered, "+count(x.pending_minutes)+" pending").join(" | "):"Not reported"));}
   return {rows:output,detail:lines.join("\n")};
  }
  async function fetchData(){

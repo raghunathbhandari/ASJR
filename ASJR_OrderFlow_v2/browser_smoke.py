@@ -112,9 +112,13 @@ with sync_playwright() as p:
     page.click('#buyDraft')
     expect(page.locator('#entry')).to_be_disabled()
     page.click('#limitDraft')
-    expect(page.locator('#entry')).to_have_value('101')
-    expect(page.locator('#tp')).to_have_value('116')
+    expect(page.locator('#entry')).to_have_value('101.00')
+    expect(page.locator('#tp')).to_have_value('116.00')
     expect(page.locator('#draftRisk')).to_contain_text('50.00')
+    page.locator('#entry').fill('7,263.25');page.locator('#entry').press('Tab')
+    expect(page.locator('#entry')).to_have_value('7,263.25')
+    page.locator('#entry').fill('101');page.locator('#entry').press('Tab')
+    expect(page.locator('#entry')).to_have_value('101.00')
     # Put all three prices within the fixture's visible scale, then drag real DOM handles.
     for field,value in [('sl','100'),('tp','102')]:
         page.locator('#'+field).fill(value);page.locator('#'+field).press('Tab')

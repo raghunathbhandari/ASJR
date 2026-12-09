@@ -111,7 +111,7 @@ function create(host,overlay,options={}){
  ctx.save();ctx.beginPath();ctx.rect(0,0,right,bottom);ctx.clip();
  if(showProfile)core.profiles.profiles(ctx,series,latest,right,floor,palette);
  ctx.font="10px ui-monospace,Consolas,monospace";ctx.textBaseline="middle";
- const short=n=>Math.abs(n)>=10000?(n/1000).toFixed(1)+"k":fmt(n);
+ const short=fmt; // Full grouped values, no K abbreviation.
  ctx.save();ctx.beginPath();ctx.rect(0,0,edge,floor);ctx.clip();
  if(chartMode==="line"){
   ctx.strokeStyle=palette.close;ctx.lineWidth=1.6;ctx.beginPath();let connected=false;
@@ -170,7 +170,7 @@ function create(host,overlay,options={}){
    ctx.fillStyle=c;ctx.globalAlpha=.35;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=c;ctx.lineWidth=1.4;ctx.stroke();
    if(b.radius>=8){ctx.font="10px system-ui";ctx.textAlign="center";ctx.fillStyle=palette.text;ctx.fillText(short(b.size),b.x,b.y,b.radius*2-2);}
   }
-  legend.bubbles="Visible "+placed.length+" / "+candidates.length+" captured large trades";
+  legend.bubbles="Visible "+fmt(placed.length)+" / "+fmt(candidates.length)+" captured large trades";
  }
  ctx.restore();
  // Real time-bar delta only on the main chart. Renko does not allocate inferred volume to synthetic bricks.
