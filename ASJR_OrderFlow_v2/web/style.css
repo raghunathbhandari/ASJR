@@ -179,3 +179,9 @@ body[data-theme=light]{--dom-bg:#f8faf9;--dom-price:#e6eaec;--dom-heading:#e1e7e
 
 /* V2.0.53: label inset never changes the full price-line width. */
 :root{--order-label-inset:8px}
+
+/* V2.0.54: one-click middle-panel toggle, visible outside the menu. */
+#toggleTrade{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:4px 7px;min-height:30px;font-weight:600}
+#toggleTrade .trade-toggle-icon{width:15px;height:15px;flex:none}
+#toggleTrade[aria-pressed=true]{border-color:var(--pos)}
+@media(max-width:800px){#toggleTrade{font-size:11px;min-height:32px;padding:4px 6px}}
