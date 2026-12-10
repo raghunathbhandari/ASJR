@@ -24,11 +24,17 @@ start() {
     if listening || managed_service || managed_tmux; then
         echo "GATEWAY | existing instance active or starting; no duplicate started"; return 0
     fi
-    if leftovers; then
-        echo "GATEWAY | REFUSED | existing Java/display/slice or stale display lock; inspect privately"; return 1
+    # An empty systemd slice can remain active after a normal shutdown.
+    # Preserve ordinary start behaviour; the explicit restart stops the slice.
+    if pgrep -f '[j]ava .*ibgateway' >/dev/null || [[ -e /tmp/.X99-lock || -S /tmp/.X11-unix/X99 ]]; then
+        echo "GATEWAY | REFUSED | existing Java/display or stale display lock; inspect privately"; return 1
     fi
-    test -x /root/ibc/scripts/ibcstart.sh
-    tmux new-session -d -s ibgateway -c /root/ibc /bin/bash /root/trading/ASJR/ASJR_OrderFlow_v1/run_gateway_tmux.sh 9>&-
+    if ! test -x /root/ibc/scripts/ibcstart.sh; then
+        echo "GATEWAY | REFUSED | IBC launcher unavailable"; return 1
+    fi
+    if ! tmux new-session -d -s ibgateway -c /root/ibc /bin/bash /root/trading/ASJR/ASJR_OrderFlow_v1/run_gateway_tmux.sh 9>&-; then
+        echo "GATEWAY | tmux startup failed"; return 1
+    fi
     echo "GATEWAY | tmux start requested | check status and API handshake"
 }
 # Return only classified events, never raw IBC output, usernames, codes or credentials.
