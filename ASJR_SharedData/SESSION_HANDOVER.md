@@ -1,5 +1,9 @@
 # ASJR Shared API Data Import V2 — Session handover
 
+## 10 December 2026 — Gateway restart command (admin hotfix)
+
+Added `!runSCommand gateway-restart` to the existing admin allowlist. Under the existing Gateway control lock, it stops the dedicated paper Gateway scope and exact tmux session, waits 5 seconds, refuses residual processes/port/display locks or a separate systemd Gateway service, starts one fresh paper Gateway, checks port 4002 for up to 30 seconds, and returns classified startup log events (raw log stays private). No OrderFlow restart, order cancellation, resubmission or journal changes. An available port is not an API handshake. Operator must verify account migration/login, paper account identity, open positions/orders, unresolved journal and missing data coverage. Do not use while trades need active management without alternative broker access. Deployment requires fast-forward and Discord bot service restart to reload its imported handler. Offline tests and VPS acceptance are separate; no live VPS action performed by this commit.
+
 ## PAPER test release — promotion, 9 December 2026, 16:11 UK
 
 V2.0.38 promoted by verified fast-forward to main at application/documentation SHA `ac6efa10d8e56d4fbacf1bc5a737f18ec829035c`. CI #58 passed at exact code SHA `0a477c37bd225254a07d25238aa089209160dc7b`; only eight Markdown documents differed before promotion. This section supersedes earlier main-not-promoted statements. VPS fetch/merge succeeded to V2.0.36, but the running BOT restart and V2.0.38 installation remain operator actions. Use one SSH block below (existing PAPER account must be flat, zero working/unresolved orders, safe window, no recovery hold):

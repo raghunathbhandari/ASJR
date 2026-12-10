@@ -140,13 +140,27 @@ class TestDiscordServerCommands(unittest.TestCase):
         for action in ("start", "migrate", "off", "status", "logs"):
             self.assertIn("exit=0", self.run_command("!runSCommand orderflow-"+action))
             self.assertEqual(shell.call_args.args[0], ["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", action])
-        for action in ("start", "status"):
+        for action in ("start", "status", "restart"):
             self.assertIn("exit=0", self.run_command("!runSCommand gateway-"+action))
             self.assertEqual(shell.call_args.args[0], ["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", action])
         shell.reset_mock()
         self.assertIn("DENIED", self.run_command("!runSCommand orderflow-start", "999"))
         self.assertIn("DENIED", self.run_command("!runSCommand gateway-start arbitrary"))
         shell.assert_not_called()
+
+    @patch.object(c, "_run", return_value=(2, "GATEWAY | NOT READY"))
+    def test_gateway_restart_fixed_timeout_and_denial(self, shell):
+        result = self.run_command("!runSCommand gateway-restart")
+        self.assertIn("exit=2", result)
+        self.assertIn("NOT READY", result)
+        self.assertEqual(shell.call_args.args[0],
+                         ["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "restart"])
+        self.assertEqual(shell.call_args.kwargs["timeout"], 85)
+        shell.reset_mock()
+        self.assertIn("DENIED", self.run_command("!runSCommand gateway-restart", "999"))
+        self.assertIn("DENIED", self.run_command("!runSCommand gateway-restart --force"))
+        shell.assert_not_called()
+        self.assertIn("gateway-restart", self.run_command("!runSCommand help"))
 
     @patch.object(c, "_run")
     def test_orderflow_restart_sequence(self, shell):

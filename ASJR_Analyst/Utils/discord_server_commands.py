@@ -34,7 +34,7 @@ HELP = (
     "!runSCommand logs [all|rvol|errors] [1..50]\n"
     "!runSCommand files [reports|raw|processed|state]\n"
     "!runSCommand bridge-start | bridge-status\n"
-    "!runSCommand gateway-start | gateway-status\n"
+    "!runSCommand gateway-start | gateway-status | gateway-restart\n"
     "!runSCommand orderflow-start | orderflow-migrate | orderflow-off\n"
     "!runSCommand orderflow-status | orderflow-logs | orderflow-restart\n"
     "!runSCommand orderflow-test | orderflow-test-status | orderflow-healthcheck | orderflow-resolve\n"
@@ -250,6 +250,7 @@ def _execute(tokens, root):
         "orderflow-test-status": (["/bin/bash", "ASJR_OrderFlow_v1/probe.sh", "status"], 10),
         "gateway-start": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "start"], 20),
         "gateway-status": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "status"], 10),
+        "gateway-restart": (["/bin/bash", "ASJR_OrderFlow_v1/gateway.sh", "restart"], 85),
         "orderflow-start": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "start"], 20),
         "orderflow-migrate": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "migrate"], 45),
         "orderflow-off": (["/bin/bash", "ASJR_OrderFlow_v1/bot.sh", "off"], 25),
