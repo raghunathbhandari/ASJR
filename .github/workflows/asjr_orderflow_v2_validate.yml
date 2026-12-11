@@ -1,9 +1,9 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline regression V2.0.59: explicit extended-hours individual stock limit close.
+# Request offline regression V2.0.60: automatic managed PAPER Gateway recovery.
 on:
   workflow_dispatch:
   push:
-    branches: [main, develop/orderflow-mode-switch]
+    branches: [main, develop/orderflow-mode-switch, fix/gateway-auto-recovery]
     paths:
       - '.github/workflows/asjr_orderflow_v2_validate.yml'
       - 'ASJR_SharedData/restart_shared_paper.py'

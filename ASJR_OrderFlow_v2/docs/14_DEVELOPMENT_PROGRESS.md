@@ -1,5 +1,9 @@
 # V2 development — chart core foundation
 
+## V2.0.60 candidate — Automatic Gateway recovery (11 December 2026)
+
+Collector reconnects now preflight the managed local PAPER Gateway port and reuse the existing guarded clean restart; 5s cleanup, 10s startup wait, persistent bounded retry and authentication grace. Legacy startup can recover a missing Gateway; existing shared PAPER release/activation gates remain. Added isolated mocked shell and async helper tests. Candidate branch `fix/gateway-auto-recovery`; CI and operator acceptance pending. No order logic changes, no daily forced restart and no VPS deployment.
+
 ## PAPER test release — promotion, 9 December 2026, 16:11 UK
 
 V2.0.38 promoted by verified fast-forward to main at application/documentation SHA `ac6efa10d8e56d4fbacf1bc5a737f18ec829035c`. CI #58 passed at exact code SHA `0a477c37bd225254a07d25238aa089209160dc7b`; only eight Markdown documents differed before promotion. This section supersedes earlier main-not-promoted statements. VPS fetch/merge succeeded to V2.0.36, but the running BOT restart and V2.0.38 installation remain operator actions. Use one SSH block below (existing PAPER account must be flat, zero working/unresolved orders, safe window, no recovery hold):

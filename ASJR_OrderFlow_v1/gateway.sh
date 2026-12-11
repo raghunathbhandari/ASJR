@@ -155,7 +155,7 @@ ensure() {
     fi
     now=$(date +%s)
     if [[ -e "$AUTO_STATE" ]]; then
-        if ! read -r count last extra < "$AUTO_STATE" || [[ ! "$count" =~ ^[0-3]$ || ! "$last" =~ ^[0-9]{1,10}$ || -n "$extra" ]]; then
+        if ! read -r count last extra < "$AUTO_STATE" || [[ ! "$count" =~ ^[0-3]$ || ! "$last" =~ ^(0|[1-9][0-9]{0,9})$ || -n "$extra" ]]; then
             echo "GATEWAY AUTO | REFUSED | invalid retry state; inspect privately"; return 1
         fi
         if (( last > now )); then
@@ -163,7 +163,7 @@ ensure() {
         fi
     fi
     if [[ -e "$LAUNCH_STAMP" ]]; then
-        if ! read -r launch < "$LAUNCH_STAMP" || [[ ! "$launch" =~ ^[0-9]{1,10}$ ]]; then
+        if ! read -r launch < "$LAUNCH_STAMP" || [[ ! "$launch" =~ ^(0|[1-9][0-9]{0,9})$ ]]; then
             echo "GATEWAY AUTO | REFUSED | invalid launch state; inspect privately"; return 1
         fi
     fi
