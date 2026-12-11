@@ -16,7 +16,7 @@ from .activate_secondary_pilot import (
     check_health, stopped, history_lease, backup_runtime,
 )
 from .secondary_activation_check import api
-from .startup import owner_lease, select, REQUIRED, APPROVAL
+from .startup import owner_lease, select, REQUIRED, APPROVAL, capture_only_hold
 from .health import ENABLE, UNCLEAN, PORT_HOLD, COVERAGE_HOLD, atomic_json
 from .history_session import pacing_deadline
 from .ticker_registry import Registry, RegistryStore
@@ -41,7 +41,7 @@ def installed_approval(recover_capture=False):
         p=RUNTIME/name
         require(p.is_file() and not p.is_symlink(),"Missing or invalid runtime file: "+name)
     for name in HARD_HOLDS:
-        if name==COVERAGE_HOLD and recover_capture:continue
+        if name==COVERAGE_HOLD and (recover_capture or capture_only_hold(RUNTIME)):continue
         require(not os.path.lexists(RUNTIME/name),"Existing recovery hold: "+name)
     return d
 
@@ -89,8 +89,35 @@ def check_uat_release_health(rows):
         reviewed["Order journal"]=dict(journal,status="PASS")
     check_health(reviewed)
 
+def check_paper_release_core(rows):
+    """PAPER UAT: only installation/ownership/integrity conditions block.
+    Diagnostics are not modified; market and chart issues remain visible.
+    """
+    for name in ("Disk","Runtime","Other BOT/probe","SQLite","IBKR maintenance"):
+        row=rows.get(name,{})
+        require(row.get("status")=="PASS","Release prerequisite: "+name+" | "+str(row.get("evidence","unverified")))
+    for name,row in rows.items():
+        if name=="Shared API Data Import" and row.get("status")=="FAIL":
+            evidence=row.get("evidence")
+            if evidence=="Interrupted capture; coverage review required" and capture_only_hold(RUNTIME):
+                print("PAPER WARNING | existing capture gap retained; backfill remains unverified",flush=True)
+            elif evidence!="Historical worker stopped":
+                raise RuntimeError("Release prerequisite: "+name+" | "+str(evidence))
+        elif row.get("status") in ("WARN","FAIL","UNKNOWN"):
+            print("PAPER WARNING | "+name+" | "+str(row.get("evidence","unverified")),flush=True)
+
+def inspect_paper_state():
+    try:
+        p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
+        if routine_paper_verified(p):
+            report_paper_state(p)
+            return True
+    except (OSError,ValueError):pass
+    print("PAPER WARNING | broker state not verified; existing execution guard remains active",flush=True)
+    return False
+
 def online(old,recover_capture=False):
-    probe_chart()
+    # Routine PAPER UAT release: no expensive chart snapshot prerequisite.
     v=api("/api/v2/version")
     require(v.get("commit")==old["commit"],"Running owner differs from installed approval")
     m=api("/api/v2/tickers")
@@ -113,9 +140,13 @@ def online(old,recover_capture=False):
         if workspace.get("status")=="WARN" and capture_workspace_warning(workspace,api("/api/v2/health")):
             print("REVIEW | V2 workspace | held chart source; recovery verified",flush=True)
             rows.pop("V2 workspace")
-    check_uat_release_health(rows)
-    p=api("/api/v2/trading-mode/validate",{"mode":"PAPER"})
-    report_paper_state(p)
+    if recover_capture:
+        check_uat_release_health(rows)
+    else:
+        check_paper_release_core(rows)
+    # Historical completeness, data feed and execution availability are
+    # independent of installing code on an already approved PAPER owner.
+    inspect_paper_state()
     return proof
 
 def restart_approval(old,actual,stopped_at,ci_commit,now):
@@ -145,8 +176,8 @@ def main():
     print("PAPER RELEASE | preserve existing registry and account; 60s owner handover",flush=True)
     require(evidence(a.ci_commit)==actual,"Source changed")
     require(installed_approval(a.recover_capture)==old,"Installed approval changed")
-    # Final fresh broker reconciliation immediately before shutdown.
-    report_paper_state(api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))
+    # Broker inspection is advisory for this PAPER-only code restart.
+    # Actual order routes still require verified PAPER account and reconciliation.
     subprocess.run(["bash","ASJR_OrderFlow_v1/bot.sh","off"],cwd=ROOT,check=True)
     with owner_lease(RUNTIME):
         stopped()
@@ -180,9 +211,9 @@ def main():
             if (v.get("commit")==actual and m.get("available") is True and
                 t.get("active_mode")=="PAPER" and t.get("paper_enabled") is True and
                 t.get("live_enabled") is False and Registry.from_dict(m["registry"])==registry and
-                routine_paper_verified(p:=api("/api/v2/trading-mode/validate",{"mode":"PAPER"}))):
-                report_paper_state(p)
-                print("PAPER ACTIVE | routine release complete; registry, positions and journal preserved; broker state rechecked",flush=True)
+                True):
+                ready=inspect_paper_state()
+                print("PAPER ACTIVE | routine release complete; registry and journal preserved | broker "+("verified" if ready else "pending"),flush=True)
                 return 0
         except (OSError,ValueError):pass
         time.sleep(5)

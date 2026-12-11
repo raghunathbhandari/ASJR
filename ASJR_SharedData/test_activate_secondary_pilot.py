@@ -56,6 +56,23 @@ class PilotTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"Order journal"):
                 check_uat_release_health(rows)
 
+    def test_paper_test_release_warns_for_data_only_and_preserves_diagnostics(self):
+        from .restart_shared_paper import check_paper_release_core
+        rows={n:dict(name=n,status="PASS") for n in ("Disk","Runtime","Other BOT/probe","SQLite","IBKR maintenance")}
+        rows["IBKR API"]=dict(status="FAIL",evidence="offline")
+        rows["Backfill"]=dict(status="UNKNOWN",evidence="gap")
+        rows["Shared API Data Import"]=dict(status="FAIL",evidence="Interrupted capture; coverage review required")
+        with patch("ASJR_SharedData.restart_shared_paper.capture_only_hold",return_value=True):
+            check_paper_release_core(rows)
+            self.assertEqual(rows["Shared API Data Import"]["status"],"FAIL")
+        with patch("ASJR_SharedData.restart_shared_paper.capture_only_hold",return_value=False):
+            with self.assertRaisesRegex(RuntimeError,"Shared API Data Import"):check_paper_release_core(rows)
+        rows["Shared API Data Import"]["evidence"]="Live persistence fault"
+        with self.assertRaisesRegex(RuntimeError,"Shared API Data Import"):check_paper_release_core(rows)
+        rows.pop("Shared API Data Import")
+        rows["SQLite"]["status"]="FAIL"
+        with self.assertRaisesRegex(RuntimeError,"SQLite"):check_paper_release_core(rows)
+
     def test_routine_release_retains_prior_migration_evidence(self):
         from .restart_shared_paper import restart_approval
         from .startup import REQUIRED

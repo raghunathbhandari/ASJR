@@ -1,5 +1,5 @@
 name: ASJR OrderFlow V2 offline validation
-# Request offline regression V2.0.60: automatic managed PAPER Gateway recovery.
+# Request offline regression V2.0.61: simplified routine PAPER release; capture gaps retained.
 on:
   workflow_dispatch:
   push:

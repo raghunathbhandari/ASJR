@@ -79,6 +79,33 @@ class StartupTests(unittest.TestCase):
         (self.live/COVERAGE_HOLD).touch()
         self.assertTrue(legacy_fenced(self.live))
         with self.assertRaises(RuntimeError):select(self.live)
+    def test_paper_restart_retains_known_capture_hold(self):
+        self.approve()
+        path=self.live/APPROVAL
+        data=json.loads(path.read_text())
+        data.update(mode="PAPER",shared_restart=True,last_history_stopped_epoch=100,approved_epoch=150)
+        path.write_text(json.dumps(data))
+        (self.live/"enable_mckv2_paper_execution").touch()
+        (self.live/"multi_ticker_registry.json").touch()
+        ledger=self.live/"shared_history_pacing.json"
+        ledger.write_text(json.dumps(dict(format=1,owner="fixture",written=90,blocked_until=690)))
+        ledger.chmod(0o600)
+        from .health import latch_coverage,PORT_HOLD
+        affected=[dict(storage_key="COHR",last_accepted_quote=50,last_accepted_trade=30)]
+        latch_coverage(self.live,"socket_interrupted",affected,now=100)
+        hold=self.live/COVERAGE_HOLD
+        original=hold.read_bytes()
+        self.assertTrue(select(self.live,commit="a"*40,now=160))
+        self.assertEqual(hold.read_bytes(),original)
+        (self.live/PORT_HOLD).touch()
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=160)
+        (self.live/PORT_HOLD).unlink()
+        data["shared_restart"]=False;path.write_text(json.dumps(data))
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=700)
+        data["shared_restart"]=True;path.write_text(json.dumps(data))
+        latch_coverage(self.live,"writer_fault",affected,now=110)
+        with self.assertRaises(RuntimeError):select(self.live,commit="a"*40,now=160)
+
     def test_hold_cannot_bypass_by_removing_marker(self):
         self.approve();(self.live/ENABLE).unlink()
         with self.assertRaises(RuntimeError):select(self.live)

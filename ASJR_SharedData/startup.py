@@ -40,12 +40,43 @@ def checked_commit():
     if dirty.strip():raise RuntimeError("Deployment source modified")
     return commit
 
+def capture_only_hold(runtime):
+    """Recognized socket interruptions may remain pending during PAPER UAT.
+    Never clear the evidence or interpret it as proof of historical coverage.
+    Malformed/unknown/persistence/port incidents retain the original hard gate.
+    """
+    path=Path(runtime)/COVERAGE_HOLD
+    try:
+        if not path.is_file() or path.is_symlink():return False
+        with path.open() as stream:raw=stream.read(16385)
+        if len(raw)>16384:return False
+        data=json.loads(raw)
+        if not isinstance(data,dict) or data.get("format")!=1 or data.get("coverage")!="unverified" or data.get("event_overflow") or data.get("legacy_scope_unknown"):return False
+        events=data.get("events")
+        if not isinstance(events,list) or not 1<=len(events)<=32:return False
+        for event in events:
+            if not isinstance(event,dict) or event.get("reason") not in ("socket_interrupted",1100,1101):return False
+            stamp=event.get("detected")
+            if type(stamp) not in (int,float) or not math.isfinite(stamp):return False
+            affected=event.get("affected")
+            if not isinstance(affected,list) or not 1<=len(affected)<=2:return False
+            for item in affected:
+                if not isinstance(item,dict) or not isinstance(item.get("storage_key"),str) or not item["storage_key"]:return False
+                for kind in ("quote","trade"):
+                    key="last_accepted_"+kind
+                    if key not in item:return False
+                    last=item[key]
+                    if last is not None and (type(last) is not int or last>stamp or last<0):return False
+        return True
+    except (OSError,ValueError,TypeError):return False
+
 def select(runtime,commit=None,now=None):
     root=Path(runtime)
-    if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN,COVERAGE_HOLD)):
+    if any((root/n).exists() for n in (PORT_HOLD,UNCLEAN)):
         raise RuntimeError("Import recovery hold; no automatic startup or rollback")
     if (root/RECOVERY_APPROVAL).exists():raise RuntimeError('Recovery approval still present; archive after reviewed stop')
     if not (root/ENABLE).exists():
+        if (root/COVERAGE_HOLD).exists():raise RuntimeError("Import recovery hold; no legacy fallback")
         if (root/APPROVAL).exists() or (root/REVIEWED).exists():raise RuntimeError("Shared approval or reviewed repair present; reviewed rollback required")
         return False
     if not (root.parent/"watchdog_hold").is_file():raise RuntimeError("Hold existing watchdog before manual pilot start")
@@ -61,6 +92,8 @@ def select(runtime,commit=None,now=None):
     paper=(root/"enable_mckv2_paper_execution").is_file()
     if paper!=(data["mode"]=="PAPER"):raise RuntimeError("PAPER marker and approved mode must match")
     if paper and not (root/"multi_ticker_registry.json").is_file():raise RuntimeError("Explicit ticker registry required for PAPER pilot")
+    if (root/COVERAGE_HOLD).exists() and not (paper and data.get("shared_restart") is True and capture_only_hold(root)):
+        raise RuntimeError("Import recovery hold; no automatic startup or rollback")
     actual=checked_commit() if commit is None else commit
     if data.get("commit")!=actual or not re.fullmatch(r"[0-9a-f]{40}",actual):
         raise RuntimeError("Pilot approval does not match deployment")

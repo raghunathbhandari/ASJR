@@ -1,5 +1,9 @@
 # V2 development — chart core foundation
 
+## V2.0.61 — simplified routine PAPER UAT release (11 December 2026)
+
+Operator clarified that ASJR is a single-user PAPER/backtesting system, not a LIVE production execution system. Routine restart of an already approved shared PAPER owner now accepts valid socket-interruption-only coverage holds without deleting, archiving or certifying them. Historical/feed/chart diagnostics remain visible; full diagnostic PASS and pre-restart broker handshake are no longer deployment prerequisites. Actual order execution guards and LIVE disablement remain unchanged. Keep exact source approval, single owner, clean writer drain, private backup, durable history pacing, maintenance and hard persistence/port checks. Post-start verifies actual build/registry; broker availability is reported independently. No change to first cutover or LIVE approval. V2.0.60 Gateway auto restart was confirmed on VPS; BOT reload was blocked by four accumulated socket interruptions. Candidate CI and VPS acceptance pending.
+
 ## V2.0.60 candidate — Automatic Gateway recovery (11 December 2026)
 
 Collector reconnects now preflight the managed local PAPER Gateway port and reuse the existing guarded clean restart; 5s cleanup, 10s startup wait, persistent bounded retry and authentication grace. Legacy startup can recover a missing Gateway; existing shared PAPER release/activation gates remain. Added isolated mocked shell and async helper tests. Candidate branch `fix/gateway-auto-recovery`; CI and operator acceptance pending. No order logic changes, no daily forced restart and no VPS deployment.

@@ -14,8 +14,11 @@ flock -w 10 9
 session_exists() { tmux has-session -t "=$SESSION" 2>/dev/null; }
 port_listens() { ss -H -ltn 'sport = :8765' | grep -q .; }
 start_bot() {
-    if [[ -e "$RUNTIME/live/shared_import_port_hold" || -e "$RUNTIME/live/shared_live_writer_unclean" || -e "$RUNTIME/live/shared_import_coverage_hold.json" ]]; then
+    if [[ -e "$RUNTIME/live/shared_import_port_hold" || -e "$RUNTIME/live/shared_live_writer_unclean" ]]; then
         if ! session_exists; then echo 'ORDERFLOW | REFUSED | shared importer recovery hold'; return 1; fi
+    fi
+    if [[ -e "$RUNTIME/live/shared_import_coverage_hold.json" && ! -e "$RUNTIME/live/enable_shared_import_v2" ]] && ! session_exists; then
+        echo "ORDERFLOW | REFUSED | capture hold without approved shared owner"; return 1
     fi
     if [[ "${OF_WATCHDOG_START:-0}" == 1 && -e "$RUNTIME/watchdog_hold" ]]; then echo "ORDERFLOW | REFUSED | intentional stop"; return 1; fi
     if session_exists; then if [[ "${OF_WATCHDOG_START:-0}" != 1 && ! -e "$RUNTIME/live/enable_shared_import_v2" && ! -e "$RUNTIME/live/shared_import_pilot_approval.json" ]]; then rm -f "$RUNTIME/watchdog_hold"; fi; echo "ORDERFLOW | ALREADY RUNNING | tmux $SESSION"; return; fi
