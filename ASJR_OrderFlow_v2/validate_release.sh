@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="${PYTHON:-python3}"
 cd "$ROOT"
+# V1 fixtures import shared PAPER policy modules from the repository root.
+export PYTHONPATH="$ROOT/..${PYTHONPATH:+:$PYTHONPATH}"
 bash -n release_preview.sh
 python - <<'PY'
 from pathlib import Path
