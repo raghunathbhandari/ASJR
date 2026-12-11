@@ -17,6 +17,7 @@ from gapfill import GapFill
 from december_ohlcv import floor_for
 from futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from maintenance import active as maintenance_active
+from gateway_recovery import ensure_gateway, acknowledge_gateway
 
 LOG = logging.getLogger("orderflow")
 ROOT = Path(__file__).resolve().parent
@@ -364,6 +365,14 @@ class Collector:
             if maintenance_active():
                 await asyncio.sleep(15)
                 continue
+            # Check the managed paper Gateway before every socket attempt.
+            if not await ensure_gateway(self.runtime):
+                self.state="ERROR"
+                self.connection_error="Gateway port unavailable; automatic recovery pending"
+                await asyncio.sleep(20)
+                continue
+            if maintenance_active():
+                continue
             gap_task=None
             try:
                 self.state="CONNECTING"
@@ -374,6 +383,7 @@ class Collector:
                 await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),
                     int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
                     timeout=10,readonly=True)
+                await acknowledge_gateway(self.runtime)
                 self.state="CONNECTED"
                 LOG.info("Collector CONNECTED")
                 self.connection_error=""

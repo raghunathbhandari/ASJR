@@ -25,7 +25,10 @@ start_bot() {
     fi
     if port_listens; then echo "ORDERFLOW | REFUSED | port 8765 occupied"; return 1; fi
     if ! ss -H -ltn 'sport = :4002' | grep -q .; then
-        echo "ORDERFLOW | REFUSED | Gateway port 4002 not listening"; return 1
+        if [[ -e "$RUNTIME/live/enable_shared_import_v2" || -e "$RUNTIME/live/shared_import_pilot_approval.json" ]]; then
+            echo "ORDERFLOW | REFUSED | approved shared startup requires Gateway readiness"; return 1
+        fi
+        echo "ORDERFLOW | Gateway port down; collector will recover managed PAPER Gateway"
     fi
     if tmux has-session -t '=trading_bot' 2>/dev/null; then
         echo "ORDERFLOW | REFUSED | stop existing trading_bot first for pilot"; return 1
@@ -34,6 +37,7 @@ start_bot() {
     test -s "$ROOT/web/vendor/lightweight-charts.standalone.production.js"
     # Start a fresh shell in a detached VPS tmux session. No dependency on SSH.
     # Close the control lock FD before tmux starts a persistent server.
+    rm -f "$RUNTIME/gateway_auto_hold"
     tmux new-session -d -s "$SESSION" -c "$ROOT" /bin/bash "$ROOT/run_tmux.sh" 9>&-
     sleep 2
     if session_exists; then
@@ -47,6 +51,7 @@ case "${1:-}" in
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         start_bot ;;
     off|stop)
+        : > "$RUNTIME/gateway_auto_hold"
         : > "$RUNTIME/watchdog_hold"
         if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
         if session_exists; then
@@ -62,7 +67,7 @@ case "${1:-}" in
     logs)
         # Only fixed operational messages, no portfolio/account values or raw market data.
         if [[ -f "$RUNTIME/orderflow.log" ]]; then
-            grep -E 'API connection ready|Subscribed [A-Z0-9.]+ (BidAsk|Last)|Collector failed|IBKR (10089|10189|10197) req=|Uvicorn running|Application startup complete' "$RUNTIME/orderflow.log" | tail -15 || true
+            grep -E 'API connection ready|Subscribed [A-Z0-9.]+ (BidAsk|Last)|Collector failed|GATEWAY AUTO \||GATEWAY \| (PORT READY|NOT READY)|IBKR (10089|10189|10197) req=|Uvicorn running|Application startup complete' "$RUNTIME/orderflow.log" | tail -15 || true
         else echo "ORDERFLOW | No tmux log yet"; fi ;;
     *) echo "Usage: bash bot.sh start|migrate|off|status|healthcheck|resolve|logs"; exit 2 ;;
 esac

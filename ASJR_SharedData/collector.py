@@ -16,6 +16,7 @@ from .gapfill import GapFill
 from .december_ohlcv import floor_for
 from .futuresfeed import ROOTS, trade_day, bounds, resolve, FuturesFill
 from .maintenance import active as maintenance_active
+from ASJR_OrderFlow_v1.gateway_recovery import ensure_gateway, acknowledge_gateway
 from .live_writer import LiveTickWriter, WriterFault, SQL as LIVE_INSERT
 from .health import PORT_HOLD, COVERAGE_HOLD, latch_port, latch_coverage, publish, heartbeat
 from .reviewed_repair import load_reviewed,restore_rows,annotate
@@ -576,6 +577,14 @@ class Collector:
             if self.port_blocked or maintenance_active():
                 await asyncio.sleep(15)
                 continue
+            # Check the managed paper Gateway before every socket attempt.
+            if not await ensure_gateway(self.runtime):
+                self.state="ERROR"
+                self.connection_error="Gateway port unavailable; automatic recovery pending"
+                await asyncio.sleep(20)
+                continue
+            if self.port_blocked or (self.runtime/PORT_HOLD).exists() or maintenance_active():
+                continue
             gap_task=None
             try:
                 self.state="CONNECTING"
@@ -587,6 +596,8 @@ class Collector:
                 await self.ib.connectAsync(os.getenv("OF_IB_HOST","127.0.0.1"),
                     int(os.getenv("OF_IB_PORT","4002")),clientId=int(os.getenv("OF_CLIENT_ID","182")),
                     timeout=10,readonly=True)
+                if self.state=='CONNECTING':
+                    await acknowledge_gateway(self.runtime)
                 if self.state=='CONNECTING':
                     self.state='CONNECTED'
                     self.connection_error=''

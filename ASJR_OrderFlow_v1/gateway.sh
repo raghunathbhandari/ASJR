@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 R=/root/trading/ASJR_OrderFlow_runtime
+ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
+AUTO_STATE="$R/gateway-auto-recovery.state"
+LAUNCH_STAMP="$R/gateway-launch.epoch"
 mkdir -p "$R"
 exec 9>"$R/gateway-control.lock"
 flock -w 5 9
@@ -35,6 +38,7 @@ start() {
     if ! tmux new-session -d -s ibgateway -c /root/ibc /bin/bash /root/trading/ASJR/ASJR_OrderFlow_v1/run_gateway_tmux.sh 9>&-; then
         echo "GATEWAY | tmux startup failed"; return 1
     fi
+    date +%s > "$LAUNCH_STAMP"
     echo "GATEWAY | tmux start requested | check status and API handshake"
 }
 # Return only classified events, never raw IBC output, usernames, codes or credentials.
@@ -67,7 +71,7 @@ recent_events() {
     echo "GATEWAY LOG | full private log: $R/gateway.log"
 }
 restart() {
-    local offset=0
+    local offset=0 mode="${1:-manual}"
     echo "GATEWAY | RESTART | managed PAPER tmux launcher only; broker orders not modified"
     status
     # This command owns only the paper tmux launcher and its dedicated slice.
@@ -97,14 +101,17 @@ restart() {
         return 1
     fi
     echo "GATEWAY | old session cleared"
+    if [[ "$mode" == auto ]] && ! auto_allowed; then return 1; fi
     if [[ -f "$R/gateway.log" ]]; then offset=$(stat -c %s "$R/gateway.log"); fi
     if ! start; then
         echo "GATEWAY | START FAILED"
         recent_events "$offset"
         return 1
     fi
-    for attempt in {1..6}; do
-        sleep 5
+    local checks=6 delay=5
+    if [[ "$mode" == auto ]]; then checks=1; delay=10; fi
+    for ((attempt=1; attempt<=checks; attempt++)); do
+        sleep "$delay"
         if listening; then
             status
             recent_events "$offset"
@@ -118,9 +125,69 @@ restart() {
     echo "GATEWAY | NOT READY | inspect private log/login; no further restart attempted"
     return 2
 }
+# Automatic recovery is paper-only, called by the single running collector.
+# A shared pilot's watchdog_hold intentionally fences the legacy watchdog,
+# not its approved active importer; explicit BOT stop uses gateway_auto_hold.
+auto_allowed() {
+    if [[ -e "$R/gateway_auto_hold" || -e "$R/live/shared_import_port_hold" || -e "$R/live/secondary_candle_persistence_hold.json" || -e "$R/live/shared_import_recovery_approval.json" ]]; then
+        echo "GATEWAY AUTO | DEFERRED | operator or port/persistence recovery hold"; return 1
+    fi
+    if [[ -e "$R/watchdog_hold" && ! -f "$R/live/enable_shared_import_v2" ]]; then
+        echo "GATEWAY AUTO | DEFERRED | intentional stop"; return 1
+    fi
+    if tmux has-session -t '=trading_bot' 2>/dev/null || tmux has-session -t '=orderflow_probe' 2>/dev/null; then
+        echo "GATEWAY AUTO | DEFERRED | other BOT/probe active"; return 1
+    fi
+    if ! /root/trading/venv_new/bin/python -c 'from maintenance import active; raise SystemExit(1 if active() else 0)' 2>/dev/null; then
+        echo "GATEWAY AUTO | DEFERRED | maintenance or schedule unavailable"; return 1
+    fi
+}
+ensure() {
+    local rows now count=0 last=0 launch=0 extra=""
+    # A failed port inspection is not evidence that Gateway is down.
+    if ! rows=$(ss -H -ltn 'sport = :4002'); then
+        echo "GATEWAY AUTO | DEFERRED | port inspection failed"; return 1
+    fi
+    if [[ -n "$rows" ]]; then return 0; fi
+    if ! auto_allowed; then return 1; fi
+    if managed_service; then
+        echo "GATEWAY AUTO | REFUSED | separate systemd Gateway service active"; return 1
+    fi
+    now=$(date +%s)
+    if [[ -e "$AUTO_STATE" ]]; then
+        if ! read -r count last extra < "$AUTO_STATE" || [[ ! "$count" =~ ^[0-3]$ || ! "$last" =~ ^[0-9]{1,10}$ || -n "$extra" ]]; then
+            echo "GATEWAY AUTO | REFUSED | invalid retry state; inspect privately"; return 1
+        fi
+        if (( last > now )); then
+            echo "GATEWAY AUTO | REFUSED | retry clock changed; inspect privately"; return 1
+        fi
+    fi
+    if [[ -e "$LAUNCH_STAMP" ]]; then
+        if ! read -r launch < "$LAUNCH_STAMP" || [[ ! "$launch" =~ ^[0-9]{1,10}$ ]]; then
+            echo "GATEWAY AUTO | REFUSED | invalid launch state; inspect privately"; return 1
+        fi
+    fi
+    if (( launch > now || now-launch < 120 )); then
+        echo "GATEWAY AUTO | WAIT | recent launch; allow login/authentication"; return 2
+    fi
+    if (( count >= 3 )); then
+        echo "GATEWAY AUTO | ACTION REQUIRED | 3 attempts exhausted; check login/authentication"; return 2
+    fi
+    if (( count > 0 && now-last < 300 )); then
+        echo "GATEWAY AUTO | WAIT | restart cooldown; checking port on next retry"; return 2
+    fi
+    # Record the attempt before any process stop; persists across BOT restarts.
+    printf '%s %s\n' "$((count+1))" "$now" > "$AUTO_STATE.tmp"
+    mv -f "$AUTO_STATE.tmp" "$AUTO_STATE"
+    echo "GATEWAY AUTO | PORT OFF | clean restart attempt $((count+1))/3"
+    restart auto
+}
+cd "$ROOT"
 case "${1:-}" in
  status) status ;;
  start) start ;;
  restart) restart ;;
- *) echo "Usage: bash gateway.sh start|status|restart"; exit 2 ;;
+ ensure) ensure ;;
+ acknowledge) if listening; then rm -f "$AUTO_STATE"; fi ;;
+ *) echo "Usage: bash gateway.sh start|status|restart|ensure|acknowledge"; exit 2 ;;
 esac
