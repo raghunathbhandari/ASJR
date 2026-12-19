@@ -1,0 +1,598 @@
+//@version=6
+indicator("ASJR - Orderflowwith History V1.5", shorttitle="ASJR OF v1.5", overlay=true, max_lines_count=30, max_labels_count=40, max_boxes_count=250)
+
+// US equity standard candlestick charts, 1–30 minutes (5/15 recommended).
+// Confirmed chart bars only. Historical touches are NOT confirmed order-flow entries.
+// Volume and directional volume are reconstructed from one-minute OHLCV.
+// Use Extended / 24h chart data for overnight levels. No look-ahead intrabar data.
+const string TZ = "America/New_York"
+const string G1 = "01 · Market-generated levels"
+const string G2 = "02 · Anchored volume profile"
+const string G3 = "03 · Level touch signals / history"
+const string G4 = "04 · Monk theme"
+const string G5 = "05 · Legend table"
+
+bool showPD = input.bool(true, "PDH / PDL", group=G1)
+bool showOV = input.bool(true, "OVH / OVL", group=G1)
+bool showOR = input.bool(true, "ORH / ORL", group=G1)
+bool showDH = input.bool(false, "DH / DL (current RTH)", group=G1)
+string orMode = input.string("1 minute", "Opening range", options=["30 seconds", "1 minute", "5 minutes", "15 minutes"], group=G1)
+bool showVP = input.bool(true, "Right-side histogram", group=G2)
+bool showVA = input.bool(true, "VAH / VAL / POC", group=G2)
+bool showLVN = input.bool(true, "LVN levels", group=G2)
+string anchorMode = input.string("Full swing (2 sessions)", "Anchor", options=["Full swing (2 sessions)", "Current session", "Previous session", "Weekly", "Manual / swing timestamp"], group=G2)
+int manualStart = input.time(timestamp("01 Dec 2026 14:30 +0000"), "Manual anchor time", group=G2)
+int rows = input.int(100, "Volume rows", minval=25, maxval=100, group=G2)
+float vaPct = input.float(70, "Value area %", minval=50, maxval=95, group=G2) / 100.0
+int cap = input.int(2500, "Maximum 1-minute samples", minval=390, maxval=5000, group=G2)
+int vpWidth = input.int(26, "Histogram width (bars)", minval=8, maxval=60, group=G2)
+int vpGap = input.int(6, "Right offset (bars)", minval=1, maxval=30, group=G2)
+int opacity = input.int(25, "Histogram opacity %", minval=5, maxval=100, group=G2)
+float lvnRatio = input.float(0.35, "LVN max relative to nearby peaks", minval=0.05, maxval=0.95, step=0.05, group=G2)
+bool showPartial = input.bool(false, "Show incomplete profile estimates", group=G2)
+bool showHistory = input.bool(true, "Historical market-level lines", group=G3)
+bool showProfileHistory = input.bool(true, "Historical profile levels", group=G3)
+int historyBars = input.int(150, "Profile calculation history (chart bars)", minval=50, maxval=600, group=G3)
+bool signalOn = input.bool(true, "Show BUY / SELL touches", group=G3)
+bool legendOn = input.bool(false, "Show legend table", group=G5)
+string legendLocation = input.string("Top Left", "Table position", options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=G5)
+string legendTextSize = input.string("Small", "Table text size", options=["Tiny", "Small", "Normal", "Large"], group=G5)
+int lineWidth = input.int(1, "Line width", minval=1, maxval=5, group=G4)
+// Exact V1.4 Monk palette as provided by the user.
+color gold = input.color(#E9BF6B, "PDH / PDL / POC · gold", group=G4)
+color purple = input.color(#AD83F5, "OVH / OVL / VAH / VAL · purple", group=G4)
+color amber = input.color(#CDA052, "ORH / ORL / LVN · amber", group=G4)
+color buyColor = input.color(#55DF8B, "BUY · jade", group=G4)
+color sellColor = input.color(#F46F82, "SELL · rose", group=G4)
+color upColor = input.color(#286F78, "Up-volume · teal", group=G4)
+color downColor = input.color(#76345D, "Down-volume · plum", group=G4)
+color dayColor = input.color(#A6A4B8, "DH / DL · muted", group=G4)
+color panelColor = #131321
+color muted = #A6A4B8
+
+bool supportedChart = chart.is_standard and (syminfo.type == "stock" or syminfo.type == "fund" or syminfo.type == "dr") and timeframe.isminutes and timeframe.multiplier >= 1 and timeframe.multiplier <= 30
+// Exchange RTH flag handles scheduled half-days. NY time defines date / opening range.
+// Chart-selected session is respected. The prior daily fallback is used only at RTH.
+[mt, mo, mh, ml, mc, mv, mr, me] = request.security_lower_tf(syminfo.tickerid, "1", [time, open, high, low, close, volume, session.ismarket, session.islastbar_regular], ignore_invalid_timeframe=true, calc_bars_count=100000)
+string regularTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[priorDH, priorDL] = request.security(regularTicker, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+array<int> st = array.new<int>()
+array<float> sh = array.new<float>()
+array<float> sl = array.new<float>()
+if supportedChart and orMode == "30 seconds"
+    [rt, rh, rl] = request.security_lower_tf(syminfo.tickerid, "30S", [time, high, low], ignore_invalid_timeframe=true, calc_bars_count=100000)
+    st := rt
+    sh := rh
+    sl := rl
+
+f_day(int t) =>
+    year(t, TZ) * 10000 + month(t, TZ) * 100 + dayofmonth(t, TZ)
+
+f_minute(int t) =>
+    hour(t, TZ) * 60 + minute(t, TZ)
+
+f_week(int t) =>
+    // Local Monday date, stable across New Year / ISO week rollover.
+    int dow = dayofweek(t, TZ)
+    int offset = dow == dayofweek.sunday ? 6 : dow - dayofweek.monday
+    int localDateUtc = timestamp("UTC", year(t, TZ), month(t, TZ), dayofmonth(t, TZ), 0, 0)
+    localDateUtc - offset * 86400000
+
+f_touch(float price, float h, float l) =>
+    not na(price) and l <= price + syminfo.mintick * 0.5 and h >= price - syminfo.mintick * 0.5
+
+type Sample
+    float h
+    float l
+    float v
+    float u
+
+f_append(array<Sample> a, Sample s, int limit) =>
+    bool trimmed = a.size() >= limit
+    if trimmed
+        a.shift()
+    a.push(s)
+    trimmed
+
+var array<Sample> current = array.new<Sample>()
+var array<Sample> previous = array.new<Sample>()
+var array<Sample> weekly = array.new<Sample>()
+var array<Sample> manual = array.new<Sample>()
+var array<Sample> swingCycle = array.new<Sample>()
+var array<Sample> swingCombined = array.new<Sample>()
+bool fullSwing = anchorMode == "Full swing (2 sessions)"
+var bool swingCycleIncomplete = true
+var bool swingIncomplete = true
+var bool currentIncomplete = true
+var bool previousIncomplete = true
+var bool weeklyIncomplete = true
+var bool manualIncomplete = false
+var int firstSampleTime = na
+var int sessionDay = na
+var int displayDay = na
+var int daySlot = 0
+var int ovSlot = 0
+var int weeklyId = na
+var float rthH = na
+var float rthL = na
+var bool sessionStarted = false
+var bool sessionFinished = false
+var float pdh = na
+var float pdl = na
+var float pendingH = na
+var float pendingL = na
+var bool pendingValid = false
+var float frozenH = na
+var float frozenL = na
+var bool wasRth = false
+var float orh = na
+var float orl = na
+var bool orReady = false
+var int orCount = 0
+var bool firedPDL = false
+var bool firedOVL = false
+var bool firedPDH = false
+var bool firedOVH = false
+
+// These flags are evaluated anew on each chart bar, never by scanning older candles.
+bool touchPDL = false
+bool touchOVL = false
+bool touchPDH = false
+bool touchOVH = false
+int orMinutes = orMode == "5 minutes" ? 5 : orMode == "15 minutes" ? 15 : 1
+int n = mt.size()
+
+if supportedChart and barstate.isconfirmed and n > 0
+    for j = 0 to n - 1
+        int t = mt.get(j)
+        int d = f_day(t)
+        int m = f_minute(t)
+        bool rth = mr.get(j) and m >= 570 and m < 960
+        float h = mh.get(j)
+        float l = ml.get(j)
+        if na(firstSampleTime)
+            firstSampleTime := t
+
+        // The NY date, not the after-hours open, rolls the prior-day levels.
+        // Friday's RTH is retained for the next trading date (e.g. Monday).
+        if na(displayDay) or d != displayDay
+            displayDay := d
+            daySlot := 1 - daySlot
+            if not na(sessionDay) and sessionDay != d
+                pdh := sessionStarted and sessionFinished ? rthH : na
+                pdl := sessionStarted and sessionFinished ? rthL : na
+            orh := na
+            orl := na
+            orReady := false
+            orCount := 0
+
+        bool newRth = rth and (na(sessionDay) or d != sessionDay)
+        if newRth
+            // Prefer observed complete RTH; otherwise use the confirmed daily
+            // regular-session fallback. Never use today's unconfirmed daily high.
+            if na(pdh) or na(pdl)
+                pdh := priorDH
+                pdl := priorDL
+
+            // A valid overnight must have been observed after a complete RTH.
+            frozenH := pendingValid ? pendingH : na
+            frozenL := pendingValid ? pendingL : na
+            pendingH := na
+            pendingL := na
+            pendingValid := false
+            ovSlot := 1 - ovSlot
+
+            if fullSwing
+                swingCombined.clear()
+                for s in swingCycle
+                    swingCombined.push(s)
+                swingIncomplete := swingCycleIncomplete or swingCycle.size() == 0 or not sessionFinished
+                swingCycle.clear()
+                swingCycleIncomplete := m != 570
+            if anchorMode == "Previous session"
+                previous.clear()
+                for s in current
+                    previous.push(s)
+                previousIncomplete := currentIncomplete or not sessionFinished or current.size() == 0
+
+            current.clear()
+            currentIncomplete := m != 570
+            rthH := na
+            rthL := na
+            sessionStarted := m == 570
+            sessionFinished := false
+            sessionDay := d
+            orh := na
+            orl := na
+            orReady := false
+            orCount := 0
+            firedPDL := false
+            firedOVL := false
+            firedPDH := false
+            firedOVH := false
+
+        if rth
+            rthH := na(rthH) ? h : math.max(rthH, h)
+            rthL := na(rthL) ? l : math.min(rthL, l)
+            sessionFinished := sessionFinished or me.get(j)
+            if orMode != "30 seconds" and sessionStarted and m >= 570 and m < 570 + orMinutes
+                orh := na(orh) ? h : math.max(orh, h)
+                orl := na(orl) ? l : math.min(orl, l)
+                orCount += 1
+                orReady := orCount == orMinutes
+
+            // Only minute prices from RTH can trigger fixed level touches.
+            // Do not claim a first touch when the opening minute was unavailable.
+            // Even an unusually aligned chart candle cannot include premarket touches.
+            bool a = sessionStarted and signalOn and showPD and not firedPDL and f_touch(pdl, h, l)
+            bool b = sessionStarted and signalOn and showOV and not firedOVL and f_touch(frozenL, h, l)
+            bool c = sessionStarted and signalOn and showPD and not firedPDH and f_touch(pdh, h, l)
+            bool e = sessionStarted and signalOn and showOV and not firedOVH and f_touch(frozenH, h, l)
+            touchPDL := touchPDL or a
+            touchOVL := touchOVL or b
+            touchPDH := touchPDH or c
+            touchOVH := touchOVH or e
+            firedPDL := firedPDL or a
+            firedOVL := firedOVL or b
+            firedPDH := firedPDH or c
+            firedOVH := firedOVH or e
+
+            int w = f_week(t)
+            if na(weeklyId) or w != weeklyId
+                weekly.clear()
+                weeklyIncomplete := dayofweek(t, TZ) != dayofweek.monday or m != 570
+                weeklyId := w
+        else
+            // Start the next overnight only after the RTH closes.
+            // Do NOT write pdh/pdl here.
+            if wasRth
+                pendingH := na
+                pendingL := na
+                pendingValid := sessionStarted and sessionFinished
+                ovSlot := 1 - ovSlot
+            if pendingValid
+                pendingH := na(pendingH) ? h : math.max(pendingH, h)
+                pendingL := na(pendingL) ? l : math.min(pendingL, l)
+
+        float v = nz(mv.get(j))
+        if v > 0
+            float u = mc.get(j) > mo.get(j) ? v : mc.get(j) < mo.get(j) ? 0.0 : v * 0.5
+            Sample s = Sample.new(h, l, v, u)
+            if rth
+                if anchorMode == "Current session" or anchorMode == "Previous session"
+                    if f_append(current, s, cap)
+                        currentIncomplete := true
+                if anchorMode == "Weekly"
+                    if f_append(weekly, s, cap)
+                        weeklyIncomplete := true
+                if anchorMode == "Manual / swing timestamp" and t >= manualStart
+                    if f_append(manual, s, cap)
+                        manualIncomplete := true
+            if fullSwing and not na(sessionDay)
+                if f_append(swingCycle, s, cap)
+                    swingCycleIncomplete := true
+                if f_append(swingCombined, s, cap)
+                    swingIncomplete := true
+        wasRth := rth
+
+    // Exact first 30 seconds only, never substituted with the full chart candle.
+    if orMode == "30 seconds" and st.size() > 0 and sessionStarted and not orReady
+        for j = 0 to st.size() - 1
+            int t = st.get(j)
+            if f_day(t) == sessionDay and f_minute(t) == 570 and second(t, TZ) == 0
+                orh := sh.get(j)
+                orl := sl.get(j)
+                orReady := true
+
+// The series below reflect information known at THIS chart candle's close.
+float PDH = pdh
+float PDL = pdl
+float OVH = wasRth ? frozenH : pendingH
+float OVL = wasRth ? frozenL : pendingL
+float ORH = orReady and sessionDay == displayDay ? orh : na
+float ORL = orReady and sessionDay == displayDay ? orl : na
+float DH = sessionDay == displayDay and sessionStarted ? rthH : na
+float DL = sessionDay == displayDay and sessionStarted ? rthL : na
+bool haveBar = supportedChart and barstate.isconfirmed and n > 0
+
+// V1.5 plot-budget hotfix: history plots also expose their values in Data Window.
+// Removed duplicate standalone level plots (TradingView counts colors as extra slots).
+// Two alternating plot slots break lines between dates/overnight periods without
+// dropping the first bar of a session or linking today's price to yesterday's.
+plot(showHistory and haveBar and showPD and daySlot == 0 ? PDH : na, "PDH history 1", color=gold, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_solid, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showPD and daySlot == 1 ? PDH : na, "PDH history 2", color=gold, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_solid, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showPD and daySlot == 0 ? PDL : na, "PDL history 1", color=gold, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_solid, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showPD and daySlot == 1 ? PDL : na, "PDL history 2", color=gold, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_solid, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOV and ovSlot == 0 ? OVH : na, "OVH history 1", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOV and ovSlot == 1 ? OVH : na, "OVH history 2", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOV and ovSlot == 0 ? OVL : na, "OVL history 1", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOV and ovSlot == 1 ? OVL : na, "OVL history 2", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOR and daySlot == 0 ? ORH : na, "ORH history 1", color=amber, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOR and daySlot == 1 ? ORH : na, "ORH history 2", color=amber, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOR and daySlot == 0 ? ORL : na, "ORL history 1", color=amber, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showOR and daySlot == 1 ? ORL : na, "ORL history 2", color=amber, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showDH and daySlot == 0 ? DH : na, "DH history 1", color=dayColor, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showDH and daySlot == 1 ? DH : na, "DH history 2", color=dayColor, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showDH and daySlot == 0 ? DL : na, "DL history 1", color=dayColor, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+plot(showHistory and haveBar and showDH and daySlot == 1 ? DL : na, "DL history 2", color=dayColor, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dashed, display=display.pane + display.data_window)
+
+// Historical markers are generated only at the close of the actual touch bar.
+bool buy = haveBar and (touchPDL or touchOVL)
+bool sell = haveBar and (touchPDH or touchOVH)
+plotshape(buy, title="BUY · PDL / OVL touch", text="BUY", style=shape.labelup, location=location.belowbar, color=color.new(buyColor, 55), textcolor=buyColor, size=size.tiny)
+plotshape(sell, title="SELL · PDH / OVH touch", text="SELL", style=shape.labeldown, location=location.abovebar, color=color.new(sellColor, 55), textcolor=sellColor, size=size.tiny)
+plot(haveBar ? (touchPDL ? 1 : 0) : na, "PDL touch", display=display.data_window)
+plot(haveBar ? (touchOVL ? 1 : 0) : na, "OVL touch", display=display.data_window)
+plot(haveBar ? (touchPDH ? 1 : 0) : na, "PDH touch", display=display.data_window)
+plot(haveBar ? (touchOVH ? 1 : 0) : na, "OVH touch", display=display.data_window)
+alertcondition(buy, "ASJR Order Flow BUY", "ASJR first RTH PDL/OVL touch | {{ticker}} | {{interval}} | {{close}}")
+alertcondition(sell, "ASJR Order Flow SELL", "ASJR first RTH PDH/OVH touch | {{ticker}} | {{interval}} | {{close}}")
+
+// V1.4's efficient overlap-weighted 1-minute volume approximation.
+// Recalculate on the close of each selected historical chart bar; do not
+// project the most recent profile backward onto prior candles.
+f_profile(array<Sample> a, int count, float va, float nodeRatio, array<float> totals, array<float> ups, array<float> nodes, array<float> diffs, array<float> upDiffs) =>
+    totals.fill(0.0)
+    ups.fill(0.0)
+    nodes.clear()
+    diffs.fill(0.0)
+    upDiffs.fill(0.0)
+    float bottom = na
+    float step = na
+    float vah = na
+    float val = na
+    float poc = na
+    float maximum = 0.0
+    if a.size() > 0
+        float lo = a.get(0).l
+        float hi = a.get(0).h
+        for s in a
+            lo := math.min(lo, s.l)
+            hi := math.max(hi, s.h)
+        bottom := math.floor(lo / syminfo.mintick) * syminfo.mintick
+        step := math.max(syminfo.mintick, math.ceil((hi - bottom) / count / syminfo.mintick) * syminfo.mintick)
+        for s in a
+            int i0 = math.max(0, math.min(count - 1, int(math.floor((s.l - bottom) / step))))
+            int i1 = math.max(i0, math.min(count - 1, int(math.floor((s.h - bottom) / step))))
+            float rangeS = s.h - s.l
+            if rangeS <= 0 or i0 == i1
+                totals.set(i0, totals.get(i0) + s.v)
+                ups.set(i0, ups.get(i0) + s.u)
+            else
+                float leftWeight = math.max(0.0, math.min(s.h, bottom + (i0 + 1) * step) - math.max(s.l, bottom + i0 * step)) / rangeS
+                float rightWeight = math.max(0.0, math.min(s.h, bottom + (i1 + 1) * step) - math.max(s.l, bottom + i1 * step)) / rangeS
+                totals.set(i0, totals.get(i0) + s.v * leftWeight)
+                ups.set(i0, ups.get(i0) + s.u * leftWeight)
+                totals.set(i1, totals.get(i1) + s.v * rightWeight)
+                ups.set(i1, ups.get(i1) + s.u * rightWeight)
+                if i1 > i0 + 1
+                    float interior = step / rangeS
+                    diffs.set(i0 + 1, diffs.get(i0 + 1) + s.v * interior)
+                    diffs.set(i1, diffs.get(i1) - s.v * interior)
+                    upDiffs.set(i0 + 1, upDiffs.get(i0 + 1) + s.u * interior)
+                    upDiffs.set(i1, upDiffs.get(i1) - s.u * interior)
+        float running = 0.0
+        float runningUp = 0.0
+        for k = 0 to count - 1
+            running += diffs.get(k)
+            runningUp += upDiffs.get(k)
+            totals.set(k, math.max(0.0, totals.get(k) + running))
+            ups.set(k, math.max(0.0, math.min(totals.get(k), ups.get(k) + runningUp)))
+        float total = totals.sum()
+        maximum := totals.max()
+        if total > 0 and maximum > 0
+            int p = totals.indexof(maximum)
+            int left = p
+            int right = p
+            float accum = maximum
+            while accum < total * va and (left > 0 or right < count - 1)
+                float below = left > 0 ? totals.get(left - 1) : -1.0
+                float above = right < count - 1 ? totals.get(right + 1) : -1.0
+                if above >= below and right < count - 1
+                    right += 1
+                    accum += totals.get(right)
+                else if left > 0
+                    left -= 1
+                    accum += totals.get(left)
+                else
+                    break
+            poc := bottom + (p + 0.5) * step
+            val := bottom + left * step
+            vah := bottom + (right + 1) * step
+            array<float> scores = array.new<float>()
+            array<float> prices = array.new<float>()
+            for k = 2 to count - 3
+                float v = totals.get(k)
+                float lp = math.max(totals.get(k - 1), totals.get(k - 2))
+                float rp = math.max(totals.get(k + 1), totals.get(k + 2))
+                float shoulder = math.min(lp, rp)
+                if shoulder > 0 and v <= totals.get(k - 1) and v < totals.get(k + 1) and v <= shoulder * nodeRatio
+                    scores.push(1.0 - v / shoulder)
+                    prices.push(bottom + (k + 0.5) * step)
+            int picks = math.min(3, scores.size())
+            if picks > 0
+                for k = 0 to picks - 1
+                    int idx = scores.indexof(scores.max())
+                    nodes.push(prices.get(idx))
+                    scores.set(idx, -1.0)
+    [bottom, step, vah, val, poc, maximum]
+
+array<Sample> selected = switch anchorMode
+    "Full swing (2 sessions)" => swingCombined
+    "Previous session" => previous
+    "Weekly" => weekly
+    "Manual / swing timestamp" => manual
+    => current
+bool profileIncomplete = switch anchorMode
+    "Full swing (2 sessions)" => swingIncomplete or swingCycleIncomplete
+    "Previous session" => previousIncomplete
+    "Weekly" => weeklyIncomplete
+    "Manual / swing timestamp" => manualIncomplete or na(firstSampleTime) or manualStart < firstSampleTime
+    => currentIncomplete
+
+var float base = na
+var float bin = na
+var float VAH = na
+var float VAL = na
+var float POC = na
+var float maxVol = na
+var float lastLvn1 = na
+var float lastLvn2 = na
+var float lastLvn3 = na
+var array<float> profileVol = array.new<float>(rows, 0.0)
+var array<float> profileUp = array.new<float>(rows, 0.0)
+var array<float> diffVol = array.new<float>(rows, 0.0)
+var array<float> diffUp = array.new<float>(rows, 0.0)
+var array<float> lvn = array.new<float>()
+
+// Collection runs on all available intrabars; only the expensive histogram
+// recomputation is limited to the requested history window.
+bool inProfileHistory = bar_index >= last_bar_index - historyBars + 1
+bool calcProfile = haveBar and (barstate.islastconfirmedhistory or barstate.islast or barstate.isrealtime or (showProfileHistory and inProfileHistory))
+if calcProfile
+    if selected.size() > 0 and (showPartial or not profileIncomplete)
+        [b, s, vh, vl, pc, mx] = f_profile(selected, rows, vaPct, lvnRatio, profileVol, profileUp, lvn, diffVol, diffUp)
+        base := b
+        bin := s
+        VAH := vh
+        VAL := vl
+        POC := pc
+        maxVol := mx
+        lastLvn1 := lvn.size() > 0 ? lvn.get(0) : na
+        lastLvn2 := lvn.size() > 1 ? lvn.get(1) : na
+        lastLvn3 := lvn.size() > 2 ? lvn.get(2) : na
+    else
+        base := na
+        bin := na
+        VAH := na
+        VAL := na
+        POC := na
+        maxVol := na
+        lastLvn1 := na
+        lastLvn2 := na
+        lastLvn3 := na
+
+bool hp = showProfileHistory and calcProfile and inProfileHistory
+plot(hp and showVA ? VAH : na, "VAH history", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+plot(hp and showVA ? VAL : na, "VAL history", color=purple, linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+plot(hp and showVA ? POC : na, "POC history", color=gold, linewidth=lineWidth, style=plot.style_linebr)
+plot(hp and showLVN ? lastLvn1 : na, "LVN 1 history", color=color.new(amber, 25), linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+plot(hp and showLVN ? lastLvn2 : na, "LVN 2 history", color=color.new(amber, 25), linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+plot(hp and showLVN ? lastLvn3 : na, "LVN 3 history", color=color.new(amber, 25), linewidth=lineWidth, style=plot.style_linebr, linestyle=plot.linestyle_dotted)
+
+// Latest values extend ONLY rightward from the last completed bar. Historical
+// market-level / profile plots above are independent of these display objects.
+var array<line> lines = array.new<line>(14, na)
+var array<label> tags = array.new<label>(14, na)
+var array<box> hist = array.new<box>()
+f_level(int idx, bool enabled, float price, string name, color c, string lineStyle, int x1, int x2) =>
+    line ln = lines.get(idx)
+    label tag = tags.get(idx)
+    if enabled and not na(price)
+        if na(ln)
+            ln := line.new(x1, price, x2, price, color=c, style=lineStyle, width=lineWidth)
+            lines.set(idx, ln)
+        else
+            line.set_xy1(ln, x1, price)
+            line.set_xy2(ln, x2, price)
+            line.set_color(ln, c)
+            line.set_style(ln, lineStyle)
+            line.set_width(ln, lineWidth)
+        string namePrice = name + "  " + str.tostring(price, format.mintick)
+        float gap = math.max(syminfo.mintick * 3.0, math.abs(price) * 0.0012)
+        int nearby = 0
+        if idx > 0
+            for j = 0 to idx - 1
+                line other = lines.get(j)
+                if not na(other) and math.abs(line.get_y1(other) - price) <= gap * 2.5
+                    nearby += 1
+        int tx = math.max(x1, x2 - 2 - nearby * 9)
+        float ty = price + gap * (nearby > 3 ? 1.0 + (nearby - 3) * 1.2 : 1.0)
+        if na(tag)
+            tag := label.new(tx, ty, namePrice, style=label.style_none, textcolor=c, size=size.small)
+            tags.set(idx, tag)
+        else
+            label.set_xy(tag, tx, ty)
+            label.set_text(tag, namePrice)
+            label.set_textcolor(tag, c)
+    else
+        if not na(ln)
+            line.delete(ln)
+            lines.set(idx, na)
+        if not na(tag)
+            label.delete(tag)
+            tags.set(idx, na)
+    true
+
+string legendPosition = switch legendLocation
+    "Top Center" => position.top_center
+    "Top Right" => position.top_right
+    "Middle Left" => position.middle_left
+    "Middle Center" => position.middle_center
+    "Middle Right" => position.middle_right
+    "Bottom Left" => position.bottom_left
+    "Bottom Center" => position.bottom_center
+    "Bottom Right" => position.bottom_right
+    => position.top_left
+string legendSize = switch legendTextSize
+    "Tiny" => size.tiny
+    "Normal" => size.normal
+    "Large" => size.large
+    => size.small
+var table legend = na
+if legendOn and na(legend)
+    legend := table.new(legendPosition, 1, 8, bgcolor=color.new(panelColor, 8), frame_color=#343244, frame_width=1)
+var label warning = na
+if barstate.islast
+    int x1 = math.max(0, bar_index - (barstate.isconfirmed ? 0 : 1))
+    int xRight = bar_index + vpGap + (showVP ? vpWidth : 0)
+    f_level(0, supportedChart and showPD, PDH, "PDH", gold, line.style_solid, x1, xRight)
+    f_level(1, supportedChart and showPD, PDL, "PDL", gold, line.style_solid, x1, xRight)
+    f_level(2, supportedChart and showOV, OVH, "OVH", purple, line.style_dashed, x1, xRight)
+    f_level(3, supportedChart and showOV, OVL, "OVL", purple, line.style_dashed, x1, xRight)
+    f_level(4, supportedChart and showOR, ORH, "ORH", amber, line.style_dotted, x1, xRight)
+    f_level(5, supportedChart and showOR, ORL, "ORL", amber, line.style_dotted, x1, xRight)
+    f_level(6, supportedChart and showVA, VAH, "VAH", purple, line.style_dotted, x1, xRight)
+    f_level(7, supportedChart and showVA, VAL, "VAL", purple, line.style_dotted, x1, xRight)
+    f_level(8, supportedChart and showVA, POC, "POC", gold, line.style_solid, x1, xRight)
+    f_level(9, supportedChart and showLVN, lastLvn1, "LVN 1", color.new(amber, 25), line.style_dotted, x1, xRight)
+    f_level(10, supportedChart and showLVN, lastLvn2, "LVN 2", color.new(amber, 25), line.style_dotted, x1, xRight)
+    f_level(11, supportedChart and showLVN, lastLvn3, "LVN 3", color.new(amber, 25), line.style_dotted, x1, xRight)
+    f_level(12, supportedChart and showDH, DH, "DH", dayColor, line.style_dashed, x1, xRight)
+    f_level(13, supportedChart and showDH, DL, "DL", dayColor, line.style_dashed, x1, xRight)
+    for bx in hist
+        box.delete(bx)
+    hist.clear()
+    if supportedChart and showVP and not na(base) and not na(bin) and nz(maxVol) > 0
+        for k = 0 to rows - 1
+            float v = profileVol.get(k)
+            if v > 0
+                float u = profileUp.get(k)
+                int width = math.max(1, int(math.round(v / maxVol * vpWidth)))
+                int upWidth = math.max(0, math.min(width, int(math.round(u / v * width))))
+                int split = xRight - upWidth
+                float lo = base + k * bin
+                float hi = lo + bin * 0.96
+                bool inValue = lo >= VAL and lo < VAH
+                int tr = 100 - opacity
+                int shade = inValue ? tr : math.min(97, tr + 12)
+                if width > upWidth
+                    hist.push(box.new(xRight - width, hi, split, lo, border_width=0, bgcolor=color.new(downColor, shade)))
+                if upWidth > 0
+                    hist.push(box.new(split, hi, xRight, lo, border_width=0, bgcolor=color.new(upColor, shade)))
+    string status = not supportedChart ? "Use standard US stock 1–30m chart" : n == 0 and barstate.isconfirmed ? "1m history unavailable" : profileIncomplete and (showVP or showVA or showLVN) ? (showPartial ? "Partial profile estimate" : "Profile incomplete · increase sample cap / history") : ""
+    if not na(warning)
+        label.delete(warning)
+        warning := na
+    if str.length(status) > 0
+        warning := label.new(bar_index, high, status, style=label.style_label_down, color=color.new(panelColor, 20), textcolor=amber, size=size.tiny)
+    if legendOn
+        table.cell(legend, 0, 0, "ASJR ORDERFLOW WITH HISTORY · V1.5", text_color=gold, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 1, "PDH / PDL · prior NY RTH", text_color=gold, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 2, "OVH / OVL · overnight auction", text_color=purple, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 3, "ORH / ORL · " + orMode, text_color=amber, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 4, anchorMode + " · " + str.tostring(vaPct * 100, "#") + "% VA", text_color=muted, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 5, "BUY / SELL · first confirmed RTH touches", text_color=buyColor, text_size=legendSize, text_halign=text.align_left)
+        table.cell(legend, 0, 6, "Profile: 1m volume estimate" + (profileIncomplete ? " · incomplete" : ""), text_color=profileIncomplete ? amber : muted, text_size=legendSize, text_halign=text.align_left)
+        string note = na(OVH) ? "Overnight unavailable / forming; enable Extended" : not orReady and wasRth ? "Opening range unavailable / forming" : "NY date · exchange RTH"
+        table.cell(legend, 0, 7, note, text_color=muted, text_size=legendSize, text_halign=text.align_left)
