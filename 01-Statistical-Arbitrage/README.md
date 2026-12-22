@@ -30,6 +30,29 @@ Added 22 Dec 2026 as a documented literature review. These sources explain metho
 
 The z-score of 2, 30-minute hold, factor basket choices and 5 bps cost assumption are ASJR research choices, not expert-prescribed rules. The present baseline failed after costs.
 
+## Reference-based code preparation — 22 Dec 2026
+
+The following is an ASJR implementation plan informed by the linked research and documentation. Examples are original, synthetic demonstrations (not copied author code, historical profits, or personalised expert recommendations). Author methods and our parameters are distinct. This section documents future research; it does not modify Python implementations or report new backtests.
+
+The literature review above provides the main papers and books. For implementation, use the [NumPy least-squares API and examples](https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html) and [statsmodels cointegration tests](https://www.statsmodels.org/stable/generated/statsmodels.tsa.stattools.coint.html) where appropriate.
+
+### Suggested implementation
+
+1. Align timestamps and split by session before model fitting. Build returns without overnight leakage. Construct an ETF or peer factor excluding the target stock.
+2. Fit regression coefficients on training observations only. Use residual returns to form a cumulative spread if testing a spread-reversion model; verify stability and estimate reversion speed on training data. A single residual shock is not a stationary spread.
+3. Calculate the held-out deviation with the frozen training location/scale; record hedge weights and gross/net exposure. Enter only at an executable subsequent quote/bar.
+4. Test predefined convergence exits, timeouts and loss limits separately. Do not search for the best rule on the observed V0.2 holdout. Simulate both legs' costs, order synchronisation, available borrow, and limit gross portfolio exposure.
+
+**Synthetic example:** target return -1.00%, fitted expected return -0.20%, training residual mean 0%, standard deviation 0.30%: residual -0.80%, z = -2.67. This would create a long-residual watch under V0.2, not a confirmed arbitrage.
+
+```python
+actual, expected, mu, sigma = -0.010, -0.002, 0.0, 0.003
+z = (actual - expected - mu) / sigma
+assert round(z, 2) == -2.67
+```
+
+**Research check:** compare gross and after-cost expectancy, turnover, hedge exposure, residual half-life and net drawdown. V0.2's realised failed baseline is retained below; further experiments require new unseen data.
+
 ## Data and reproducibility
 
 - Source: [IBKR 5m data](../Backtesting/BacktestData/IBKR/MarketData/5m), existing repository files. All ten downloaded files matched their Git blob SHA.

@@ -26,6 +26,29 @@ Added 22 Dec 2026 as a documented literature review. The books and public guidan
 - **ASJR market context:** a location near the lower band is not sufficient to buy. Assess base versus breakdown, index/sector direction, news freshness, relative strength and DLA separately. A stock can remain extended or oversold during a strong trend.
 - **Backtest discipline:** validate each variant independently, include the effects of costs, gaps, open/unresolved trades and realistically timed execution. Keep existing code and original results intact; do not retroactively rewrite expert rules into the legacy models.
 
+## Reference-based code preparation — 22 Dec 2026
+
+The following is an ASJR implementation plan informed by the linked research and documentation. Examples are original, synthetic demonstrations (not copied author code, historical profits, or personalised expert recommendations). Author methods and our parameters are distinct. This section documents future research; it does not modify Python implementations or report new backtests.
+
+Use the books and advisory notes above, particularly the [original Bollinger rules](https://www.bollingerbands.com/bollinger-band-rules) and the [pandas rolling-window examples](https://pandas.pydata.org/pandas-docs/stable/generated/pandas.DataFrame.rolling.html).
+
+### Suggested implementation
+
+1. Construct exchange-session 4H-style bars without crossing overnight boundaries, and validate warmup completeness. Keep 4H plain, ADX, 4% shock, and 1H approaches independent.
+2. Calculate SMA(20), population standard deviation (ddof=0), and upper/lower bands. Calculate ADX separately from true range and directional movement for 02B; do not equate low ADX with an actual reversal.
+3. Freeze each original rule as a baseline. Test a separate variant that waits for reclaim/confirmation, rather than rewriting the plain lower-band-close rule. Compare with ASJR index/sector direction, news location and volume evidence.
+4. Use next-executable-price entries, include unresolved positions and costs, account for gaps through stops, validate bar-order ambiguity, and test on an untouched period.
+
+**Synthetic example:** prior SMA 100, standard deviation 3; lower band 94, upper 106. A close of 93 satisfies the legacy lower-band entry condition; a subsequent close of 95 reclaims a fixed reference lower band. In live rolling calculations recalculate the band at each bar. Neither event alone proves reversal.
+
+```python
+mean, std, close = 100, 3, 93
+lower, upper = mean - 2 * std, mean + 2 * std
+assert close < lower and upper == 106
+```
+
+**Research check:** compare plain vs ADX vs shock vs reclaim on the same sessions and costs. Report closed and open trades, losing streaks, maximum adverse excursion and drawdown. The copied code and missing historic outputs are not new validated results.
+
 ## Existing strategy library
 
 | ID | Strategy | Entry / trigger | Exit / risk | Code copied here |

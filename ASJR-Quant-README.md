@@ -1,6 +1,6 @@
 # ASJR Quant Strategy Lab
 
-A research-only workspace for ten quantitative strategy families. Each folder contains a README and one standalone Python starter. No live execution, broker connections, API keys, dependencies beyond Python 3, or performance claims.
+A research-only workspace for ten quantitative strategy families. Each root strategy folder contains a README and research Python code. Strategy 01 has a completed, unsuccessful after-cost baseline; Strategy 02 consolidates earlier research; 03–10 remain starter implementations. Some modules require third-party Python packages and historical data; no live trading is enabled by this research lab.
 
 ## Strategy index
 
@@ -33,3 +33,17 @@ ANT, ALAB, CRDO, MRVL, COHR, HOOD. These are user-selected research candidates; 
 ASJR context: seasonality, index and sector strength, whale moves, options flow, dark pool activity, stock strength, valuation, market location, expansion, news and DLA. Missing or unverified inputs must not be invented. Positive news after >=25% monthly expansion near the top is a distribution warning, not an automatic sell. All starter parameters are illustrative, not validated.
 
 Run from the repository root, e.g. `python3 01-Statistical-Arbitrage/strategy.py`.
+
+## Research reference and implementation standard (22 Dec 2026)
+
+All ten strategy READMEs now link published books/papers and implementation documentation, describe a proposed data-to-signal-to-execution research pipeline, include synthetic Python calculations and numeric examples, and identify validation requirements and missing data. The literature is not a claim of author endorsement or proof of profitability. Preserve existing code and historical results; future implementations require versioned tests and fresh holdouts.
+
+| Strategy | Data readiness |
+|---|---|
+| 01 Statistical Arbitrage | Existing 5m data; V0.2 completed, failed after modeled costs |
+| 02 Mean Reversion | Existing 60m/5m sources and legacy code; historical numeric outputs not recovered |
+| 03 Momentum, 05 Pairs, 06 Trend | OHLCV can support initial research, with suitable adjusted prices and alignment |
+| 04 Market Making, 08 OFI | Need tick, quote or book-event data; OHLCV insufficient |
+| 07 Multi-Factor | Price-only prototype possible; full model needs point-in-time non-price data |
+| 09 Seasonality | Need long daily/session history for reliable calendar comparison |
+| 10 Event-Driven | Need timestamped historical event dataset plus price history |
