@@ -47,3 +47,7 @@ All ten strategy READMEs now link published books/papers and implementation docu
 | 07 Multi-Factor | Price-only prototype possible; full model needs point-in-time non-price data |
 | 09 Seasonality | Need long daily/session history for reliable calendar comparison |
 | 10 Event-Driven | Need timestamped historical event dataset plus price history |
+
+## Standalone ASJR strategies
+
+- [ASJR-MDB — Momentum Burst Day V0.1](ASJR-MDB/README.md): confirmed regular-session opening gap >=4%; standalone research scaffold, not a historical backtest or a replacement for the ARK Whale strategy. [Python starter](ASJR-MDB/strategy.py).
