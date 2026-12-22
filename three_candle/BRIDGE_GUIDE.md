@@ -150,7 +150,7 @@ It uses a temporary Git clone for publication, never stages or rebases the live 
 
 ## 3. How an AI session executes and checks a job
 
-1. Read this guide and `Documentation/GIT_SAFETY_HANDOFF.md` on current GitHub `main`.
+1. Read this guide and `21-Documentation/GIT_SAFETY_HANDOFF.md` on current GitHub `main`.
 2. Confirm the operation is deployed and the bridge service is running. A previously successful test does not prove present availability.
 3. Create a **new**, valid request file via the GitHub connector. Do not edit an old request or reuse an ID.
 4. Wait for the bridge poll (normally around 60 seconds). Fetch `RudraScanner/ResearchBridge/results/<job-id>.json`. A 404 means **pending**, not success.

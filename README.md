@@ -10,16 +10,48 @@ The project is designed around a practical research loop:
 
 > **Project status:** Active development and experimentation. The repository contains working Python implementations, research prototypes, historical datasets, test suites and Pine Script source. **A strategy being implemented, backtested or alerted does not mean it is profitable, independently validated, deployed live or placing orders.** Individual folders document their own assumptions and validation status.
 
+## Numbered research folders
+
+- [01-Statistical-Arbitrage](01-Statistical-Arbitrage/)
+- [02-Mean-Reversion](02-Mean-Reversion/)
+- [03-Momentum](03-Momentum/)
+- [04-Market-Making](04-Market-Making/)
+- [05-Pairs-Trading](05-Pairs-Trading/)
+- [06-Trend-Following](06-Trend-Following/)
+- [07-Multi-Factor-Investing](07-Multi-Factor-Investing/)
+- [08-Order-Flow-Imbalance](08-Order-Flow-Imbalance/)
+- [09-Seasonality](09-Seasonality/)
+- [10-Event-Driven-Trading](10-Event-Driven-Trading/)
+- [11-ASJR - Small Repeatable (Casion Mdel)](11-ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/)
+- [12-ASJR 360 View](12-ASJR%20360%20View/)
+- [13-ASJR-GEX](13-ASJR-GEX/)
+- [14-ASJR-Gann-Swing](14-ASJR-Gann-Swing/)
+- [15-ASJR-MDB](15-ASJR-MDB/)
+- [16-ASJR-Orderflowwith-History](16-ASJR-Orderflowwith-History/)
+- [17-ASJR-Three-Candle-Original](17-ASJR-Three-Candle-Original/)
+- [18-AlgoWithRenko](18-AlgoWithRenko/)
+- [19-Candle Patterns](19-Candle%20Patterns/)
+- [20-Design](20-Design/)
+- [21-Documentation](21-Documentation/)
+- [22-Gann Ideas](22-Gann%20Ideas/)
+- [23-Gann](23-Gann/)
+- [24-Renko](24-Renko/)
+- [25-RudraEMA5](25-RudraEMA5/)
+- [26-TradingChartLab](26-TradingChartLab/)
+- [27-Volume Delta Pressure](27-Volume%20Delta%20Pressure/)
+
+**VPS and operational paths (names unchanged):** [ASJR_Analyst](ASJR_Analyst/), [ASJR_OrderFlow_v1](ASJR_OrderFlow_v1/), [ASJR_OrderFlow_v2](ASJR_OrderFlow_v2/), [ASJR_SharedData](ASJR_SharedData/), [Backtesting](Backtesting/), [Rudra-DDB](Rudra-DDB/), [Rudra-FirstGreenEntry](Rudra-FirstGreenEntry/), [Rudra-HotSectorHotStock](Rudra-HotSectorHotStock/), [RudraScanner](RudraScanner/), [three_candle](three_candle/), [utils](utils/). Keep these paths stable for existing services, imports, and operator commands.
+
 ## Contents
 
 - [Rudra-FirstGreenEntry — first green 5m BUY, initial SL −1%, +2% trail activation, 0.2% trailing; COHR November study](Rudra-FirstGreenEntry/README.md)
 
-- [RudraEMA5 V2/V3 — seven-stock interactive dashboard, Sep–Nov UK date-wise backtests](RudraEMA5/dashboard/README.md) · [Six-stock research report](RudraEMA5/results/RudraEMA5_6stocks_3months_RESEARCH_REPORT.md) · [Offline dashboard](RudraEMA5/dashboard-offline.html)
+- [RudraEMA5 V2/V3 — seven-stock interactive dashboard, Sep–Nov UK date-wise backtests](25-RudraEMA5/dashboard/README.md) · [Six-stock research report](25-RudraEMA5/results/RudraEMA5_6stocks_3months_RESEARCH_REPORT.md) · [Offline dashboard](25-RudraEMA5/dashboard-offline.html)
 
 - [Rudra-HotSectorHotStock — 9:35 ET sector ETF + IBKR stock scanner momentum strategy](Rudra-HotSectorHotStock/README.md)
 
-- [ASJR Three-Candle — original equity strategy, September 2026 results and refinement](ASJR-Three-Candle-Original/README.md)
-- [ASJR Trading Chart Lab — interactive MES price/VWAP, zoom, BUY/EXIT and strategy library](TradingChartLab/README.md)
+- [ASJR Three-Candle — original equity strategy, September 2026 results and refinement](17-ASJR-Three-Candle-Original/README.md)
+- [ASJR Trading Chart Lab — interactive MES price/VWAP, zoom, BUY/EXIT and strategy library](26-TradingChartLab/README.md)
 - [Mean Reversal](Backtesting/MeanReversal/)
 - [MA Golden Cross (EMA9/EMA21)](three_candle/ma_strategy_v2.py)
 - [Bollinger Band](Backtesting/MeanReversal/bb_mean_reversal_backtest.py)
@@ -31,12 +63,12 @@ The project is designed around a practical research loop:
 - [Daily DataLake & Data Import Preparation](ASJR_Analyst/README.md)
 - [Linux VPS Server Automation](three_candle/RUDRA_DOWNLOADER_GUIDE.md)
 - [IBKR / IB Gateway Automation](Backtesting/DataLoader/IBKR_24H_IMPORT.md)
-- [ASJR Renko V4 — scroll-aware contiguous bricks](Renko/README.md)
-- [AlgoWithRenko — MES 20-point Renko Swing Strategy (rules, backtests, chart)](AlgoWithRenko/README.md)
-- [ASJR Volume Delta Pressure V2 — 12-zone pressure with EMA9/EMA21/EMA200](Volume%20Delta%20Pressure/README.md)
-- [ASJR 360 View V5 — responsive EMA21 trend colouring and two-row dashboard](ASJR%20360%20View/README.md)
-- [ASJR Gann Swing V2 — diagonal swing + purple High/Low step overlay](ASJR-Gann-Swing/README.md)
-- [ASJR Monk (Lama) colour guide — default editable palette](Design/ASJR_Monk_Lama_Colors.md)
+- [ASJR Renko V4 — scroll-aware contiguous bricks](24-Renko/README.md)
+- [AlgoWithRenko — MES 20-point Renko Swing Strategy (rules, backtests, chart)](18-AlgoWithRenko/README.md)
+- [ASJR Volume Delta Pressure V2 — 12-zone pressure with EMA9/EMA21/EMA200](27-Volume%20Delta%20Pressure/README.md)
+- [ASJR 360 View V5 — responsive EMA21 trend colouring and two-row dashboard](12-ASJR%20360%20View/README.md)
+- [ASJR Gann Swing V2 — diagonal swing + purple High/Low step overlay](14-ASJR-Gann-Swing/README.md)
+- [ASJR Monk (Lama) colour guide — default editable palette](20-Design/ASJR_Monk_Lama_Colors.md)
 
 - [Technology and architecture](#technology-and-architecture)
 - [Strategy catalogue and entry/exit rules](#strategy-catalogue-and-entryexit-rules)
@@ -52,7 +84,7 @@ The project is designed around a practical research loop:
 - [Getting started](#getting-started)
 - [Research limitations and disclaimer](#research-limitations-and-disclaimer)
 
-**Visual design:** [ASJR Monk (Lama) colour palette](Design/ASJR_Monk_Lama_Colors.md) supplies default adjustable indicator colours; a requested colour (such as the Gann Swing High/Low purple) takes priority.
+**Visual design:** [ASJR Monk (Lama) colour palette](20-Design/ASJR_Monk_Lama_Colors.md) supplies default adjustable indicator colours; a requested colour (such as the Gann Swing High/Low purple) takes priority.
 
 ## Technology and architecture
 
@@ -78,13 +110,13 @@ The project is designed around a practical research loop:
 | [`Backtesting/`](Backtesting/) | Bollinger reversion, session breakout, VWAP/EMA signal research and market-data loaders |
 | [`RudraScanner/`](RudraScanner/) | IBKR scanner research, momentum rankings, premarket RVOL, DDB watch rules, Gann retest experiments and unit tests |
 | [`ASJR_Analyst/`](ASJR_Analyst/) | Analyst pipeline, strategy-specific alerts, market-data processing, configuration and tests |
-| [`Gann%20Ideas/`](Gann%20Ideas/) | Gann price/time-cycle Pine indicators, mathematical study notes and reference tests |
-| [`Candle%20Patterns/`](Candle%20Patterns/) | Pine v6 candlestick-pattern overlay with Three-Candle and Gann confluence options |
-| [`Renko/`](Renko/) | ASJR Renko V4 Pine v6: contiguous green/red price bricks, scroll/zoom-aware historical reconstruction, intraday and daily charts; prior versions preserved |
-| [`Gann/`](Gann/) | Gann book studies and research/source-comparison notes |
+| [`Gann%20Ideas/`](22-Gann%20Ideas/) | Gann price/time-cycle Pine indicators, mathematical study notes and reference tests |
+| [`Candle%20Patterns/`](19-Candle%20Patterns/) | Pine v6 candlestick-pattern overlay with Three-Candle and Gann confluence options |
+| [`24-Renko/`](24-Renko/) | ASJR Renko V4 Pine v6: contiguous green/red price bricks, scroll/zoom-aware historical reconstruction, intraday and daily charts; prior versions preserved |
+| [`Gann/`](23-Gann/) | Gann book studies and research/source-comparison notes |
 | [`Rudra-DDB/Gann/`](Rudra-DDB/Gann/) | Fixed-anchor INTC Gann research, daily records and historical study |
 | [`utils/asjr_small_repeatable_v1.py`](utils/asjr_small_repeatable_v1.py) | EMA/VWAP pullback research and signal diagnostics |
-| [`ASJR - Small Repeatable (Casion Mdel)/`](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/) | Small Repeatable (Casino Model) strategy, manual test and notebook |
+| [`11-ASJR - Small Repeatable (Casion Mdel)/`](11-ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/) | Small Repeatable (Casino Model) strategy, manual test and notebook |
 
 ## Strategy catalogue and entry/exit rules
 
@@ -92,7 +124,7 @@ The project is designed around a practical research loop:
 
 | Strategy | Core entry / trigger | Exit, stop or outcome model | Implementation |
 | --- | --- | --- | --- |
-| **ASJR Small Repeatable V1** | 5m directional EMA/VWAP regime; pullback to EMA area, confirmation candle and break of its high/low; first two signals per episode | Candidate diagnostics (MFE/MAE), optional R/R evaluation and chart review; no final optimised trade contract | [Code](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/asjr_small_repeatable_v1.py) · [Test](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/test_small_repeatable.py) · [Strategy README](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/README.md) |
+| **ASJR Small Repeatable V1** | 5m directional EMA/VWAP regime; pullback to EMA area, confirmation candle and break of its high/low; first two signals per episode | Candidate diagnostics (MFE/MAE), optional R/R evaluation and chart review; no final optimised trade contract | [Code](11-ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/asjr_small_repeatable_v1.py) · [Test](11-ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/test_small_repeatable.py) · [Strategy README](11-ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/README.md) |
 | **Rudra Three-Candle — causal V1** | 5m bullish C2 with lower rejection wick, C1-low sweep and reclaim; after C2 closes, stop-buy at C2 body top on C3 break | Initial SL at C2 open; R-based step trail, effective on later bars; conservative same-bar ambiguity treatment | [Code](three_candle/three_candle_v1.py) · [Entry guide](three_candle/V1_ENTRY_GUIDE.md) |
 | **Three-Candle pattern / V2 structure research** | C1 range → C2 liquidity sweep → C3 body-break confirmation; alternative relaxed, structure/CHOCH/BOS and location filters under study | Variant-dependent structural stop and step-trail or research outcomes; distinguish candidates from executable fills | [Learning engine](three_candle/three_candle_learing.py) · [Structure](three_candle/market_structure_v2.py) |
 | **Rudra-Gold V2** | Complete 15m C1/C2/C3 from 5m data; C2 sweeps previous high/low, C3 confirms, enter at C4 open | SL at C2 extreme, reject risk over 0.20%; experiment with step, confirmed swing or partial+swing exits | [Backtest](three_candle/backtest_gold_v2.py) · [Rules](three_candle/GOLD_V2_BACKTEST.md) |
@@ -155,8 +187,8 @@ Another **separate**, historically used ASJR horizontal-level experiment uses `n
 
 Further research includes **Gann level sweep/reclaim**, close-break → retest → candle confirmation, fixed-anchor INTC level tracking, Gann price/angle confluence and support/resistance chart overlays.
 
-- [Gann Ideas source and documentation](Gann%20Ideas/)
-- [Gann mathematical study notes](Gann%20Ideas/GANN_STUDY_NOTES.md)
+- [Gann Ideas source and documentation](22-Gann%20Ideas/)
+- [Gann mathematical study notes](22-Gann%20Ideas/GANN_STUDY_NOTES.md)
 - [Rudra-Gann price-action experiment](RudraScanner/RudraGann/STRATEGY.md)
 - [INTC fixed-anchor Gann research](Rudra-DDB/Gann/README.md)
 
@@ -164,7 +196,7 @@ Further research includes **Gann level sweep/reclaim**, close-break → retest �
 
 **Gann time study is a separate research topic from the horizontal price levels.** The principle being examined is whether independently defined *time windows* and *price-level interactions* show reproducible confluence around market turning points. This is a hypothesis to test, **not a forecast guarantee**.
 
-The [ASJR Gann Ideas Pine V15](Gann%20Ideas/ASJR_Gann_Ideas_V15.pine) overlay includes **exactly two independent vertical time-cycle switches with editable lengths**:
+The [ASJR Gann Ideas Pine V15](22-Gann%20Ideas/ASJR_Gann_Ideas_V15.pine) overlay includes **exactly two independent vertical time-cycle switches with editable lengths**:
 
 | Switch | Length | Independent unit choices | Example interpretation |
 | --- | --- | --- | --- |
@@ -178,7 +210,7 @@ The [ASJR Gann Ideas Pine V15](Gann%20Ideas/ASJR_Gann_Ideas_V15.pine) overlay in
 - Market closures, missing candles, exchange calendars and DST can affect where an eligible vertical line appears. Time-only signals are insufficient to enter a trade.
 - Explore a time window **together with** Gann price level, candle confirmation, trend and location. Compare against non-cycle baseline dates rather than selecting only successful examples.
 
-More detail: [Gann Ideas README](Gann%20Ideas/README.md) · [Gann study notes](Gann%20Ideas/GANN_STUDY_NOTES.md).
+More detail: [Gann Ideas README](22-Gann%20Ideas/README.md) · [Gann study notes](22-Gann%20Ideas/GANN_STUDY_NOTES.md).
 
 ## Gann learning and historical studies
 
@@ -190,7 +222,7 @@ The research also includes notes and source comparisons related to W. D. Gann's 
 - **Time = Price:** hypothesis of intersecting time and price geometry, requiring independent tests instead of retrospective chart fitting.
 - **Source criticism:** separate material attributed to Gann, later teaching conventions, screenshots and ASJR's own working implementations.
 
-Reading/research files: [`Gann/Gann book source comparison`](Gann/BOOK_SOURCE_COMPARISON.md), [`Gann Ideas/GANN_STUDY_NOTES.md`](Gann%20Ideas/GANN_STUDY_NOTES.md), and [`Rudra-DDB/Gann`](Rudra-DDB/Gann/).
+Reading/research files: [`Gann/Gann book source comparison`](23-Gann/BOOK_SOURCE_COMPARISON.md), [`22-Gann Ideas/GANN_STUDY_NOTES.md`](22-Gann%20Ideas/GANN_STUDY_NOTES.md), and [`Rudra-DDB/Gann`](Rudra-DDB/Gann/).
 
 **Attribution note:** Dynamic H/C and Square-of-360 formulations in the Pine prototype are documented *working interpretations*, not verified replicas of a third-party proprietary indicator or authenticated original Gann algorithms. Historical/astronomical correlations have not been shown to have predictive power here.
 
@@ -208,7 +240,7 @@ ASJR combines hands-on market research with the study of classic trading literat
 
 **Further Gann bibliography:** *45 Years in Wall Street* and *How to Make Profits Trading in Commodities* are additional titles relevant to the time-cycle, trend and trading-method research. They are **reference/future-reading titles**, not represented here as completed book studies.
 
-See [Gann book/source audit](Gann/BOOK_SOURCE_COMPARISON.md), [Gann learning notes](Gann%20Ideas/GANN_STUDY_NOTES.md) and [Gann project directory](Gann/). The book-source audit documents incomplete translations and verification limits; those are not publicly certified editions.
+See [Gann book/source audit](23-Gann/BOOK_SOURCE_COMPARISON.md), [Gann learning notes](22-Gann%20Ideas/GANN_STUDY_NOTES.md) and [Gann project directory](23-Gann/). The book-source audit documents incomplete translations and verification limits; those are not publicly certified editions.
 
 ### Other trading and technical-analysis reference books
 
@@ -230,8 +262,8 @@ For readers wanting to **trace a rule to its code, data definition or test**, us
 
 | Reference | How it is used |
 | --- | --- |
-| [ASJR Gann Ideas — study notes](Gann%20Ideas/GANN_STUDY_NOTES.md) | Square-of-Nine mathematical convention, time cycles, fixed/dynamic anchors and attribution caveats |
-| [Gann book source comparison](Gann/BOOK_SOURCE_COMPARISON.md) | Research provenance and limitations of chapter translation/source verification |
+| [ASJR Gann Ideas — study notes](22-Gann%20Ideas/GANN_STUDY_NOTES.md) | Square-of-Nine mathematical convention, time cycles, fixed/dynamic anchors and attribution caveats |
+| [Gann book source comparison](23-Gann/BOOK_SOURCE_COMPARISON.md) | Research provenance and limitations of chapter translation/source verification |
 | [Three-Candle strategy contract](three_candle/STRATEGY.md) | Explicit distinctions between historical setup studies and executable-entry variants |
 | [Three-Candle historical research results](three_candle/results/) | Candidate matrices, validation notes, archived samples and outcomes |
 | [Rudra-Gann strategy study](RudraScanner/RudraGann/STRATEGY.md) | Price-level calculation and close-break/retest/candle confirmation model |
@@ -249,19 +281,19 @@ TradingView indicator source lives in dedicated folders.
 
 | Indicator | Main features | Source / guide |
 | --- | --- | --- |
-| **ASJR Gann Ideas V15** | Stable historical **Pivot LOW/HIGH** cycle phases independent of chart viewport; completed historical lines retained up to the drawing budget; Manual UTC fixed anchor; 12/90 default cycle lengths and monk colours preserved | [V15 Pine source](Gann%20Ideas/ASJR_Gann_Ideas_V15.pine) · [Guide](Gann%20Ideas/README.md) |
-| **ASJR Gann Ideas V1–V5** | Preserved development history for levels, colour controls, label placement and right-side label spacing | [Versions folder](Gann%20Ideas/) |
-| **ASJR Candle Patterns** | 17 selectable candlestick pattern groups, bullish/bearish highlighting, optional quality gates and Gann reference confluence | [Pine source](Candle%20Patterns/ASJR_Candle_Patterns.pine) · [Guide](Candle%20Patterns/README.md) |
-| **ASJR Renko V4 — Scroll-Aware, Brick Only** | Contiguous green/red bricks reconstructed through the chart's visible right edge, re-rendered on scroll/zoom; ATR snapshot / fixed / percent snapshot size, 1m/5m/15m/1H/4H/daily. No EMA/BUY/SELL icons. | [V4 Pine source](Renko/ASJR_Renko_V4.pine) · [Guide](Renko/README.md) · [V3](Renko/ASJR_Renko_V3.pine) |
-| **ASJR Volume Delta Pressure V2** | 12 price-zone OHLCV pressure estimate; existing EMA21 anchor; independently styled EMA9 and EMA200 chart overlays | [V2 Pine source](Volume%20Delta%20Pressure/ASJR_Volume_Delta_Pressure_V2.pine) · [Guide](Volume%20Delta%20Pressure/README.md) |
-| **ASJR 360 View V5** | EMA21 trend-first GREEN/RED after completed aligned EMA candles (or optional strict 360 mode); pressure and RSI still shown and checked; RVOL-at-Time 5/20 reference only; bordered two-row configurable dashboard; retains V4 plot-count fix. | [V5 Pine source](ASJR%20360%20View/ASJR_360_View_V5.pine) · [Guide](ASJR%20360%20View/README.md) |
-| **ASJR Gann Swing V2** | Two independently toggleable overlays: diagonal 1/2/3-bar Gann Swing path and purple confirmed High/Low step line; adjustable Monk (Lama) colours, widths and reversal alerts | [V2 Pine source](ASJR-Gann-Swing/ASJR_Gann_Swing_V2.pine) · [V1](ASJR-Gann-Swing/ASJR_Gann_Swing_V1.pine) · [Guide](ASJR-Gann-Swing/README.md) |
+| **ASJR Gann Ideas V15** | Stable historical **Pivot LOW/HIGH** cycle phases independent of chart viewport; completed historical lines retained up to the drawing budget; Manual UTC fixed anchor; 12/90 default cycle lengths and monk colours preserved | [V15 Pine source](22-Gann%20Ideas/ASJR_Gann_Ideas_V15.pine) · [Guide](22-Gann%20Ideas/README.md) |
+| **ASJR Gann Ideas V1–V5** | Preserved development history for levels, colour controls, label placement and right-side label spacing | [Versions folder](22-Gann%20Ideas/) |
+| **ASJR Candle Patterns** | 17 selectable candlestick pattern groups, bullish/bearish highlighting, optional quality gates and Gann reference confluence | [Pine source](19-Candle%20Patterns/ASJR_Candle_Patterns.pine) · [Guide](19-Candle%20Patterns/README.md) |
+| **ASJR Renko V4 — Scroll-Aware, Brick Only** | Contiguous green/red bricks reconstructed through the chart's visible right edge, re-rendered on scroll/zoom; ATR snapshot / fixed / percent snapshot size, 1m/5m/15m/1H/4H/daily. No EMA/BUY/SELL icons. | [V4 Pine source](24-Renko/ASJR_Renko_V4.pine) · [Guide](24-Renko/README.md) · [V3](24-Renko/ASJR_Renko_V3.pine) |
+| **ASJR Volume Delta Pressure V2** | 12 price-zone OHLCV pressure estimate; existing EMA21 anchor; independently styled EMA9 and EMA200 chart overlays | [V2 Pine source](27-Volume%20Delta%20Pressure/ASJR_Volume_Delta_Pressure_V2.pine) · [Guide](27-Volume%20Delta%20Pressure/README.md) |
+| **ASJR 360 View V5** | EMA21 trend-first GREEN/RED after completed aligned EMA candles (or optional strict 360 mode); pressure and RSI still shown and checked; RVOL-at-Time 5/20 reference only; bordered two-row configurable dashboard; retains V4 plot-count fix. | [V5 Pine source](12-ASJR%20360%20View/ASJR_360_View_V5.pine) · [Guide](12-ASJR%20360%20View/README.md) |
+| **ASJR Gann Swing V2** | Two independently toggleable overlays: diagonal 1/2/3-bar Gann Swing path and purple confirmed High/Low step line; adjustable Monk (Lama) colours, widths and reversal alerts | [V2 Pine source](14-ASJR-Gann-Swing/ASJR_Gann_Swing_V2.pine) · [V1](14-ASJR-Gann-Swing/ASJR_Gann_Swing_V1.pine) · [Guide](14-ASJR-Gann-Swing/README.md) |
 
 **Eight Gann price families:** Factor of Eight; Yearly Highs/Lows; Power of Squares; Power of Cubes; Square of Nine Static; Square of Nine Dynamic H; Square of Nine Dynamic C; Square of 360. The additional two switches are the **12 and 90 vertical cycles**.
 
 **Candle Patterns** covers engulfing, hammer/shooting star, morning/evening star, pin bars, inside/outside bars, tweezers, piercing/dark-cloud patterns, harami, doji, marubozu, three soldiers/crows, **Gann level sweep + reclaim**, and **ASJR Three Candle Detector**. The Pine Three-Candle visual detector is **not identical** to every Python Three-Candle entry model.
 
-**Renko limitation:** ASJR Renko V4 reconstructs contiguous synthetic bricks from completed ordinary chart closes up to the visible chart's right edge (not tick data). The brick positions are packed visually and **do not mark real formation timestamps**. ATR/percentage snapshots can change when browsing older dates; for comparable history use Fixed. Use actual market candles and prices for trading execution, never a synthetic brick as a fill. See the [Renko guide](Renko/README.md).
+**Renko limitation:** ASJR Renko V4 reconstructs contiguous synthetic bricks from completed ordinary chart closes up to the visible chart's right edge (not tick data). The brick positions are packed visually and **do not mark real formation timestamps**. ATR/percentage snapshots can change when browsing older dates; for comparable history use Fixed. Use actual market candles and prices for trading execution, never a synthetic brick as a fill. See the [Renko guide](24-Renko/README.md).
 
 **Validation:** Pine files are committed source/research builds; the folders document that TradingView Pine Editor compilation and live-chart validation were **not yet independently confirmed**. Python reference tests validate selected numerical/pattern examples, **not** the TradingView runtime. No Pine indicator in this repository is an automated broker order strategy.
 
@@ -288,7 +320,7 @@ Key research engineering themes:
 4. **No look-ahead:** Generate confirmed signals from information actually available at decision time; simulate entry on a later candle when required.
 5. **Risk and outcome accounting:** Track SL, risk distance, R milestones, MFE/MAE, gap/stop priority, open/unfilled/rejected states and ambiguous OHLC cases.
 6. **Reproducibility:** Version rules, keep strategy variants separate, record period/instrument/data source and distinguish historical samples from untouched holdout data.
-7. **Automated checks:** Unit tests in [`RudraScanner/tests/`](RudraScanner/tests/), [`Gann Ideas/tests/`](Gann%20Ideas/tests/), [`Candle Patterns/tests/`](Candle%20Patterns/tests/) and independent strategy tests.
+7. **Automated checks:** Unit tests in [`RudraScanner/tests/`](RudraScanner/tests/), [`22-Gann Ideas/tests/`](22-Gann%20Ideas/tests/), [`19-Candle Patterns/tests/`](19-Candle%20Patterns/tests/) and independent strategy tests.
 
 Useful data tools: [`Backtesting/DataLoader/`](Backtesting/DataLoader/) · [`three_candle/download_mes_mnq.py`](three_candle/download_mes_mnq.py) · [`three_candle/split_ibkr_daily.py`](three_candle/split_ibkr_daily.py) · [`IBKR_import.py`](utils/Dataimport/IBKR_import.py).
 
@@ -305,7 +337,7 @@ python -m pip install -r utils/requirements.txt
 Run the original signal/chart exploration:
 
 ```bash
-python "ASJR - Small Repeatable (Casion Mdel)/test_small_repeatable.py"
+python "11-ASJR - Small Repeatable (Casion Mdel)/test_small_repeatable.py"
 ```
 
 The default Small Repeatable smoke test studies **QQQ, 30 days**, and plots recent candidate signals. Data-provider limits and availability can change.
@@ -313,8 +345,8 @@ The default Small Repeatable smoke test studies **QQQ, 30 days**, and plots rece
 Run selected reference/unit suites:
 
 ```bash
-python -m unittest discover -s "Gann Ideas/tests" -p "test_*.py"
-python -m unittest discover -s "Candle Patterns/tests" -p "test_*.py"
+python -m unittest discover -s "22-Gann Ideas/tests" -p "test_*.py"
+python -m unittest discover -s "19-Candle Patterns/tests" -p "test_*.py"
 python -m unittest discover -s RudraScanner/tests -p "test_*.py"
 ```
 
@@ -337,8 +369,8 @@ python -m unittest discover -s RudraScanner/tests -p "test_*.py"
 
 ## Repository documentation
 
-- [ASJR Quant strategy library](Documentation/ASJR-Quant-README.md)
-- [Git safety and operational handoff](Documentation/GIT_SAFETY_HANDOFF.md)
+- [ASJR Quant strategy library](21-Documentation/ASJR-Quant-README.md)
+- [Git safety and operational handoff](21-Documentation/GIT_SAFETY_HANDOFF.md)
 - [Rudra downloader and bridge guide](three_candle/RUDRA_DOWNLOADER_GUIDE.md)
 
 - [Historical data import utility](utils/Dataimport/IBKR_import.py) · [Common Python requirements](utils/requirements.txt)

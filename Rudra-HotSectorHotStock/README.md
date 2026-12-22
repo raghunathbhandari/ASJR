@@ -167,7 +167,7 @@ Repeat `--limit 10` to process remaining missing stock-days; `--limit 0` downloa
 
 ## Reusable HotSector candlestick research dashboard
 
-**GitHub source:** [TradingChartLab/hotsector.html](../TradingChartLab/hotsector.html) with [hotsector.js](../TradingChartLab/hotsector.js). This is a permanent GitHub CSV-driven read-only dashboard; select date, winning sector, stock, SPY first-15-minute index filter and opening candle count. It shows five-minute OHLC, opening 15-minute gain and volume, simulated next-bar entry and original −1% stop. When subsequent IBKR stock files are committed to the master CSV, click **Refresh GitHub data** rather than creating a new chart.
+**GitHub source:** [26-TradingChartLab/hotsector.html](../26-TradingChartLab/hotsector.html) with [hotsector.js](../26-TradingChartLab/hotsector.js). This is a permanent GitHub CSV-driven read-only dashboard; select date, winning sector, stock, SPY first-15-minute index filter and opening candle count. It shows five-minute OHLC, opening 15-minute gain and volume, simulated next-bar entry and original −1% stop. When subsequent IBKR stock files are committed to the master CSV, click **Refresh GitHub data** rather than creating a new chart.
 
 **Intended GitHub Pages address (not yet verified live):** `https://raghunathbhandari.github.io/ASJR/hotsector.html`. The repository owner needs to enable **Settings → Pages → Source: GitHub Actions** and run the existing ASJR Trading Chart Lab Pages workflow first. The web dashboard does not trade, and web full-day stock shortlist rankings remain hindsight-selected until a full opening-sector universe has been studied.
 
@@ -194,4 +194,4 @@ The launch script uses dedicated tmux session `asjr_nov2026_all`, an exclusive r
 
 **Expected maximum:** 13 × 10 = 130 **additional** ticker-day 5-minute datasets, if the daily sector website pages for all 13 missing dates parse correctly and the IBKR Gateway stays available. This does **not** download all ~500 S&P stocks per day; the candidate method is an explicitly hindsight-ranked web shortlist. Investigate `PENDING` in the log for dates that could not be validated, and `DOWNLOAD FAILED` for stock requests that need re-run. The launcher does not claim completion until actual job output verifies it.
 
-**For progress dashboards:** [TradingChartLab/hotsector.html](../TradingChartLab/hotsector.html) loads updated research CSVs on refresh and shows historical stock candles, SPY, sector and dates.
+**For progress dashboards:** [26-TradingChartLab/hotsector.html](../26-TradingChartLab/hotsector.html) loads updated research CSVs on refresh and shows historical stock candles, SPY, sector and dates.

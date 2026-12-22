@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "RudraEMA5/dashboard/**"
+      - "25-RudraEMA5/dashboard/**"
       - ".github/workflows/rudraema5-dashboard.yml"
   workflow_dispatch:
 
@@ -28,12 +28,12 @@ jobs:
       - name: Prepare minimal static site
         run: |
           mkdir -p _site/RudraEMA5/dashboard
-          cp RudraEMA5/dashboard/index.html _site/RudraEMA5/dashboard/
-          cp RudraEMA5/dashboard/app.js _site/RudraEMA5/dashboard/
-          cp RudraEMA5/dashboard/data.js _site/RudraEMA5/dashboard/
-          cp RudraEMA5/dashboard/engine.js _site/RudraEMA5/dashboard/
-          cp RudraEMA5/dashboard/overview.js _site/RudraEMA5/dashboard/
-          cp -R RudraEMA5/dashboard/data _site/RudraEMA5/dashboard/
+          cp 25-RudraEMA5/dashboard/index.html _site/RudraEMA5/dashboard/
+          cp 25-RudraEMA5/dashboard/app.js _site/RudraEMA5/dashboard/
+          cp 25-RudraEMA5/dashboard/data.js _site/RudraEMA5/dashboard/
+          cp 25-RudraEMA5/dashboard/engine.js _site/RudraEMA5/dashboard/
+          cp 25-RudraEMA5/dashboard/overview.js _site/RudraEMA5/dashboard/
+          cp -R 25-RudraEMA5/dashboard/data _site/RudraEMA5/dashboard/
           cat > _site/index.html <<'EOF'
           <!doctype html><html lang="en"><head><meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">

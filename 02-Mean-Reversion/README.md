@@ -103,4 +103,4 @@ print(result["summary"])
 
 This requires the repository's compatible cached 60m data and data-loader dependencies. The copied ADX module can be imported via the same package; its comparison method downloads historical Yahoo data, not broker orders. See the source modules for the unchanged API. For independent production alerts, use the original maintained locations only.
 
-[ASJR Quant strategy index](../Documentation/ASJR-Quant-README.md)
+[ASJR Quant strategy index](../21-Documentation/ASJR-Quant-README.md)

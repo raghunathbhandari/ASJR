@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "TradingChartLab/**"
+      - "26-TradingChartLab/**"
       - ".github/workflows/asjr_trading_chart_lab_pages.yml"
   workflow_dispatch:
 permissions:
@@ -27,7 +27,7 @@ jobs:
       - name: Upload TradingChartLab static files only
         uses: actions/upload-pages-artifact@v3
         with:
-          path: TradingChartLab
+          path: 26-TradingChartLab
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@v4

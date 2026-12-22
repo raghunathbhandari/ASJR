@@ -28,7 +28,7 @@ User insists **Gann level + reversal candle pattern MANDATORY**. Visual referenc
 
 **New interim command (GitHub committed, NOT VPS verified):** `!runpy RudraScanner/scan_now\\.py --git-safe-sync` (code commit 7cc34001) creates/refreshes isolated `/root/trading/ASJR-Synced` worktree, leaving live checkout untouched. Requires deployment via a safe path because live `!gitpull` fails. This is a research code availability aid, **NOT** live repo history reconciliation. Do not claim the command is installed or working on VPS without output.
 
-**Future AI task:** Design/test one-shot, safe *live* repair separate from active trading data ingestion. Prioritize backup/snapshot, coordination with bot Git writes, non-destructive conflict handling, checkpoint/rollback, no data loss, and explicit validation of the final main history and subsequent cycles. If conflicts cannot be safely resolved automatically, abort and report precise blocker rather than pretending success. Favor minimal operator interaction and supported allowlisted Discord paths. Keep NQ/Gann strategy research separate from Git maintenance.
+**Future AI task:** 20-Design/test one-shot, safe *live* repair separate from active trading data ingestion. Prioritize backup/snapshot, coordination with bot Git writes, non-destructive conflict handling, checkpoint/rollback, no data loss, and explicit validation of the final main history and subsequent cycles. If conflicts cannot be safely resolved automatically, abort and report precise blocker rather than pretending success. Favor minimal operator interaction and supported allowlisted Discord paths. Keep NQ/Gann strategy research separate from Git maintenance.
 
 ---
 
