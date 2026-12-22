@@ -62,4 +62,4 @@ python3 ASJR-MDB/strategy.py --prior-close 100 --regular-open 104
 
 The starter only classifies gaps and runs synthetic assertions. It connects to no broker, submits no orders, and makes no performance claims.
 
-[ASJR Quant index](../ASJR-Quant-README.md) · [Python starter](strategy.py)
+[ASJR Quant index](../Documentation/ASJR-Quant-README.md) · [Python starter](strategy.py)

@@ -6,16 +6,16 @@ A research-only workspace for ten quantitative strategy families. Each root stra
 
 | Strategy | Research focus | Details | Python |
 |---|---|---|---|
-| Statistical Arbitrage | Research temporary mispricing of a stock relative to a fitted basket of related instruments. | [README](01-Statistical-Arbitrage/README.md) | [strategy.py](01-Statistical-Arbitrage/strategy.py) |
-| Mean Reversion | Test whether a price unusually far from its recent mean subsequently reverts. | [README](02-Mean-Reversion/README.md) | [strategy.py](02-Mean-Reversion/strategy.py) |
-| Momentum & Relative Strength | Test persistence of returns and identify stocks outperforming a benchmark or sector. | [README](03-Momentum/README.md) | [strategy.py](03-Momentum/strategy.py) |
-| Market Making | Study quoting both sides of a market and adjusting inventory exposure. | [README](04-Market-Making/README.md) | [strategy.py](04-Market-Making/strategy.py) |
-| Pairs Trading | Study convergence of a hedge-ratio-adjusted spread between two related instruments. | [README](05-Pairs-Trading/README.md) | [strategy.py](05-Pairs-Trading/strategy.py) |
-| Trend Following | Test continuation of sustained directional price trends. | [README](06-Trend-Following/README.md) | [strategy.py](06-Trend-Following/strategy.py) |
-| Multi-Factor Investing | Combine independent indicators such as value, quality, momentum, and volatility into a ranking. | [README](07-Multi-Factor-Investing/README.md) | [strategy.py](07-Multi-Factor-Investing/strategy.py) |
-| Order Flow Imbalance | Measure aggressive buyer- vs seller-initiated traded volume. | [README](08-Order-Flow-Imbalance/README.md) | [strategy.py](08-Order-Flow-Imbalance/strategy.py) |
-| Seasonality | Test recurring monthly and weekly calendar effects without assuming they are guaranteed. | [README](09-Seasonality/README.md) | [strategy.py](09-Seasonality/strategy.py) |
-| Event-Driven Trading | Study price reaction to timestamped news and corporate events, not the headline alone. | [README](10-Event-Driven-Trading/README.md) | [strategy.py](10-Event-Driven-Trading/strategy.py) |
+| Statistical Arbitrage | Research temporary mispricing of a stock relative to a fitted basket of related instruments. | [README](../01-Statistical-Arbitrage/README.md) | [strategy.py](../01-Statistical-Arbitrage/strategy.py) |
+| Mean Reversion | Test whether a price unusually far from its recent mean subsequently reverts. | [README](../02-Mean-Reversion/README.md) | [strategy.py](../02-Mean-Reversion/strategy.py) |
+| Momentum & Relative Strength | Test persistence of returns and identify stocks outperforming a benchmark or sector. | [README](../03-Momentum/README.md) | [strategy.py](../03-Momentum/strategy.py) |
+| Market Making | Study quoting both sides of a market and adjusting inventory exposure. | [README](../04-Market-Making/README.md) | [strategy.py](../04-Market-Making/strategy.py) |
+| Pairs Trading | Study convergence of a hedge-ratio-adjusted spread between two related instruments. | [README](../05-Pairs-Trading/README.md) | [strategy.py](../05-Pairs-Trading/strategy.py) |
+| Trend Following | Test continuation of sustained directional price trends. | [README](../06-Trend-Following/README.md) | [strategy.py](../06-Trend-Following/strategy.py) |
+| Multi-Factor Investing | Combine independent indicators such as value, quality, momentum, and volatility into a ranking. | [README](../07-Multi-Factor-Investing/README.md) | [strategy.py](../07-Multi-Factor-Investing/strategy.py) |
+| Order Flow Imbalance | Measure aggressive buyer- vs seller-initiated traded volume. | [README](../08-Order-Flow-Imbalance/README.md) | [strategy.py](../08-Order-Flow-Imbalance/strategy.py) |
+| Seasonality | Test recurring monthly and weekly calendar effects without assuming they are guaranteed. | [README](../09-Seasonality/README.md) | [strategy.py](../09-Seasonality/strategy.py) |
+| Event-Driven Trading | Study price reaction to timestamped news and corporate events, not the headline alone. | [README](../10-Event-Driven-Trading/README.md) | [strategy.py](../10-Event-Driven-Trading/strategy.py) |
 
 ## ASJR Top Daily Watch
 
@@ -50,4 +50,6 @@ All ten strategy READMEs now link published books/papers and implementation docu
 
 ## Standalone ASJR strategies
 
-- [ASJR-MDB — Momentum Burst Day V0.1](ASJR-MDB/README.md): confirmed regular-session opening gap >=4%; standalone research scaffold, not a historical backtest or a replacement for the ARK Whale strategy. [Python starter](ASJR-MDB/strategy.py).
+- [ASJR-MDB — Momentum Burst Day V0.1](../ASJR-MDB/README.md): confirmed regular-session opening gap >=4%; standalone research scaffold, not a historical backtest or a replacement for the ARK Whale strategy. [Python starter](../ASJR-MDB/strategy.py).
+
+- [ASJR Small Repeatable (Casino Model)](../ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/README.md): existing 5m EMA/VWAP direction, pullback and confirmation strategy; historical V1 source, runner and notebook consolidated.

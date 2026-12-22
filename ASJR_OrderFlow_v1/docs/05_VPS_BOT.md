@@ -71,7 +71,7 @@ bash bot.sh resolve
 No BOT restart for documentation-only/static-only changes. No unnecessary Gateway restart. This rule supersedes older examples that omit cd. The operator observed a missing-script error from the parent ASJR directory; correct working directory is required in future sessions.
 
 
-Existing AlmaLinux VPS, shared Python VENV /root/trading/venv_new/bin/python, repo /root/trading/ASJR. All times operator-facing UK. Keep Git safe: root GIT_SAFETY_HANDOFF.md; no reset/stash broadly/force. Do not change other bots, shared packages or Gateway unless needed and authorized.
+Existing AlmaLinux VPS, shared Python VENV /root/trading/venv_new/bin/python, repo /root/trading/ASJR. All times operator-facing UK. Keep Git safe: Documentation/GIT_SAFETY_HANDOFF.md; no reset/stash broadly/force. Do not change other bots, shared packages or Gateway unless needed and authorized.
 
 ## Safe update
 ```bash

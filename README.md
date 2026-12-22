@@ -29,7 +29,7 @@ The project is designed around a practical research loop:
 - [AI Automation](RudraScanner/FINAL_RESEARCH_AND_ALERT_GUIDE.md)
 - [VPS Bridge Automation](RudraScanner/ResearchBridge/README.md)
 - [Daily DataLake & Data Import Preparation](ASJR_Analyst/README.md)
-- [Linux VPS Server Automation](RUDRA_DOWNLOADER_GUIDE.md)
+- [Linux VPS Server Automation](three_candle/RUDRA_DOWNLOADER_GUIDE.md)
 - [IBKR / IB Gateway Automation](Backtesting/DataLoader/IBKR_24H_IMPORT.md)
 - [ASJR Renko V4 — scroll-aware contiguous bricks](Renko/README.md)
 - [AlgoWithRenko — MES 20-point Renko Swing Strategy (rules, backtests, chart)](AlgoWithRenko/README.md)
@@ -84,7 +84,7 @@ The project is designed around a practical research loop:
 | [`Gann/`](Gann/) | Gann book studies and research/source-comparison notes |
 | [`Rudra-DDB/Gann/`](Rudra-DDB/Gann/) | Fixed-anchor INTC Gann research, daily records and historical study |
 | [`utils/asjr_small_repeatable_v1.py`](utils/asjr_small_repeatable_v1.py) | EMA/VWAP pullback research and signal diagnostics |
-| [`tests/`](tests/) | Small Repeatable smoke test |
+| [`ASJR - Small Repeatable (Casion Mdel)/`](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/) | Small Repeatable (Casino Model) strategy, manual test and notebook |
 
 ## Strategy catalogue and entry/exit rules
 
@@ -92,7 +92,7 @@ The project is designed around a practical research loop:
 
 | Strategy | Core entry / trigger | Exit, stop or outcome model | Implementation |
 | --- | --- | --- | --- |
-| **ASJR Small Repeatable V1** | 5m directional EMA/VWAP regime; pullback to EMA area, confirmation candle and break of its high/low; first two signals per episode | Candidate diagnostics (MFE/MAE), optional R/R evaluation and chart review; no final optimised trade contract | [Code](utils/asjr_small_repeatable_v1.py) · [Test](tests/test_small_repeatable.py) |
+| **ASJR Small Repeatable V1** | 5m directional EMA/VWAP regime; pullback to EMA area, confirmation candle and break of its high/low; first two signals per episode | Candidate diagnostics (MFE/MAE), optional R/R evaluation and chart review; no final optimised trade contract | [Code](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/asjr_small_repeatable_v1.py) · [Test](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/test_small_repeatable.py) · [Strategy README](ASJR%20-%20Small%20Repeatable%20%28Casion%20Mdel%29/README.md) |
 | **Rudra Three-Candle — causal V1** | 5m bullish C2 with lower rejection wick, C1-low sweep and reclaim; after C2 closes, stop-buy at C2 body top on C3 break | Initial SL at C2 open; R-based step trail, effective on later bars; conservative same-bar ambiguity treatment | [Code](three_candle/three_candle_v1.py) · [Entry guide](three_candle/V1_ENTRY_GUIDE.md) |
 | **Three-Candle pattern / V2 structure research** | C1 range → C2 liquidity sweep → C3 body-break confirmation; alternative relaxed, structure/CHOCH/BOS and location filters under study | Variant-dependent structural stop and step-trail or research outcomes; distinguish candidates from executable fills | [Learning engine](three_candle/three_candle_learing.py) · [Structure](three_candle/market_structure_v2.py) |
 | **Rudra-Gold V2** | Complete 15m C1/C2/C3 from 5m data; C2 sweeps previous high/low, C3 confirms, enter at C4 open | SL at C2 extreme, reject risk over 0.20%; experiment with step, confirmed swing or partial+swing exits | [Backtest](three_candle/backtest_gold_v2.py) · [Rules](three_candle/GOLD_V2_BACKTEST.md) |
@@ -305,7 +305,7 @@ python -m pip install -r requirements.txt
 Run the original signal/chart exploration:
 
 ```bash
-python tests/test_small_repeatable.py
+python "ASJR - Small Repeatable (Casion Mdel)/test_small_repeatable.py"
 ```
 
 The default Small Repeatable smoke test studies **QQQ, 30 days**, and plots recent candidate signals. Data-provider limits and availability can change.
@@ -334,3 +334,9 @@ python -m unittest discover -s RudraScanner/tests -p "test_*.py"
 **Maintained by [Raghu Nath Bhandari](https://github.com/raghunathbhandari)** · ASJR Trading · **README, Since 2022, Last updated 21 November 2026**.
 
 *Built to study market behaviour systematically, test ideas honestly, and turn repeatable research into better-informed trading decisions.*
+
+## Repository documentation
+
+- [ASJR Quant strategy library](Documentation/ASJR-Quant-README.md)
+- [Git safety and operational handoff](Documentation/GIT_SAFETY_HANDOFF.md)
+- [Rudra downloader and bridge guide](three_candle/RUDRA_DOWNLOADER_GUIDE.md)

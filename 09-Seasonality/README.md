@@ -60,4 +60,4 @@ python3 strategy.py
 
 The output uses synthetic inputs and demonstrates the calculation only. No historical performance has been measured.
 
-[Strategy index](../ASJR-Quant-README.md) · [Python starter](strategy.py)
+[Strategy index](../Documentation/ASJR-Quant-README.md) · [Python starter](strategy.py)

@@ -133,4 +133,4 @@ python3 01-Statistical-Arbitrage/strategy.py --trades-out /tmp/asjr_stat_arb_tra
 
 Optional CLI parameters: --data-dir, --train-fraction, --z, --hold-bars, --cost-bps, --notional. Defaults reproduce this report on the same input snapshot. These are configurable for subsequent research, not optimised settings.
 
-[Strategy index](../ASJR-Quant-README.md) · [Python backtest](strategy.py)
+[Strategy index](../Documentation/ASJR-Quant-README.md) · [Python backtest](strategy.py)
