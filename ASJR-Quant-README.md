@@ -32,4 +32,4 @@ ANT, ALAB, CRDO, MRVL, COHR, HOOD. These are user-selected research candidates; 
 
 ASJR context: seasonality, index and sector strength, whale moves, options flow, dark pool activity, stock strength, valuation, market location, expansion, news and DLA. Missing or unverified inputs must not be invented. Positive news after >=25% monthly expansion near the top is a distribution warning, not an automatic sell. All starter parameters are illustrative, not validated.
 
-Run from the repository root, e.g. `python3 ASJR-Quant/01-Statistical-Arbitrage/strategy.py`.
+Run from the repository root, e.g. `python3 01-Statistical-Arbitrage/strategy.py`.
