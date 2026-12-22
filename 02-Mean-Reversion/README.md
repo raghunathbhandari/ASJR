@@ -1,31 +1,63 @@
-# ASJR Quant — Mean Reversion
+# ASJR Quant 02 — Mean Reversion
 
-**Status:** V0.1 research scaffold; unvalidated; synthetic smoke example only.
+**Status:** Existing ASJR research consolidated (22 Dec 2026). Original strategies remain independently available in their existing locations. Copies are byte-identical to the source snapshot; this is not a new backtest or a change to strategy logic.
 
 ## Objective
 
-Test whether a price unusually far from its recent mean subsequently reverts.
+Research price deviations from a reference mean or prior close, followed by possible reversion. Bollinger Band strategies, the 4% shock variants, and the 1H reversal scanner have different entry/exit rules and must be evaluated separately.
 
-## Data requirements
+## Existing strategy library
 
-Chronological adjusted closes; later add ATR, volatility regime, volume and market structure.
+| ID | Strategy | Entry / trigger | Exit / risk | Code copied here |
+|---|---|---|---|---|
+| 02A | Plain Bollinger Band (4H) | Completed candle closes below lower BB(20,2), long only; wick alone is not sufficient | Later completed close above upper band; no fixed SL or TP | [Python](bb_mean_reversal_backtest.py) |
+| 02B | Bollinger Band + ADX (4H) | Same lower-band close with ADX(14) < 25 by default | Later close above upper band; no fixed SL or TP | [Python](bb_mean_reversal_adx_backtest.py) |
+| 02C | Daily -4% shock + Bollinger Band | Daily close-to-close shock <= -4%, a 4H close at/below lower band on shock day, then first 4H close reclaiming lower band after shock close (within six 4H bars by default) | SL -1%, TP +3.5%; if both touched in one later bar, stop first by default | [Python](mean_reversal_bb_backtest.py) |
+| 02D | 4% Mean Reversal alert | First completed 5m candle closing at least 4% below previous completed daily close | Watch levels SL -1%, TP +4%; alert only | [Archived Python](legacy_alerts/MeanReversal4Pct/mean_reversal.py) · [Rules](legacy_alerts/MeanReversal4Pct/README.md) |
+| 02E | Rudra Reversal 1H | Current and at least two of last three 1H candles touch/near lower BB(20,2); 0.15% tolerance, 150-bar range depth >=20%; max two reconstructed entries | Later upper-band touch/near touch (0.15%); no new entry on exit candle; alert/scanner | [Archived Python](legacy_alerts/RudraReversal1H/rudra_reversal.py) |
+| 02F | Basic Z-score starter | Current price deviates beyond +/-2 standard deviations from prior closes | WATCH diagnostic only; no execution model | [Original starter](strategy.py) |
 
-## Initial research rule
+The A–F labels are a documentation index introduced for this folder, not prior strategy names or performance rankings.
 
-Calculate a z-score against prior closes; watch below -2 or above +2 standard deviations.
+## Previous research and results status
 
-A WATCH flag is a research observation, not a trading order. No stop, target or execution model is implemented yet.
+- [Historical Bollinger notebook](BB_MeanReversal_Test.ipynb) includes code for a 14-ticker plain-vs-ADX comparison, seven index/sector ETF tests, and INTC and semiconductor batch tests for 2 Oct 2025–2 Oct 2026.
+- The recorded notebook outputs in the committed snapshot contain historical market-data download logs, but no numerical strategy-comparison result table. No win rate, profit, or trade count is asserted from missing outputs. This consolidation does not repeat historical backtests.
+- The notebook's existing import paths reference the original Backtesting package, which remains intact. It also contains broker data-download cells (localhost IB gateway); it is an archive, not a run-all notebook for unattended execution.
+- Plain BB currently accepts stop_pct/target_pct arguments for compatibility but does not apply fixed stops/targets. The fixed SL/TP belongs to 02C, not 02A.
+- Plain and ADX models use signal-close reference fills and separately identify unfinished end-of-data trades. Their existing summaries exclude those unfinished positions from closed-trade performance. The shock model assumes stop/target fills at their specified prices and uses conservative same-bar ordering by default. These legacy models have not been re-audited for costs, gaps, next-bar fills, or an untouched holdout in this consolidation.
+- Compilation and import smoke checks passed for the copied three backtest modules and package. No live alert module or broker connection was activated.
 
-## Next backtest
+## Data and original locations (preserved)
 
-Compare exits at the mean versus time stops; reject persistent trends and test realistic gaps and costs.
+- [Original Bollinger Band backtests](../Backtesting/MeanReversal/)
+- [Original Bollinger research notebook](../BB_MeanReversal_Test.ipynb)
+- [Original 4% Mean Reversal alert](../ASJR_Analyst/Strategies/MeanReversal4Pct/)
+- [Original Rudra Reversal 1H alert](../ASJR_Analyst/Strategies/RudraReversal1H/)
+- [Shared IBKR market data](../Backtesting/BacktestData/IBKR/MarketData/)
+- [Shared data loaders](../Backtesting/DataLoader/)
 
-## Run
+The backtests use Yahoo Finance 60m data aggregated into regular-session 4H-style candles (the last session candle is shorter); the plain BB module also supports cached 60m CSVs through the shared loader. The alert versions retain their historical production dependencies in the archived files. Do not run or deploy copies in legacy_alerts: their state/cache paths and imports were designed for the original directories. No production files or live state were changed.
 
-```bash
-python3 strategy.py
+## Usage
+
+From repository root, import the copied package dynamically (the folder starts with a number and includes a hyphen). For a cached historical plain BB test:
+
+```python
+import importlib
+
+mr = importlib.import_module("02-Mean-Reversion")
+result = mr.run_backtest_from_csv(
+    ticker="INTC",
+    start="2025-10-02",
+    end="2026-10-02",
+    bb_window=20,
+    bb_std=2.0,
+    plot=False,
+)
+print(result["summary"])
 ```
 
-The output uses synthetic inputs and demonstrates the calculation only. No historical performance has been measured.
+This requires the repository's compatible cached 60m data and data-loader dependencies. The copied ADX module can be imported via the same package; its comparison method downloads historical Yahoo data, not broker orders. See the source modules for the unchanged API. For independent production alerts, use the original maintained locations only.
 
-[Strategy index](../ASJR-Quant-README.md) · [Python starter](strategy.py)
+[ASJR Quant strategy index](../ASJR-Quant-README.md)
