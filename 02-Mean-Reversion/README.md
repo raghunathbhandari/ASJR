@@ -73,12 +73,12 @@ The A–F labels are a documentation index introduced for this folder, not prior
 
 ## Data and original locations (preserved)
 
-- [Original Bollinger Band backtests](../Backtesting/MeanReversal/)
+- [Original Bollinger Band backtests](../23-Backtesting/MeanReversal/)
 - [Bollinger research notebook (relocated from root)](BB_MeanReversal_Test.ipynb)
-- [Original 4% Mean Reversal alert](../ASJR_Analyst/Strategies/MeanReversal4Pct/)
-- [Original Rudra Reversal 1H alert](../ASJR_Analyst/Strategies/RudraReversal1H/)
-- [Shared IBKR market data](../Backtesting/BacktestData/IBKR/MarketData/)
-- [Shared data loaders](../Backtesting/DataLoader/)
+- [Original 4% Mean Reversal alert](../11-ASJR_Analyst/Strategies/MeanReversal4Pct/)
+- [Original Rudra Reversal 1H alert](../11-ASJR_Analyst/Strategies/RudraReversal1H/)
+- [Shared IBKR market data](../23-Backtesting/BacktestData/IBKR/MarketData/)
+- [Shared data loaders](../23-Backtesting/DataLoader/)
 
 The backtests use Yahoo Finance 60m data aggregated into regular-session 4H-style candles (the last session candle is shorter); the plain BB module also supports cached 60m CSVs through the shared loader. The alert versions retain their historical production dependencies in the archived files. Do not run or deploy copies in legacy_alerts: their state/cache paths and imports were designed for the original directories. No production files or live state were changed.
 
@@ -103,4 +103,4 @@ print(result["summary"])
 
 This requires the repository's compatible cached 60m data and data-loader dependencies. The copied ADX module can be imported via the same package; its comparison method downloads historical Yahoo data, not broker orders. See the source modules for the unchanged API. For independent production alerts, use the original maintained locations only.
 
-[ASJR Quant strategy index](../Documentation/ASJR-Quant-README.md)
+[ASJR Quant strategy index](../26-Documentation/ASJR-Quant-README.md)

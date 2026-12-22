@@ -55,7 +55,7 @@ assert round(z, 2) == -2.67
 
 ## Data and reproducibility
 
-- Source: [IBKR 5m data](../Backtesting/BacktestData/IBKR/MarketData/5m), existing repository files. All ten downloaded files matched their Git blob SHA.
+- Source: [IBKR 5m data](../23-Backtesting/BacktestData/IBKR/MarketData/5m), existing repository files. All ten downloaded files matched their Git blob SHA.
 - Symbols: AMAT, GOOG, INTC, LRCX, META, MU, NVDA, PLTR, SPY and XOM. SPY is a hedge factor, not a standalone target.
 - Source coverage: 2 Oct 2025 through 2 Oct 2026, inclusive. 252 source dates; 250 complete common regular sessions after two scheduled early-close days were excluded (28 Nov and 24 Dec 2025).
 - Exchange clock: America/New_York, 09:30–15:55 bar starts, 78 bars per full session. No overnight positions or overnight return signals. The input's timestamp is interpreted as a bar start.
@@ -133,4 +133,4 @@ python3 01-Statistical-Arbitrage/strategy.py --trades-out /tmp/asjr_stat_arb_tra
 
 Optional CLI parameters: --data-dir, --train-fraction, --z, --hold-bars, --cost-bps, --notional. Defaults reproduce this report on the same input snapshot. These are configurable for subsequent research, not optimised settings.
 
-[Strategy index](../Documentation/ASJR-Quant-README.md) · [Python backtest](strategy.py)
+[Strategy index](../26-Documentation/ASJR-Quant-README.md) · [Python backtest](strategy.py)
