@@ -6,6 +6,26 @@
 
 Research price deviations from a reference mean or prior close, followed by possible reversion. Bollinger Band strategies, the 4% shock variants, and the 1H reversal scanner have different entry/exit rules and must be evaluated separately.
 
+## Research foundations — books, indicators and expert guidance
+
+Added 22 Dec 2026 as a documented literature review. The books and public guidance below establish the origin of relevant methods and inform future ASJR research. We do not have a historical reading log proving which works were consulted before the legacy code was written, and none of these authors endorses the ASJR rules.
+
+| Author / expert | Book or reference | Relevance to ASJR |
+|---|---|---|
+| John Bollinger, CFA, CMT | [Bollinger on Bollinger Bands (2001), McGraw Hill](https://www.mheducation.com/highered/mhp/product/bollinger-on-bollinger-bands.html); [official book page](https://www.bollingerbands.com/bollinger-band-book); [official Bollinger Band rules](https://www.bollingerbands.com/bollinger-band-rules) | Origin of volatility-adaptive trading bands, the default 20-period average and two-standard-deviation width, and the need to interpret bands with market context. |
+| J. Welles Wilder Jr. | [New Concepts in Technical Trading Systems (1978), Windsor Books](https://windsorpublishing.com/product/new-concepts-in-technical-trading-systems/) | Original directional-movement framework behind ADX and other indicators. The 02B ADX filter is an ASJR application. |
+| Ernest P. Chan | [Algorithmic Trading: Winning Strategies and Their Rationale (2013), Wiley](https://onlinelibrary.wiley.com/book/10.1002/9781118676998) | Chapters 2–5 explore mean-reversion theory and implementation across equities, ETFs and other instruments; use testing rather than assume that a price extreme must reverse. |
+| Marcos López de Prado | [Advances in Financial Machine Learning (2018), Wiley](https://www.wiley.com/en-us/shop/general-finance-investments/advances-in-financial-machine-learning-p-9781119482086) | Research design and avoiding false positives when comparing multiple parameters and strategy variants. |
+| Fidelity educational research | [ADX: How strong is the current trend in stocks?](https://www.fidelity.com/viewpoints/active-investor/average-directional-index-ADX) | ADX measures trend strength rather than bullish/bearish direction; readings below 20 and above 25 are common interpretive ranges, not guarantees. |
+
+### Expert principles mapped to ASJR (interpretation, not quotations)
+
+- **Bollinger's caution:** band touches are not self-sufficient reversal signals. Prices can track a band during a persistent trend, and an initial close outside a band may indicate continuation. This directly challenges 02A and 02B's long entries on a lower-band closing breach. These are ASJR hypotheses, not Bollinger's recommended entry rules. Compare re-entry into the bands, market structure, and independently confirmed reaction in a separate research version.
+- **Wilder's trend-strength method:** the existing 02B filter uses ADX(14) < 25 to screen stronger trends; lower ADX does not prove reversal or guarantee a range. Compare against plain BB on a fresh holdout.
+- **Chan's quantitative mean-reversion approach:** assess whether a deviation actually tends to converge and whether the edge survives costs. The 4% shock, +3.5%/+4% targets and -1% stop are ASJR parameters, not rules attributed to Chan or Wilder.
+- **ASJR market context:** a location near the lower band is not sufficient to buy. Assess base versus breakdown, index/sector direction, news freshness, relative strength and DLA separately. A stock can remain extended or oversold during a strong trend.
+- **Backtest discipline:** validate each variant independently, include the effects of costs, gaps, open/unresolved trades and realistically timed execution. Keep existing code and original results intact; do not retroactively rewrite expert rules into the legacy models.
+
 ## Existing strategy library
 
 | ID | Strategy | Entry / trigger | Exit / risk | Code copied here |

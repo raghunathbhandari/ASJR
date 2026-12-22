@@ -6,6 +6,30 @@
 
 An unusually large five-minute stock return relative to contemporaneous market and peer returns may subsequently converge, independently of the broader market direction.
 
+## Research foundations — books, papers and expert guidance
+
+Added 22 Dec 2026 as a documented literature review. These sources explain methods relevant to the ASJR design and guide future research; the original V0.2 development did not record which publications were consulted beforehand. None of the authors endorses ASJR, its specific parameters, or its results.
+
+| Author / expert | Book or research | Relevance to ASJR |
+|---|---|---|
+| Marco Avellaneda and Jeong-Hyun Lee | [Statistical arbitrage in the US equities market (2010), Quantitative Finance](https://traders.berkeley.edu/papers/Statistical%20arbitrage%20in%20the%20US%20equities%20market.pdf) | Factor-regression and PCA residuals, market-neutral portfolios, mean reversion and changing market regimes. Closest published analogue to our market/peer residual model; their model and calibration are not our five-minute fixed-hold implementation. |
+| Ernest P. Chan | [Algorithmic Trading: Winning Strategies and Their Rationale (2013), Wiley](https://onlinelibrary.wiley.com/book/10.1002/9781118676998) | Mean-reversion modeling, testing, implementation and risk management (chapters 1–5, 8). |
+| Andrew Pole | [Statistical Arbitrage: Algorithmic Trading Insights and Techniques (2007), Wiley](https://www.wiley.com/en-us/statistical-arbitrage-algorithmic-trading-insights-and-techniques-p-9781119197072) | Practitioner perspective on modeling, execution and risk, including the origins of pairs trading. |
+| Evan Gatev, William Goetzmann and K. Geert Rouwenhorst | [Pairs Trading: Performance of a Relative-Value Arbitrage Rule (2006)](https://academic.oup.com/rfs/article-abstract/19/3/797/1646694); [1999 NBER working paper](https://www.nber.org/papers/w7032) | Historical relative-value pair selection and convergence; costs and microstructure matter. Their daily pairs approach differs from our peer/ETF hedge model. |
+| Marcos López de Prado | [Advances in Financial Machine Learning (2018), Wiley](https://www.wiley.com/en-us/shop/general-finance-investments/advances-in-financial-machine-learning-p-9781119482086) | Research discipline: control false discoveries and account for strategy-selection bias when testing financial data. |
+
+### Expert principles mapped to ASJR (interpretation, not quotations)
+
+| Principle | Existing V0.2 / future research |
+|---|---|
+| Remove shared market exposures before testing residual convergence | Implemented using train-only OLS on SPY and peer baskets. PCA or sector-ETF models are candidates, not implemented. |
+| A large residual is a hypothesis, not proof of reversion | V0.2 uses a fixed z-score threshold. Test stationarity of the actual modeled spread and estimate reversion speed before exploring dynamic exits. |
+| Evaluate performance after trading frictions | Implemented illustrative per-leg turnover costs. The baseline's low gross edge is overwhelmed by costs; future studies should include spread, fees, slippage, borrow and liquidity. |
+| Market regimes and correlations change | V0.2 freezes training parameters. Walk-forward stability, regime filters and hedge exposure checks are future research. |
+| Avoid fitting the observed holdout | Chronological split is implemented; the reported holdout is now observed. Test changed rules on an independent future holdout and record all variants. |
+
+The z-score of 2, 30-minute hold, factor basket choices and 5 bps cost assumption are ASJR research choices, not expert-prescribed rules. The present baseline failed after costs.
+
 ## Data and reproducibility
 
 - Source: [IBKR 5m data](../Backtesting/BacktestData/IBKR/MarketData/5m), existing repository files. All ten downloaded files matched their Git blob SHA.
