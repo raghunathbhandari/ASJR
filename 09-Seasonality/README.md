@@ -1,6 +1,6 @@
 # ASJR Quant — Seasonality
 
-**Status:** V0.1 research scaffold; unvalidated; synthetic smoke example only.
+**Status:** V0.1 strategy scaffold; unvalidated. Historical descriptive research is available below (not an execution backtest).
 
 ## Objective
 
@@ -61,3 +61,10 @@ python3 strategy.py
 The output uses synthetic inputs and demonstrates the calculation only. No historical performance has been measured.
 
 [Strategy index](../21-Documentation/ASJR-Quant-README.md) · [Python starter](strategy.py)
+
+## Historical research — 22 December 2026
+
+- [ASJR Seasonality Pattern Findings](ASJR_Seasonality_Pattern_Findings.md) — 3-month study of six Daily Top Watchlist stocks, SPY/QQQ and SMH/IGV/XLF.
+- [Excel workbook](ASJR_Seasonality_Pattern_Findings.xlsx) — 662 daily OHLC observations, weekly candles, calendar effects, daily range and market/sector relationships.
+
+The original Python starter remains synthetic; the new study uses public historical daily prices and does not establish a validated trading edge.
