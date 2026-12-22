@@ -290,7 +290,7 @@ Key research engineering themes:
 6. **Reproducibility:** Version rules, keep strategy variants separate, record period/instrument/data source and distinguish historical samples from untouched holdout data.
 7. **Automated checks:** Unit tests in [`RudraScanner/tests/`](RudraScanner/tests/), [`Gann Ideas/tests/`](Gann%20Ideas/tests/), [`Candle Patterns/tests/`](Candle%20Patterns/tests/) and independent strategy tests.
 
-Useful data tools: [`Backtesting/DataLoader/`](Backtesting/DataLoader/) · [`three_candle/download_mes_mnq.py`](three_candle/download_mes_mnq.py) · [`three_candle/split_ibkr_daily.py`](three_candle/split_ibkr_daily.py) · [`IBKR_import.py`](IBKR_import.py).
+Useful data tools: [`Backtesting/DataLoader/`](Backtesting/DataLoader/) · [`three_candle/download_mes_mnq.py`](three_candle/download_mes_mnq.py) · [`three_candle/split_ibkr_daily.py`](three_candle/split_ibkr_daily.py) · [`IBKR_import.py`](utils/Dataimport/IBKR_import.py).
 
 ## Getting started
 
@@ -299,7 +299,7 @@ Clone the repository and install the small common Python dependency set:
 ```bash
 git clone https://github.com/raghunathbhandari/ASJR.git
 cd ASJR
-python -m pip install -r requirements.txt
+python -m pip install -r utils/requirements.txt
 ```
 
 Run the original signal/chart exploration:
@@ -318,7 +318,7 @@ python -m unittest discover -s "Candle Patterns/tests" -p "test_*.py"
 python -m unittest discover -s RudraScanner/tests -p "test_*.py"
 ```
 
-**Environment notes:** Many modules need additional packages, dated IBKR CSVs, a running IBKR Gateway or external datasets. Run them only after reading their specific folder instructions. `requirements.txt` covers common research libraries, **not every optional broker, notebook, automation or backtest dependency**. Do not commit broker credentials, Discord tokens or private account information.
+**Environment notes:** Many modules need additional packages, dated IBKR CSVs, a running IBKR Gateway or external datasets. Run them only after reading their specific folder instructions. `utils/requirements.txt` covers common research libraries, **not every optional broker, notebook, automation or backtest dependency**. Do not commit broker credentials, Discord tokens or private account information.
 
 ## Research limitations and disclaimer
 
@@ -340,3 +340,6 @@ python -m unittest discover -s RudraScanner/tests -p "test_*.py"
 - [ASJR Quant strategy library](Documentation/ASJR-Quant-README.md)
 - [Git safety and operational handoff](Documentation/GIT_SAFETY_HANDOFF.md)
 - [Rudra downloader and bridge guide](three_candle/RUDRA_DOWNLOADER_GUIDE.md)
+
+- [Historical data import utility](utils/Dataimport/IBKR_import.py) · [Common Python requirements](utils/requirements.txt)
+- [ASJR Analyst research notebook](ASJR_Analyst/asjr_analysis.ipynb)

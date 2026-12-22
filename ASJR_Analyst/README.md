@@ -26,3 +26,7 @@ ASJR_Analyst/
 Raw data is never edited after collection. Derived values belong in processed/.
 
 See [Operational handoff](OPERATIONAL_HANDOFF.md) for the Chakra/Git/Discord integration and current verification status.
+
+## Research notebook
+
+[asjr_analysis.ipynb](asjr_analysis.ipynb) was relocated unchanged from the repository root. It contains legacy VPS imports, IBKR connection code and a manual pipeline with Git submission enabled. Review configuration and cells before executing; this move does not run the notebook.

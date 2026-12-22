@@ -47,7 +47,7 @@ Next: use verified cached [IBKR 5m data](../Backtesting/BacktestData/IBKR/Market
 |---|---|
 | [asjr_small_repeatable_v1.py](asjr_small_repeatable_v1.py) | Byte-identical copy of original strategy engine |
 | [test_small_repeatable.py](test_small_repeatable.py) | Manual runner (QQQ, 30 days); local module import and main guard |
-| [test_small_repeatable.ipynb](test_small_repeatable.ipynb) | Copy of root notebook, adapted to load the local engine and run from project folder or root |
+| [test_small_repeatable.ipynb](test_small_repeatable.ipynb) | Relocated root notebook, adapted to load the local engine and run from project folder or root |
 
 From the ASJR root, install the required packages (numpy, pandas, yfinance, matplotlib, mplfinance) in an appropriate environment, then:
 
@@ -55,6 +55,6 @@ From the ASJR root, install the required packages (numpy, pandas, yfinance, matp
 python3 "ASJR - Small Repeatable (Casion Mdel)/test_small_repeatable.py"
 ```
 
-The runner downloads market data and may plot charts; it does not execute trades. Notebook includes RR 1/1.5/2 and stop/holding-grid comparisons. The committed source notebook has no numerical result outputs to reproduce in this file. The original [utils implementation](../utils/asjr_small_repeatable_v1.py) and [root notebook](../test_small_repeatable.ipynb) remain available for compatibility; changes to either copy are not automatically synchronised.
+The runner downloads market data and may plot charts; it does not execute trades. Notebook includes RR 1/1.5/2 and stop/holding-grid comparisons. The committed source notebook has no numerical result outputs to reproduce in this file. The original [utils implementation](../utils/asjr_small_repeatable_v1.py) remains available for compatibility; changes to the engine copies are not automatically synchronised. The former root notebook is consolidated in this folder as [test_small_repeatable.ipynb](test_small_repeatable.ipynb); its original revision remains in Git history.
 
 [ASJR strategy index](../Documentation/ASJR-Quant-README.md)

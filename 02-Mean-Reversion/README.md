@@ -74,7 +74,7 @@ The A–F labels are a documentation index introduced for this folder, not prior
 ## Data and original locations (preserved)
 
 - [Original Bollinger Band backtests](../Backtesting/MeanReversal/)
-- [Original Bollinger research notebook](../BB_MeanReversal_Test.ipynb)
+- [Bollinger research notebook (relocated from root)](BB_MeanReversal_Test.ipynb)
 - [Original 4% Mean Reversal alert](../ASJR_Analyst/Strategies/MeanReversal4Pct/)
 - [Original Rudra Reversal 1H alert](../ASJR_Analyst/Strategies/RudraReversal1H/)
 - [Shared IBKR market data](../Backtesting/BacktestData/IBKR/MarketData/)

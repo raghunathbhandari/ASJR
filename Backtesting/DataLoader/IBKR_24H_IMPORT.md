@@ -19,7 +19,7 @@ bars for every account/stock. A live request is necessary to verify that.
 From the repository root on the VPS:
 
 ```bash
-/root/trading/venv_new/bin/python -u IBKR_import.py \
+/root/trading/venv_new/bin/python -u utils/Dataimport/IBKR_import.py \
   --24h --tickers MU --interval 5m \
   --start 2026-10-02 --end 2026-10-02 \
   --client-id 71 --concurrency 1 --pacing-sleep 1

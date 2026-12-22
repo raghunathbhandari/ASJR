@@ -12,15 +12,15 @@ Supported intervals:
     5m, 15m, 1h, 4h
 
 Examples:
-    python IBKR_import.py --interval 1h --years 5
-    python IBKR_import.py --interval 15m --years 2
-    python IBKR_import.py --interval 5m --years 1
-    python IBKR_import.py --24h --tickers MU --interval 5m --start 2026-10-02 --end 2026-10-02
-    python IBKR_import.py --interval 4h --years 10
+    python utils/Dataimport/IBKR_import.py --interval 1h --years 5
+    python utils/Dataimport/IBKR_import.py --interval 15m --years 2
+    python utils/Dataimport/IBKR_import.py --interval 5m --years 1
+    python utils/Dataimport/IBKR_import.py --24h --tickers MU --interval 5m --start 2026-10-02 --end 2026-10-02
+    python utils/Dataimport/IBKR_import.py --interval 4h --years 10
 
 Run from repository root:
     cd /root/trading/ASJR
-    /root/trading/venv_new/bin/python IBKR_import.py
+    /root/trading/venv_new/bin/python utils/Dataimport/IBKR_import.py
 
 This script is NOT part of the live Chakra/production IBKR wrapper flow.
 """
@@ -33,6 +33,11 @@ import sys
 from datetime import date
 from dateutil.relativedelta import relativedelta
 from pathlib import Path
+
+# Support direct execution from the new nested location without changing loaders.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from ib_async import IB
 
