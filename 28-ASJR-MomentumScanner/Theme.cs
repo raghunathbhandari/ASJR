@@ -9,7 +9,7 @@ internal sealed record ScannerTheme(string Name,Color Background,Color Surface,C
         "blue/purple"=>new("Blue/Purple",C(0x171827),C(0x22243a),C(0x37305d),C(0xe8e8ff),C(0xbfc3ff),C(0x46486b),C(0x75e0b3),C(0xff9ea8),C(0xffd17a)),
         _=>new("Monk",C(0x18181a),C(0x222226),C(0x672332),C(0xf5f5f5),C(0xc5a15a),C(0x51413e),C(0x8de3a8),C(0xff9a96),C(0xffcf7a))
     };
-    static Color Mix(Color a,Color b,double amount)=>Color.FromArgb((int)Math.Round(a.R+(b.R-a.R)*amount),(int)Math.Round(a.G+(b.G-a.G)*amount),(int)Math.Round(a.B+(b.B-a.B)*amount));
+    internal static Color Mix(Color a,Color b,double amount)=>Color.FromArgb((int)Math.Round(a.R+(b.R-a.R)*amount),(int)Math.Round(a.G+(b.G-a.G)*amount),(int)Math.Round(a.B+(b.B-a.B)*amount));
     public void Apply(Control root)
     {
         root.BackColor=root is Form or TableLayoutPanel?Background:Surface;
