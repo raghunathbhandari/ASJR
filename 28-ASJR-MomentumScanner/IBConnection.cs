@@ -74,7 +74,7 @@ internal sealed class IBConnection : IDisposable
     {
         dynamic sub=Activator.CreateInstance(Type("ScannerSubscription"))!;
         sub.Instrument=c.Get(group,"Instrument");sub.LocationCode=c.Get(group,"LocationCode");sub.ScanCode=code;
-        sub.NumberOfRows=c.Int("General","CandidatesPerGroup",15);
+        sub.NumberOfRows=c.Int("Discovery","ResultsPerScan",10);
         if(c.Num("Filters","MinPrice")>0)sub.AbovePrice=c.Num("Filters","MinPrice");
         if(c.Num("Filters","MaxPrice")>0)sub.BelowPrice=c.Num("Filters","MaxPrice");
         if(c.Num("Filters","MinVolume")>0)sub.AboveVolume=(int)c.Num("Filters","MinVolume");
@@ -82,6 +82,8 @@ internal sealed class IBConnection : IDisposable
         if(c.Num("Filters","MinMarketCap")>0)filters.Add(new("usdMarketCapAbove",c.Get("Filters","MinMarketCap")));
         client!.reqScannerSubscription(id,sub,(dynamic)Tags(),(dynamic)Tags(filters));
     }
+    public void CancelScan(int id){if(Ready)client!.cancelScannerSubscription(id);}
+    public void CancelHistory(int id){if(Ready)client!.cancelHistoricalData(id);}
     public void Quote(int id,object contract)=>client!.reqMktData(id,(dynamic)contract,"",false,false,(dynamic)Tags());
     public void History(int id,object contract,Ini c)=>client!.reqHistoricalData(id,(dynamic)contract,"",c.Get("Volume","HistoryDuration"),c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
     public void CancelStock(Stock s){if(!Ready)return; if(s.QuoteId>0)client!.cancelMktData(s.QuoteId);if(s.HistoryId>0)client!.cancelHistoricalData(s.HistoryId);}
