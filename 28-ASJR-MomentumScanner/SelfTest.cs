@@ -35,5 +35,24 @@ internal static class SelfTest
         Check(BoardSort.Promote(keys,new("Revenue",true)).Select(k=>k.Column).SequenceEqual(new[]{"Revenue","Gap","News"}),"promote retains three priorities");
         Check(BoardSort.Parse(BoardSort.Format(keys),keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"sort setting round trip");
         Check(BoardSort.Parse("Gap:desc,Gap:asc,Vol:desc",keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"invalid duplicate resets to default");
+        // Archive uses independent daily UK-labelled files and appends across instances.
+        string root=Path.Combine(Path.GetTempPath(),"ASJR-history-test-"+Guid.NewGuid().ToString("N"));
+        try{
+            var stamp=new DateTimeOffset(2026,7,1,23,30,0,TimeSpan.Zero);
+            var archive=new ScanHistory(root);
+            archive.Write("ScanStarted",new{CycleId="cycle-test"},stamp);
+            new ScanHistory(root).Write("ScanCompleted",new{CycleId="cycle-test",Gap=(double?)null},stamp);
+            archive.Write("YahooResponse",new{Symbol="TEST"},stamp,true);
+            Check(Path.GetFileName(archive.FilePath(stamp))=="2026-07-02.scans.jsonl","history UK date rollover");
+            var lines=File.ReadAllLines(archive.FilePath(stamp));
+            Check(lines.Length==2&&File.ReadAllLines(archive.FilePath(stamp,true)).Length==1,"archive appends and separates Yahoo");
+            using(var doc=System.Text.Json.JsonDocument.Parse(lines[1])){
+                Check(doc.RootElement.GetProperty("Kind").GetString()=="ScanCompleted"&&doc.RootElement.GetProperty("Data").GetProperty("Gap").ValueKind==System.Text.Json.JsonValueKind.Null,"archive preserves unknown value");
+            }
+            File.AppendAllText(archive.FilePath(stamp),"partial-tail");
+            archive.Write("ScanStarted",new{CycleId="second"},stamp);
+            lines=File.ReadAllLines(archive.FilePath(stamp));
+            using(var doc=System.Text.Json.JsonDocument.Parse(lines[^1]))Check(lines.Length==4&&lines[2]=="partial-tail"&&doc.RootElement.GetProperty("Kind").GetString()=="ScanStarted","isolates interrupted tail");
+        }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
 }
