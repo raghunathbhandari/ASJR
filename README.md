@@ -39,6 +39,7 @@ The project is designed around a practical research loop:
 - [25-RudraEMA5](25-RudraEMA5/)
 - [26-TradingChartLab](26-TradingChartLab/)
 - [27-Volume Delta Pressure](27-Volume%20Delta%20Pressure/)
+- [28-ASJR-MomentumScanner](28-ASJR-MomentumScanner/)
 
 **VPS and operational paths (names unchanged):** [ASJR_Analyst](ASJR_Analyst/), [ASJR_OrderFlow_v1](ASJR_OrderFlow_v1/), [ASJR_OrderFlow_v2](ASJR_OrderFlow_v2/), [ASJR_SharedData](ASJR_SharedData/), [Backtesting](Backtesting/), [Rudra-DDB](Rudra-DDB/), [Rudra-FirstGreenEntry](Rudra-FirstGreenEntry/), [Rudra-HotSectorHotStock](Rudra-HotSectorHotStock/), [RudraScanner](RudraScanner/), [three_candle](three_candle/), [utils](utils/). Keep these paths stable for existing services, imports, and operator commands.
 
