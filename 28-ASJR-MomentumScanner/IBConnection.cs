@@ -74,12 +74,11 @@ internal sealed class IBConnection : IDisposable
     {
         dynamic sub=Activator.CreateInstance(Type("ScannerSubscription"))!;
         sub.Instrument=c.Get(group,"Instrument");sub.LocationCode=c.Get(group,"LocationCode");sub.ScanCode=code;
-        sub.NumberOfRows=c.Int("Discovery","ResultsPerScan",10);
-        if(c.Num("Filters","MinPrice")>0)sub.AbovePrice=c.Num("Filters","MinPrice");
-        if(c.Num("Filters","MaxPrice")>0)sub.BelowPrice=c.Num("Filters","MaxPrice");
-        if(c.Num("Filters","MinVolume")>0)sub.AboveVolume=(int)c.Num("Filters","MinVolume");
-        var filters=c.Sections[group].Where(p=>p.Key.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)).Select(p=>new KeyValuePair<string,string>(p.Key[7..],p.Value)).ToList();
-        if(c.Num("Filters","MinMarketCap")>0)filters.Add(new("usdMarketCapAbove",c.Get("Filters","MinMarketCap")));
+        sub.NumberOfRows=c.ScanRows(group);
+        if(c.Num(group,"MinPrice")>0)sub.AbovePrice=c.Num(group,"MinPrice");
+        if(c.Num(group,"MaxPrice")>0)sub.BelowPrice=c.Num(group,"MaxPrice");
+        if(c.Num(group,"MinTodayVolume")>0)sub.AboveVolume=(int)c.Num(group,"MinTodayVolume");
+        var filters=c.ScannerTags(group);
         client!.reqScannerSubscription(id,sub,(dynamic)Tags(),(dynamic)Tags(filters));
     }
     public void CancelScan(int id){if(Ready)client!.cancelScannerSubscription(id);}
