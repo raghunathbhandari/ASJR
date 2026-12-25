@@ -8,33 +8,136 @@ internal sealed class ScannerManager : IDisposable
     public bool ApiConnected=>ConnectionState=="CONNECTED";
     public bool PortReachable{get;private set;}
     bool terminated;
-    readonly Dictionary<int,(string Group,string Code)> scans=new();
-    readonly Dictionary<int,List<(int Rank,int ConId,object Contract,string Symbol)>> pending=new(),results=new();
+    readonly Dictionary<int,string> scans=new();
+    readonly Dictionary<int,List<(int Rank,int ConId,object Contract,string Symbol)>> pending=new();
+    readonly Dictionary<string,List<(int Rank,int ConId,object Contract,string Symbol)>> results=new();
+    readonly Dictionary<string,string> scanStatus=new();
     readonly Dictionary<int,Stock> stocks=new();
     readonly Dictionary<int,Stock> quoteIds=new(),historyIds=new();
-    readonly Dictionary<string,int[]> members=new();
+    readonly Dictionary<int,DateTimeOffset> historyStarted=new();
+    readonly Dictionary<int,string> historyErrors=new(),quoteErrors=new();
+    readonly Dictionary<int,string> sources=new();
+    readonly HashSet<int> expectedCancel=new();
+    void ExpectCancel(int id){if(id<=0)return;if(expectedCancel.Count>4096)expectedCancel.Clear();expectedCancel.Add(id);}
+    int[] members=[];
     int requestId=1000; int Id()=>++requestId;
-    DateTimeOffset nextRequest=DateTimeOffset.MinValue;
+    DateTimeOffset nextRequest=DateTimeOffset.MinValue, cycleStart=DateTimeOffset.MinValue;
+    DateTimeOffset? nextCycle;
+    public bool Cycling{get;private set;}
+    public int Revision{get;private set;}
     public string Status{get;private set;}="Connecting to IB Gateway…";
     public string LastError{get;private set;}="";
     public ScannerManager(Ini c,string basePath,AppLog log){config=c;path=basePath;this.log=log;Status="Checking IBKR port…";log.Write("INFO",$"Start connection to {c.Get("Connection","Host")}:{c.Int("Connection","Port")} | client ID {c.Int("Connection","ClientId")}");ib=new(c,basePath);}
     void Report(string message){if(LastError!=message)log.Write("ERROR",message);LastError=message;}
-    void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Report(message);ib.Dispose();stocks.Clear();members.Clear();}
+    void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Cycling=false;Report(message);ib.Dispose();stocks.Clear();members=[];results.Clear();Revision++;}
+    public bool Rescan()
+    {
+        if(!ApiConnected || Cycling)return false;
+        Cycling=true;cycleStart=DateTimeOffset.UtcNow;nextCycle=null;LastError="";
+        foreach(var stock in stocks.Values.Where(x=>historyErrors.ContainsKey(x.ConId)).ToArray()){
+            historyIds.Remove(stock.HistoryId);historyStarted.Remove(stock.HistoryId);stock.HistoryId=0;stock.HistoryReady=false;
+        }
+        historyErrors.Clear();
+        foreach(var list in Ini.DiscoveryLists){
+            int id=Id();scans[id]=list;pending[id]=new();scanStatus[list]=(results.ContainsKey(list)?"Refreshing (previous list)":"Requesting")+" "+config.DiscoveryCode(list);
+            try{ib.Scan(id,"Discovery",config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id})");}
+            catch(Exception ex){CompleteScan(id,"Failed: "+ex.GetBaseException().Message,false);}
+        }
+        Status="Discovery cycle running";Revision++;return true;
+    }
+    void CompleteScan(int id,string? failure=null,bool accept=true)
+    {
+        if(!scans.Remove(id,out var list))return;
+        var raw=pending.GetValueOrDefault(id)??new();pending.Remove(id);
+        ExpectCancel(id);try{ib.CancelScan(id);}catch(Exception ex){log.Write("WARN","Cancel scanner: "+ex.GetBaseException().Message);}
+        results[list]=accept?raw.OrderBy(x=>x.Rank).GroupBy(x=>x.ConId).Select(x=>x.First()).ToList():new();
+        scanStatus[list]=failure??$"Complete: {results[list].Count} returned";
+        log.Write(failure==null?"INFO":"WARN",$"{list} • {scanStatus[list]}");
+        Reconcile();Revision++;
+    }
     public void Pump()
     {
         if(terminated)return;
         try {
             for(int i=0;i<3000 && ib.TryRead(out var evt);i++) Handle(evt.Name,evt.Args);
-            if((ConnectionState is "CONNECTING" or "PORT OPEN" or "HANDSHAKE") && DateTimeOffset.UtcNow-connectStarted>TimeSpan.FromSeconds(20)){Fail("FAILED","IBKR API handshake timed out; check Gateway API settings and client ID.");return;}
-            if(ApiConnected && ib.Ready && DateTimeOffset.UtcNow>=nextRequest) {
-                var stock=stocks.Values.FirstOrDefault(s=>s.HistoryId==0);
-                if(stock!=null) {
-                    if(stock.QuoteId==0){stock.QuoteId=Id();quoteIds[stock.QuoteId]=stock;ib.Quote(stock.QuoteId,stock.Contract);}
-                    stock.HistoryId=Id();historyIds[stock.HistoryId]=stock;ib.History(stock.HistoryId,stock.Contract,config);log.Write("INFO",$"Requested quotes / history: {stock.Symbol}");
-                    nextRequest=DateTimeOffset.UtcNow.AddMilliseconds(config.Int("General","RequestIntervalMs",1500));
+            var now=DateTimeOffset.UtcNow;
+            if((ConnectionState is "CONNECTING" or "PORT OPEN" or "HANDSHAKE") && now-connectStarted>TimeSpan.FromSeconds(20)){Fail("FAILED","IBKR API handshake timed out; check Gateway API settings and client ID.");return;}
+            if(!ApiConnected || !ib.Ready)return;
+            if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
+                foreach(var id in scans.Keys.ToArray())CompleteScan(id,"Scan timed out",false);
+            if(Cycling && now>=nextRequest){
+                var stock=stocks.Values.FirstOrDefault(s=>s.HistoryId==0 && !historyErrors.ContainsKey(s.ConId));
+                if(stock!=null){
+                    try{if(stock.QuoteId==0){stock.QuoteId=Id();quoteIds[stock.QuoteId]=stock;ib.Quote(stock.QuoteId,stock.Contract);}}
+                    catch(Exception ex){quoteErrors[stock.ConId]=ex.GetBaseException().Message;log.Write("WARN",$"Quote {stock.Symbol}: {quoteErrors[stock.ConId]}");}
+                    try{stock.HistoryId=Id();historyIds[stock.HistoryId]=stock;historyStarted[stock.HistoryId]=now;ib.History(stock.HistoryId,stock.Contract,config);log.Write("INFO",$"Requested quotes / history: {stock.Symbol}");}
+                    catch(Exception ex){FailHistory(stock,ex.GetBaseException().Message);}
+                    nextRequest=now.AddMilliseconds(config.Int("General","RequestIntervalMs",1500));Revision++;
                 }
             }
+            foreach(var pair in historyStarted.ToArray()){
+                if(now-pair.Value>TimeSpan.FromSeconds(config.Int("Discovery","HistoryTimeoutSeconds",60)) && historyIds.TryGetValue(pair.Key,out var stock) && !stock.HistoryReady)FailHistory(stock,"History request timed out");
+            }
+            if(Cycling && scans.Count==0 && stocks.Values.All(x=>x.HistoryReady||historyErrors.ContainsKey(x.ConId))){
+                Cycling=false;nextCycle=now.AddSeconds(config.Int("Discovery","RescanIntervalSeconds",60));
+                Status="Discovery cycle complete";log.Write("INFO",Status);Revision++;
+            }
+            if(!Cycling && nextCycle.HasValue && now>=nextCycle.Value && config.Bool("Discovery","AutoRescan",true))Rescan();
         }catch(Exception e){Report(e.GetBaseException().Message);}
+    }
+    void FailHistory(Stock stock,string message)
+    {
+        if(historyErrors.ContainsKey(stock.ConId))return;
+        historyErrors[stock.ConId]=message;historyStarted.Remove(stock.HistoryId);historyIds.Remove(stock.HistoryId);
+        ExpectCancel(stock.HistoryId);try{ib.CancelHistory(stock.HistoryId);}catch{}
+        log.Write("WARN",$"History {stock.Symbol}: {message}");Revision++;
+    }
+    public string[] Raw(string list)=>ApiConnected && results.TryGetValue(list,out var raw)?raw.Select(x=>x.Symbol).ToArray():[];
+    public string ScanProgress(string list)=>!ApiConnected?ConnectionState:scanStatus.GetValueOrDefault(list,"Waiting");
+    public string CycleProgress
+    {
+        get{
+            if(!ApiConnected)return ConnectionState+(PortReachable?" • Port reachable":"");
+            if(Cycling)return scans.Count>0?"Scanning — waiting for "+scans.Count+" response(s)":"Fetching ticker data";
+            if(!config.Bool("Discovery","AutoRescan",true))return "Complete • Manual rescan";
+            return "Complete • Next scan in "+Math.Max(0,(int)Math.Ceiling(((nextCycle??DateTimeOffset.UtcNow)-DateTimeOffset.UtcNow).TotalSeconds))+"s";
+        }
+    }
+    bool HasTodayCandle(Stock s,DateTimeOffset now)=>s.Bars.Count>0 && s.Bars.Values.Reverse().Take(2).Any(b=>b.Volume>=0 && MarketMath.ET(b.Start).Date==MarketMath.ET(now).Date && b.Start.AddMinutes(5)<=now);
+    public string DataProgress
+    {
+        get {
+            if(!ApiConnected)return ConnectionState;
+            var now=DateTimeOffset.UtcNow;int ready=stocks.Values.Count(s=>s.HistoryReady), failed=historyErrors.Count;
+            int loading=stocks.Values.Count(s=>!s.HistoryReady && !historyErrors.ContainsKey(s.ConId) && s.HistoryId>0), queued=stocks.Values.Count(s=>s.HistoryId==0 && !historyErrors.ContainsKey(s.ConId));
+            var line=$"{members.Length} unique • History {ready}/{stocks.Count} ready • {loading} fetching • {queued} queued";
+            if(failed>0)line+=$" • {failed} unavailable";
+            if(members.Length>stocks.Count)line+=$" • {members.Length-stocks.Count} over subscription limit";
+            var fetching=stocks.Values.FirstOrDefault(s=>!s.HistoryReady && historyStarted.ContainsKey(s.HistoryId));
+            if(fetching!=null)line+=" • "+fetching.Symbol;
+            if(ready>0 && !stocks.Values.Any(s=>HasTodayCandle(s,now)))line+=" • No current-session candles found";
+            return line;
+        }
+    }
+    public sealed record Detailed(Row Data,string Source,string Progress);
+    public Detailed[] Details()
+    {
+        if(!ApiConnected)return [];
+        var now=DateTimeOffset.UtcNow;
+        var items=members.Select((id,i)=>{
+            var st=stocks.GetValueOrDefault(id);
+            var symbol=results.Values.SelectMany(x=>x).First(x=>x.ConId==id).Symbol;
+            var row=st!=null && HasTodayCandle(st,now)?MarketMath.Read(st,i,config,now):new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A");
+            string progress=st==null?"Subscription limit":historyErrors.ContainsKey(id)?"History unavailable":st.HistoryReady?(HasTodayCandle(st,now)?row.State:"No current-session candles"):st.HistoryId==0?"Queued":"Fetching";
+            if(quoteErrors.ContainsKey(id) && st?.HistoryReady==true && HasTodayCandle(st,now))progress+=" / Quote unavailable";
+            return new Detailed(row,sources[id],progress);
+        });
+        return config.Get("Discovery","Sort") switch {
+            "GainDesc"=>items.OrderByDescending(x=>x.Data.Gain.HasValue).ThenByDescending(x=>x.Data.Gain).ToArray(),
+            "MomentumAbs"=>items.OrderByDescending(x=>x.Data.M15.HasValue).ThenByDescending(x=>Math.Abs(x.Data.M15??0)).ToArray(),
+            "VolumeDesc"=>items.OrderByDescending(x=>x.Data.TodayVol.HasValue).ThenByDescending(x=>x.Data.TodayVol).ToArray(),
+            _=>items.ToArray()
+        };
     }
     void Handle(string name,object?[] a)
     {
@@ -50,10 +153,7 @@ internal sealed class ScannerManager : IDisposable
                 case "nextValidId":
                     if(ib.Ready)break;
                     PortReachable=true;ConnectionState="CONNECTED";LastError="";Status="IBKR connected • API handshake confirmed";log.Write("INFO",Status);ib.MarkReady(config.Int("Connection","MarketDataType",1));
-                    foreach(var g in Ini.Groups.Where(g=>config.Bool(g,"Enabled")))
-                        foreach(var code in config.Codes(g)){
-                            var id=Id();scans[id]=(g,code);pending[id]=new();try{ib.Scan(id,g,code,config);log.Write("INFO",$"Scanner started: {g} / {code} (request {id})");}catch(Exception e){Report(code+": "+e.GetBaseException().Message);}
-                        }
+                    Rescan();
                     break;
                 case "scannerParameters":
                     File.WriteAllText(Path.Combine(path,"scanner-parameters.xml"),Convert.ToString(a[0]));log.Write("INFO","Scanner parameters received and saved.");break;
@@ -65,8 +165,7 @@ internal sealed class ScannerManager : IDisposable
                     break;
                 case "scannerDataEnd":
                     int sid=Convert.ToInt32(a[0]);
-                    if(!pending.ContainsKey(sid))break;
-                    var count=pending[sid].Count;results[sid]=pending[sid];pending[sid]=new();Reconcile();if(ApiConnected)Status="IBKR connected • "+stocks.Count+" candidates";log.Write("INFO",$"Scanner {scans[sid].Code}: {count} candidates");break;
+                    CompleteScan(sid);break;
                 case "marketDataType":
                     if(quoteIds.TryGetValue(Convert.ToInt32(a[0]),out var q))q.DataType=Convert.ToInt32(a[1]);break;
                 case "tickPrice":
@@ -88,9 +187,9 @@ internal sealed class ScannerManager : IDisposable
                     while(h.Bars.Count>0 && h.Bars.First().Key<DateTimeOffset.UtcNow.AddDays(-75))h.Bars.Remove(h.Bars.First().Key);
                     break;
                 case "historicalDataEnd":
-                    if(historyIds.TryGetValue(Convert.ToInt32(a[0]),out var done)){done.HistoryReady=true;log.Write("INFO",$"History ready: {done.Symbol} ({done.Bars.Count} bars)");}break;
+                    if(historyIds.TryGetValue(Convert.ToInt32(a[0]),out var done)){done.HistoryReady=true;historyStarted.Remove(done.HistoryId);log.Write("INFO",$"History ready: {done.Symbol} ({done.Bars.Count} bars)");Revision++;}break;
                 case "connectionClosed":
-                    terminated=true;ConnectionState="DISCONNECTED";PortReachable=false;Status="Disconnected — reconnect from menu";log.Write("INFO",Status);ib.Dispose();stocks.Clear();members.Clear();break;
+                    terminated=true;ConnectionState="DISCONNECTED";PortReachable=false;Status="Disconnected — reconnect from menu";log.Write("INFO",Status);ib.Dispose();stocks.Clear();members=[];results.Clear();Cycling=false;Revision++;break;
                 case "localError": Fail("FAILED",Convert.ToString(a[0])??"Connection error");break;
                 case "error":
                     var msg=string.Join(" | ",a.Select(x=>Convert.ToString(x,CultureInfo.InvariantCulture)));
@@ -99,34 +198,35 @@ internal sealed class ScannerManager : IDisposable
                     if(errorCode==1101){ConnectionState="DEGRADED";Status="IBKR restored; reconnect to restore subscriptions";log.Write("WARN",Status);}
                     if(errorCode==1102 && ib.Ready){ConnectionState="CONNECTED";Status="IBKR upstream restored";LastError="";log.Write("INFO",Status);}
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
+                    int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
+                    if(expectedCancel.Contains(failedId) && (errorCode is 162 or 366 or 300)){expectedCancel.Remove(failedId);break;}
+                    if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
+                        if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
+                        else if(historyIds.TryGetValue(failedId,out var hfailed)&&!hfailed.HistoryReady)FailHistory(hfailed,msg);
+                        else if(quoteIds.TryGetValue(failedId,out var qfailed)){quoteErrors[qfailed.ConId]=msg;Revision++;}
+                    }
                     Report(msg);break;
             }
         }catch(Exception ex){Report(name+": "+ex.GetBaseException().Message);}
     }
     void Reconcile()
     {
-        var picks=new Dictionary<string,(int Rank,int ConId,object Contract,string Symbol)[]>();
-        foreach(var g in Ini.Groups){
-            picks[g]=results.Where(r=>scans[r.Key].Group==g).SelectMany(r=>r.Value).OrderBy(r=>r.Rank).GroupBy(r=>r.ConId).Select(r=>r.First()).Take(config.Int("General","CandidatesPerGroup",15)).ToArray();
+        var selected=new Dictionary<int,(int Rank,int ConId,object Contract,string Symbol)>();
+        sources.Clear();
+        int limit=config.Int("Discovery","ResultsPerScan",10);
+        for(int i=0;i<limit;i++)foreach(var list in Ini.DiscoveryLists){
+            if(!results.TryGetValue(list,out var raw)||i>=raw.Count)continue;
+            var item=raw[i];string label=list=="Gainers"?"Gainer":"Most Active";
+            if(selected.TryAdd(item.ConId,item))sources[item.ConId]=label;
+            else if(!sources[item.ConId].Contains(label))sources[item.ConId]+=" / "+label;
         }
-        // Fair round-robin cap across groups. A contract shared across groups has one subscription.
-        var chosen=new Dictionary<int,(int Rank,int ConId,object Contract,string Symbol)>();
-        for(int i=0;i<config.Int("General","CandidatesPerGroup",15);i++)
-            foreach(var g in Ini.Groups){
-                if(i>=picks[g].Length)continue;
-                var item=picks[g][i];if(chosen.Count<config.Int("General","MaxDataSubscriptions",45))chosen.TryAdd(item.ConId,item);
-            }
-        foreach(var id in stocks.Keys.Except(chosen.Keys).ToArray()){
-            var s=stocks[id];ib.CancelStock(s);quoteIds.Remove(s.QuoteId);historyIds.Remove(s.HistoryId);stocks.Remove(id);
+        members=selected.Keys.ToArray();
+        var chosen=members.Take(config.Int("General","MaxDataSubscriptions",45)).ToHashSet();
+        foreach(var id in stocks.Keys.Except(chosen).ToArray()){
+            var st=stocks[id];ExpectCancel(st.HistoryId);ExpectCancel(st.QuoteId);try{ib.CancelStock(st);}catch(Exception ex){log.Write("WARN",ex.GetBaseException().Message);}
+            quoteIds.Remove(st.QuoteId);historyIds.Remove(st.HistoryId);historyStarted.Remove(st.HistoryId);historyErrors.Remove(id);quoteErrors.Remove(id);stocks.Remove(id);
         }
-        foreach(var p in chosen.Values)
-            if(!stocks.ContainsKey(p.ConId))stocks[p.ConId]=new(){ConId=p.ConId,Symbol=p.Symbol,Contract=p.Contract};
-        foreach(var g in Ini.Groups)members[g]=picks[g].Where(p=>chosen.ContainsKey(p.ConId)).Select(p=>p.ConId).ToArray();
-    }
-    public Row[] Rows(string group)
-    {
-        if(!ApiConnected || !members.TryGetValue(group,out var ids))return [];
-        return MarketMath.Rank(ids.Where(stocks.ContainsKey).Select((id,i)=>MarketMath.Read(stocks[id],i,config,DateTimeOffset.UtcNow)),group,config).ToArray();
+        foreach(var id in chosen)if(!stocks.ContainsKey(id)){var p=selected[id];stocks[id]=new(){ConId=id,Symbol=p.Symbol,Contract=p.Contract};}
     }
     public void Dispose(){log.Write("INFO","Closing IBKR connection.");ib.Dispose();}
 }
