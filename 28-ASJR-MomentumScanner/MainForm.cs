@@ -209,12 +209,11 @@ internal sealed class MainForm : Form
     static DataGridView NewGrid()
     {
         var grid=new DataGridView(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=28},ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing,ColumnHeadersHeight=34,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None}; 
-        // Keep the inherited alternating background and each cell's own semantic
-        // foreground colour when selected; retain the focus rectangle and selection
-        // state for keyboard navigation, copying and right-click actions.
+        // Tint the inherited alternating background lightly with the theme accent;
+        // preserve each cell's semantic foreground colour and keyboard focus.
         grid.CellPainting+=(_,e)=>{
             if(e.RowIndex<0||e.ColumnIndex<0||(e.State&DataGridViewElementStates.Selected)==0)return;
-            e.CellStyle.SelectionBackColor=e.CellStyle.BackColor;
+            e.CellStyle.SelectionBackColor=ScannerTheme.Mix(e.CellStyle.BackColor,grid.ColumnHeadersDefaultCellStyle.ForeColor,.12);
             e.CellStyle.SelectionForeColor=e.CellStyle.ForeColor;
             e.Paint(e.ClipBounds,e.PaintParts);
             e.Handled=true;
