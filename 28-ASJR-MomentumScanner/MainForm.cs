@@ -103,22 +103,79 @@ internal sealed class MainForm : Form
         return string.IsNullOrWhiteSpace(ticker)?null:ticker;
     }
     static void CopyTicker(DataGridView grid,bool raw){var ticker=SelectedTicker(grid,raw);if(ticker!=null)Clipboard.SetText(ticker);}
+    // Launch an actual browser executable instead of handing the URL to the Windows
+    // shell, which may route TradingView links to the installed desktop application.
+    static string? RegisteredBrowser(string executable)
+    {
+        foreach(var root in new[]{"HKEY_CURRENT_USER","HKEY_LOCAL_MACHINE"})
+        foreach(var location in new[]{@"\Software\Microsoft\Windows\CurrentVersion\App Paths\",@"\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\"}){
+            var value=Microsoft.Win32.Registry.GetValue(root+location+executable,null,null) as string;
+            if(!string.IsNullOrWhiteSpace(value)){
+                var path=Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
+                if(File.Exists(path))return path;
+            }
+        }
+        return null;
+    }
+    static string FindBrowser()
+    {
+        var browserPaths=new (string Exe,string Relative)[]{
+            ("msedge.exe",@"Microsoft\Edge\Application\msedge.exe"),
+            ("chrome.exe",@"Google\Chrome\Application\chrome.exe"),
+            ("firefox.exe",@"Mozilla Firefox\firefox.exe"),
+            ("brave.exe",@"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            ("vivaldi.exe",@"Vivaldi\Application\vivaldi.exe"),
+            ("opera.exe",@"Programs\Opera\opera.exe")
+        };
+        string progId=Convert.ToString(Microsoft.Win32.Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice","ProgId",""))??"";
+        string preferred=progId.ToLowerInvariant() switch {
+            var p when p.StartsWith("chrome")=>"chrome.exe",
+            var p when p.StartsWith("msedge")=>"msedge.exe",
+            var p when p.StartsWith("firefox")=>"firefox.exe",
+            var p when p.StartsWith("brave")=>"brave.exe",
+            var p when p.StartsWith("vivaldi")=>"vivaldi.exe",
+            var p when p.StartsWith("opera")=>"opera.exe",
+            _=>""
+        };
+        foreach(var browser in browserPaths.OrderByDescending(b=>b.Exe==preferred)){
+            var registered=RegisteredBrowser(browser.Exe);
+            if(registered!=null)return registered;
+            foreach(var folder in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.LocalApplicationData}){
+                var directory=Environment.GetFolderPath(folder);
+                if(string.IsNullOrWhiteSpace(directory))continue;
+                var path=Path.Combine(directory,browser.Relative);
+                if(File.Exists(path))return path;
+            }
+        }
+        throw new InvalidOperationException("No supported web browser was found. Install Edge, Chrome, Firefox, Brave, Vivaldi or Opera.");
+    }
     void OpenWeb(string url,string description)
     {
-        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});log.Write("INFO","Opened browser: "+description);}
+        try{
+            if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||uri.Scheme!=Uri.UriSchemeHttps)throw new ArgumentException("Only HTTPS links can be opened.");
+            var browser=FindBrowser();
+            var start=new System.Diagnostics.ProcessStartInfo(browser){UseShellExecute=false};
+            start.ArgumentList.Add(uri.AbsoluteUri);
+            System.Diagnostics.Process.Start(start);
+            log.Write("INFO","Opened web browser ("+Path.GetFileName(browser)+"): "+description);
+        }
         catch(Exception ex){log.Write("WARN","Browser link failed: "+ex.Message);MessageBox.Show(this,ex.Message,"Open link failed");}
     }
     void OpenChart(string symbol){var full=scanner?.ChartSymbol(symbol)??symbol.Trim().Replace(' ','.');OpenWeb("https://www.tradingview.com/chart/?symbol="+Uri.EscapeDataString(full),"TradingView chart "+full);}
     static string YahooSymbol(string symbol)=>Uri.EscapeDataString(symbol.Trim().Replace(' ','-').Replace('.','-'));
     void OpenYahooNews(string symbol)=>OpenWeb("https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/news/","Yahoo news "+symbol);
     void OpenYahooFinancials(string symbol)=>OpenWeb("https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/financials/","Yahoo financials "+symbol);
+    void OpenYahooEarnings(string symbol)=>OpenWeb("https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/analysis/","Yahoo earnings and estimates "+symbol);
     void OpenDataLink(DataGridView grid,DataGridViewCellEventArgs ev)
     {
         if(ev.RowIndex<0 || ev.ColumnIndex<0)return;
         string? symbol=Convert.ToString(grid.Rows[ev.RowIndex].Cells[0].Value);
         if(string.IsNullOrWhiteSpace(symbol))return;
         if(ev.ColumnIndex==0)OpenChart(symbol);
-        else if(ev.ColumnIndex is 1 or 2 or 3)OpenYahooNews(symbol);
+        else if(ev.ColumnIndex==1)OpenYahooNews(symbol);
+        else if(ev.ColumnIndex==2)OpenYahooFinancials(symbol);
+        else if(ev.ColumnIndex==3)OpenYahooEarnings(symbol);
         else CopyTicker(grid,false);
     }
     void AddCopyMenu(DataGridView grid,bool raw)
@@ -130,16 +187,36 @@ internal sealed class MainForm : Form
         menu.Items.Add("Open TradingView chart",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenChart(ticker);});
         menu.Items.Add("Open Yahoo news",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooNews(ticker);});
         menu.Items.Add("Open Yahoo financials",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooFinancials(ticker);});
+        menu.Items.Add("Open Yahoo earnings estimates",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooEarnings(ticker);});
         if(!raw)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
         if(raw){grid.Columns[1].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";grid.Columns[2].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";}
-        else{grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView";for(int i=1;i<=3;i++)grid.Columns[i].HeaderCell.ToolTipText="Double-click to open Yahoo Finance news";}
+        else{
+            grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView web chart";
+            grid.Columns[1].HeaderCell.ToolTipText="Double-click to open Yahoo Finance news";
+            grid.Columns[2].HeaderCell.ToolTipText="Double-click to open Yahoo Finance income statement and fundamentals";
+            grid.Columns[3].HeaderCell.ToolTipText="Double-click to open Yahoo Finance earnings and analyst estimates";
+        }
         grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
         grid.CellMouseLeave+=(_,_)=>grid.Cursor=Cursors.Default;
         grid.ContextMenuStrip=menu;
         grid.CellMouseDown+=(_,e)=>{if(e.Button==MouseButtons.Right && e.RowIndex>=0 && e.ColumnIndex>=0)grid.CurrentCell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];};
         grid.KeyDown+=(_,e)=>{if(e.Control && e.KeyCode==Keys.C){if(e.Shift)CopyTicker(grid,raw);else CopyRow();e.Handled=true;e.SuppressKeyPress=true;}};
     }
-    static DataGridView NewGrid()=>new(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=28},ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing,ColumnHeadersHeight=34,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None};
+    static DataGridView NewGrid()
+    {
+        var grid=new DataGridView(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=28},ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing,ColumnHeadersHeight=34,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None}; 
+        // Keep the inherited alternating background and each cell's own semantic
+        // foreground colour when selected; retain the focus rectangle and selection
+        // state for keyboard navigation, copying and right-click actions.
+        grid.CellPainting+=(_,e)=>{
+            if(e.RowIndex<0||e.ColumnIndex<0||(e.State&DataGridViewElementStates.Selected)==0)return;
+            e.CellStyle.SelectionBackColor=e.CellStyle.BackColor;
+            e.CellStyle.SelectionForeColor=e.CellStyle.ForeColor;
+            e.Paint(e.ClipBounds,e.PaintParts);
+            e.Handled=true;
+        };
+        return grid;
+    }
     static void AddColumns(DataGridView grid,(string Name,int Weight)[] columns){foreach(var column in columns){int ci=grid.Columns.Add(column.Name,column.Name);grid.Columns[ci].FillWeight=column.Weight;grid.Columns[ci].MinimumWidth=Math.Clamp(column.Weight,68,190);grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;}}
     void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";if(!section.ContainsKey("FontSize"))section["FontSize"]="10";}
     void ChangeTheme(string name)
