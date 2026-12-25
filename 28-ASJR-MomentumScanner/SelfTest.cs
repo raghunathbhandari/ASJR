@@ -5,13 +5,12 @@ internal static class SelfTest
     public static void Run()
     {
         var c=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));c.Validate();
-        var source=Ini.Parse(c.ToString());Check(source.Int("General","ResultsPerGroup")==10,"INI round trip");
+        var source=Ini.Parse(c.ToString());Check(source.Int("Discovery","ResultsPerScan")==10,"INI round trip");
+        Check(source.DiscoveryCode("Gainers")=="TOP_PERC_GAIN" && source.DiscoveryCode("MostActive")=="MOST_ACTIVE","discovery codes");
+        Check(source.Int("Discovery","RescanIntervalSeconds")==60,"rescan default");
+        var old=Ini.Parse("[General]\nResultsPerGroup=10\n[GroupA]\nInstrument=STK\nLocationCode=STK.US.MAJOR");
+        Check(old.UpgradeDiscovery() && old.Int("Discovery","ResultsPerScan")==10 && !old.UpgradeDiscovery(),"legacy migration");
         Check(Math.Abs(MarketMath.Pct(103,100)!.Value-3)<0.000001,"return calculation");
         Check(MarketMath.Pct(1,0)==null,"invalid previous price");
-        Row Make(string sym,double gap,double m)=>new(sym,3,100,2,gap,1,m,2,1000000,2000000,2,1,"HIST");
-        Row[] rows=[Make("A",2,1),Make("B",-3,-2),Make("C",5,3),Make("D",0,-4)];
-        Check(MarketMath.Rank(rows,"GroupA",c).Select(x=>x.Symbol).SequenceEqual(new[]{"C","A"}),"gap up ranking");
-        Check(MarketMath.Rank(rows,"GroupC",c).Single().Symbol=="B","gap down ranking");
-        Check(MarketMath.Rank(rows,"GroupB",c).First().Symbol=="D","momentum ranks both directions");
     }
 }
