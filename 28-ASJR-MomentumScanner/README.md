@@ -1,5 +1,7 @@
 # ASJR Momentum Scanner — V1
 
+**Latest UI:** see the [discovery-first workflow](#v1-discovery-first-workflow-latest-ui-supersedes-the-three-group-boards-above) at the end of this guide. The older three-board instructions below are retained for reference.
+
 Windows desktop watchlist discovery, separate from DeepChart charting and IBKR order execution. **No order-placement methods or automated trades.** No traditional momentum indicators are required.
 
 ## Quick start
@@ -60,3 +62,11 @@ Part of ASJR Mission 300: discover opportunities; do not replace the existing ex
 - Logs include UK date/time with UTC offset, connection attempts, SDK and broker errors, scanner subscriptions/results and history request completion. Session viewer retains the latest 2,500 lines; daily text files are under `%LOCALAPPDATA%/ASJR/MomentumScanner/Logs/`. View, copy, or open the log directory. No per-tick logging.
 - Theme menu supports Monk (default), Dark, Bright and Blue/Purple, applied immediately to the dashboard and dialogs. The selection is saved in the existing local ASJR.ini under [UI] Theme; older INIs get a default without resetting connection settings.
 - Rebuild and launch on Windows to validate the UI and actual IBKR connection. No automatic orders, no changes to other ASJR folders.
+
+## V1 discovery-first workflow (latest UI; supersedes the three-group boards above)
+
+The first table shows raw IBKR-ranked tickers from TOP_PERC_GAIN and MOST_ACTIVE as soon as each scan batch completes, independent of quotes and historical candles. The second table shows the deduplicated union, with source, usual price/volume/enrichment columns, and visible request progress. No prior-session candle substitution. When no current regular-session candle exists, headers say so and price/candle/volume metrics remain N/A; the raw ticker list remains useful even during holidays. Broker scanner results may themselves reflect stale market activity outside regular hours.
+
+The new [Discovery] INI section stores GainersScanCode, MostActiveScanCode, Instrument, LocationCode, ResultsPerScan (10), Sort (ScannerRank/GainDesc/MomentumAbs/VolumeDesc), AutoRescan (True), RescanIntervalSeconds (60), ScanTimeoutSeconds (30) and HistoryTimeoutSeconds (60). Existing saved INIs are migrated with a backup, retaining SDK settings. Old group settings are not used by this UI. Other common filters and volume settings remain. The scanner subscriptions are cancelled after initial scannerDataEnd; next cycle starts only after both scanner results and each selected ticker's initial history are ready, failed or timed out, plus the configured interval. Rescan now is available during the wait; no overlapping scan cycles. If a ticker remains in the candidate pool its existing stream is retained. The normal table render interval is separate (General RefreshInterval). Raw and history-completion events trigger immediate UI refresh. Discovery results above the configured data subscription cap remain visible with the limit status.
+
+Google.Protobuf 3.30.0 is now an explicit NuGet dependency, matching the SDK assembly requirement verified on the user's Windows setup. The updated workflow still needs a Windows compile and live callback test.
