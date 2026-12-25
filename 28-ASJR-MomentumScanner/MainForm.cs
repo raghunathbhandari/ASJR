@@ -11,14 +11,18 @@ internal sealed class MainForm : Form
     Ini config=null!;
     ScannerManager? scanner;
     readonly Enrichment enrichment=new();
-    readonly Dictionary<string,DataGridView> grids=new();
-    readonly Dictionary<string,Label> headings=new();
+    readonly DataGridView rawGrid=NewGrid(),dataGrid=NewGrid();
+    readonly Label rawHeading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=30,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    readonly Button rescanButton=new(){Text="Rescan now",Dock=DockStyle.Right,Width=116,Enabled=false};
     readonly StatusStrip footer=new(){Dock=DockStyle.Bottom,SizingGrip=false,ShowItemToolTips=true};
     readonly ToolStripStatusLabel status=new(){Spring=true,TextAlign=ContentAlignment.MiddleLeft};
     readonly ToolStripStatusLabel logsLink=new(){Text="View Logs",IsLink=true};
     readonly ToolStripMenuItem ibIndicator=new(){Alignment=ToolStripItemAlignment.Right,ToolTipText="Click to view IBKR connection logs"};
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     DateTimeOffset nextRender=DateTimeOffset.MinValue;
+    int renderedRevision=-1;
+    string rawSignature="";
     readonly MenuStrip menu=new(){ShowItemToolTips=true};
     public MainForm()
     {
@@ -26,12 +30,16 @@ internal sealed class MainForm : Form
         WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",9);
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
-        try{config=Ini.Load(ConfigPath);config.Validate();}catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));log.Write("ERROR","Saved settings invalid: "+ex.Message);}
+        try{
+            config=Ini.Load(ConfigPath);
+            if(config.UpgradeDiscovery()){var backup=ConfigPath+".legacy";if(!File.Exists(backup))File.Copy(ConfigPath,backup);config.Validate();config.Save(ConfigPath);log.Write("INFO","Added Discovery configuration; previous INI backed up.");}
+            config.Validate();
+        }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
         var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Exit",null,(_,_)=>Close());
         var connection=new ToolStripMenuItem("Connection");connection.DropDownItems.Add("Start / Check Connection",null,(_,_)=>Connect());connection.DropDownItems.Add("Disconnect",null,(_,_)=>Disconnect());
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V1\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient data.\nHistory uses completed RTH 5-minute bars.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V1\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
@@ -39,25 +47,33 @@ internal sealed class MainForm : Form
         ibIndicator.Click+=(_,_)=>ShowLogs();
         menu.Items.AddRange([file,connection,settings,logs,themes,help,ibIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
-        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(8),ColumnCount=1,RowCount=3};
-        foreach(var g in Ini.Groups){
-            body.RowStyles.Add(new RowStyle(SizeType.Percent,100f/3));
-            var panel=new System.Windows.Forms.Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
-            var label=new Label{Dock=DockStyle.Top,Height=28,Font=new Font(Font,FontStyle.Bold)};
-            headings[g]=label;
-            var grid=new DataGridView{Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false};
-            grid.RowTemplate.Height=24;
-            foreach(var column in new[]{("Ticker",74),("Gain %",70),("Price",70),("Today Δ $",75),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("Today Vol",87),("Avg Vol",87),("RVOL",65),("News /10",66),("Rev YoY %",78),("Data",105)}){
-                int ci=grid.Columns.Add(column.Item1,column.Item1);grid.Columns[ci].FillWeight=column.Item2;grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;
-            }
-            grid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && grid.Rows[ev.RowIndex].Cells[0].Value is string symbol && symbol.Length>0)Clipboard.SetText(symbol);};
-            grids[g]=grid;panel.Controls.Add(grid);panel.Controls.Add(label);body.Controls.Add(panel,0,Array.IndexOf(Ini.Groups,g));
-        }
+        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(8),ColumnCount=1,RowCount=2};
+        body.RowStyles.Add(new RowStyle(SizeType.Percent,38));body.RowStyles.Add(new RowStyle(SizeType.Percent,62));
+        var rawPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
+        var rawHeader=new Panel{Dock=DockStyle.Top,Height=36};
+        rawHeading.Font=new Font(Font,FontStyle.Bold);
+        rawHeader.Controls.Add(rawHeading);rawHeader.Controls.Add(rescanButton);
+        AddColumns(rawGrid,[("Rank",35),("Top Gainers",150),("Most Active",150)]);
+        rawGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex is 1 or 2 && rawGrid.Rows[ev.RowIndex].Cells[ev.ColumnIndex].Value is string symbol && symbol.Length>0)Clipboard.SetText(symbol);};
+        rawPanel.Controls.Add(rawGrid);rawPanel.Controls.Add(rawHeader);
+        var detailPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
+        detailHeading.Font=new Font(Font,FontStyle.Bold);
+        AddColumns(dataGrid,[("Ticker",76),("Source",100),("Gain %",65),("Price",72),("Today Δ $",75),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("Today Vol",82),("Avg Vol",82),("RVOL",62),("News /10",60),("Rev YoY %",70),("Data / Progress",145)]);
+        dataGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && dataGrid.Rows[ev.RowIndex].Cells[0].Value is string symbol && symbol.Length>0)Clipboard.SetText(symbol);};
+        detailPanel.Controls.Add(dataGrid);detailPanel.Controls.Add(detailHeading);
+        body.Controls.Add(rawPanel,0,0);body.Controls.Add(detailPanel,0,1);
+        rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         Controls.Add(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
-        timer.Tick+=(_,_)=>{scanner?.Pump();if(DateTimeOffset.UtcNow>=nextRender){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));} RefreshStatus();};
+        timer.Tick+=(_,_)=>{
+            scanner?.Pump();
+            if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
+            RefreshStatus();
+        };
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
         FormClosed+=(_,_)=>{timer.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
+    static DataGridView NewGrid()=>new(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=23}};
+    static void AddColumns(DataGridView grid,(string Name,int Weight)[] columns){foreach(var column in columns){int ci=grid.Columns.Add(column.Name,column.Name);grid.Columns[ci].FillWeight=column.Weight;grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;}}
     void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";}
     void ChangeTheme(string name)
     {
@@ -65,7 +81,7 @@ internal sealed class MainForm : Form
         try{config.Save(ConfigPath);log.Write("INFO","Theme changed to "+theme.Name);}catch(Exception ex){log.Write("ERROR","Theme save failed: "+ex.Message);}
         ApplyTheme();Render();
     }
-    void ApplyTheme(){theme.Apply(this);foreach(var label in headings.Values)label.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
+    void ApplyTheme(){theme.Apply(this);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     void RefreshStatus()
     {
@@ -75,6 +91,14 @@ internal sealed class MainForm : Form
         ibIndicator.ForeColor=state=="CONNECTED"?theme.Positive:(state is "CONNECTING" or "PORT OPEN" or "HANDSHAKE" or "DEGRADED" || display=="PORT OPEN / API FAILED")?theme.Warning:theme.Negative;
         ibIndicator.ToolTipText=$"{config.Get("Connection","Host")}:{config.Int("Connection","Port")} — click to view logs";
         status.Text=(scanner?.Status??"Disconnected — use Connection → Start / Check Connection")+(string.IsNullOrWhiteSpace(scanner?.LastError)?"":" | "+scanner!.LastError);
+        rescanButton.Enabled=scanner?.ApiConnected==true && !scanner.Cycling;
+        var cycle=scanner?.CycleProgress??"Disconnected";
+        var data=scanner?.DataProgress??"Waiting for connection";
+        string candle=data.Contains("No current-session candles found")?" • No current-session candles found":"";
+        rawHeading.Text=$"Scanner results  |  Gainers: {scanner?.ScanProgress("Gainers")??"Waiting"}  |  Most Active: {scanner?.ScanProgress("MostActive")??"Waiting"}  |  {cycle}"+candle;
+        detailHeading.Text="Ticker details  |  "+data;
+        rawHeading.ForeColor=state=="CONNECTED"?(scanner?.Cycling==true?theme.Warning:theme.Positive):theme.Accent;
+        detailHeading.ForeColor=data.Contains("No current-session")?theme.Warning:theme.Accent;
     }
     void Connect(){scanner?.Dispose();scanner=new(config,home,log);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
@@ -87,25 +111,32 @@ internal sealed class MainForm : Form
     static readonly string Signed="+0.00;-0.00;0.00";
     void Render()
     {
-        var now=DateTimeOffset.UtcNow;
-        try{enrichment.Reload(Path.GetFullPath(Path.Combine(home,config.Get("Enrichment","File","enrichment.json"))));}catch{ /* invalid file leaves enrichment empty */ }
-        foreach(var g in Ini.Groups){
-            var grid=grids[g];var rows=scanner?.Rows(g)??[];
-            string? selected=grid.CurrentRow?.Cells[0].Value as string;
-            headings[g].Text=config.Get(g,"Name",g)+"   •   "+rows.Length+"/"+config.Int("General","ResultsPerGroup",10)+(config.Bool(g,"Enabled")?"":"  (disabled)");
-            grid.Columns["RVOL"]!.Visible=config.Bool("Volume","ShowRelativeVolume",true);
-            grid.Rows.Clear();
-            foreach(var r in rows){
-                var e=enrichment.Find(r.Symbol);
-                var news=e?.NewsScore is >=0 and <=10 && !string.IsNullOrWhiteSpace(e.NewsSource) && Enrichment.Fresh(e.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)))?e.NewsScore:null;
-                var rev=e?.RevenueGrowth!=null && !string.IsNullOrWhiteSpace(e.RevenueSource) && Enrichment.Fresh(e.RevenueAt,now,TimeSpan.FromDays(config.Int("Enrichment","MaxRevenueAgeDays",180)))?e.RevenueGrowth:null;
-                int i=grid.Rows.Add(r.Symbol,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Change,Signed),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),Number(news,"0.0"),Number(rev,Signed),r.State);
-                var row=grid.Rows[i];
-                foreach(var col in new[]{1,3,4,5,6,7,12})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var v))row.Cells[col].Style.ForeColor=v>0?theme.Positive:v<0?theme.Negative:theme.Text;
-                if(news.HasValue)row.Cells[11].ToolTipText=e!.NewsSource+" | "+e.NewsAt?.ToString("u");
-                if(rev.HasValue)row.Cells[12].ToolTipText=e!.RevenueSource+" | "+e.RevenueAt?.ToString("u");
-                if(r.Symbol==selected)grid.CurrentCell=row.Cells[0];
-            }
+        renderedRevision=scanner?.Revision??-1;
+        var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
+        string signature=string.Join(",",gainers)+"|"+string.Join(",",active);
+        if(rawSignature!=signature){
+            rawSignature=signature;rawGrid.Rows.Clear();
+            for(int i=0;i<Math.Max(gainers.Length,active.Length);i++)rawGrid.Rows.Add(i+1,i<gainers.Length?gainers[i]:"",i<active.Length?active[i]:"");
         }
+        rawGrid.Columns[1].HeaderText="Top Gainers — "+config.DiscoveryCode("Gainers");
+        rawGrid.Columns[2].HeaderText="Most Active — "+config.DiscoveryCode("MostActive");
+        var now=DateTimeOffset.UtcNow;
+        try{enrichment.Reload(Path.GetFullPath(Path.Combine(home,config.Get("Enrichment","File","enrichment.json"))));}catch{}
+        string? selected=dataGrid.CurrentRow?.Cells[0].Value as string;
+        int scroll=dataGrid.FirstDisplayedScrollingRowIndex;
+        dataGrid.Columns["RVOL"]!.Visible=config.Bool("Volume","ShowRelativeVolume",true);
+        dataGrid.Rows.Clear();
+        foreach(var detail in scanner?.Details()??[]){
+            var r=detail.Data;var e=enrichment.Find(r.Symbol);
+            var news=e?.NewsScore is >=0 and <=10 && !string.IsNullOrWhiteSpace(e.NewsSource) && Enrichment.Fresh(e.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)))?e.NewsScore:null;
+            var rev=e?.RevenueGrowth!=null && !string.IsNullOrWhiteSpace(e.RevenueSource) && Enrichment.Fresh(e.RevenueAt,now,TimeSpan.FromDays(config.Int("Enrichment","MaxRevenueAgeDays",180)))?e.RevenueGrowth:null;
+            int i=dataGrid.Rows.Add(r.Symbol,detail.Source,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Change,Signed),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),Number(news,"0.0"),Number(rev,Signed),detail.Progress);
+            var row=dataGrid.Rows[i];
+            foreach(var col in new[]{2,4,5,6,7,8,13})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var v))row.Cells[col].Style.ForeColor=v>0?theme.Positive:v<0?theme.Negative:theme.Text;
+            if(news.HasValue)row.Cells[12].ToolTipText=e!.NewsSource+" | "+e.NewsAt?.ToString("u");
+            if(rev.HasValue)row.Cells[13].ToolTipText=e!.RevenueSource+" | "+e.RevenueAt?.ToString("u");
+            if(r.Symbol==selected)dataGrid.CurrentCell=row.Cells[0];
+        }
+        if(scroll>=0 && scroll<dataGrid.Rows.Count)dataGrid.FirstDisplayedScrollingRowIndex=scroll;
     }
 }
