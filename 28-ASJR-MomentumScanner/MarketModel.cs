@@ -50,6 +50,14 @@ internal static class MarketMath
         }
         return new(s.Symbol,Pct(price,prev),price,price-open,Pct(open,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,rvol,rank,state);
     }
+    // Score is a count of met checks, not a calibrated probability. Missing inputs remain unknown.
+    public sealed record Strength(int Met,int Known,bool Moving);
+    public static Strength MomentumStrength(Row r,double? news,double? revenue,Ini c)
+    {
+        var checks=new (double? Value,string Key)[]{(r.Gap,"MinGapPercent"),(r.M5,"Min5mPercent"),(r.M15,"Min15mPercent"),(r.M30,"Min30mPercent"),(r.Rvol,"MinRelativeVolume"),(news,"MinNewsScore"),(revenue,"MinRevenueGrowth")};
+        bool Pass((double? Value,string Key) x)=>x.Value.HasValue && (x.Key=="MinRevenueGrowth"?x.Value.Value>c.Num("Momentum",x.Key):x.Value.Value>=c.Num("Momentum",x.Key));
+        return new(checks.Count(Pass),checks.Count(x=>x.Value.HasValue),checks.Skip(1).Take(3).Any(Pass));
+    }
     public static IEnumerable<Row> Rank(IEnumerable<Row> input,string group,Ini c)
     {
         bool Above(double? x,double floor)=>floor<=0 || x is not null && x>=floor;
