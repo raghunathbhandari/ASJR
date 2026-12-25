@@ -29,7 +29,21 @@ internal sealed class Ini
     public double Num(string s,string k,double fallback=0) => double.TryParse(Get(s,k),NumberStyles.Float,CultureInfo.InvariantCulture,out var v) && double.IsFinite(v) ? v : fallback;
     public bool Bool(string s,string k,bool fallback=false) => bool.TryParse(Get(s,k),out var v) ? v : fallback;
     public string[] Codes(string s) => Get(s,"ScanCodes").Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+    // Legacy groups remain available to the V1 arithmetic tests; discovery uses two independent scans.
     public static readonly string[] Groups = ["GroupA","GroupB","GroupC"];
+    public static readonly string[] DiscoveryLists=["Gainers","MostActive"];
+    public string DiscoveryCode(string list)=>Get("Discovery",list+"ScanCode");
+    public bool UpgradeDiscovery()
+    {
+        if(Sections.ContainsKey("Discovery"))return false;
+        Sections["Discovery"]=new(StringComparer.OrdinalIgnoreCase){
+            ["GainersScanCode"]="TOP_PERC_GAIN",["MostActiveScanCode"]="MOST_ACTIVE",
+            ["Instrument"]=Get("GroupA","Instrument","STK"),["LocationCode"]=Get("GroupA","LocationCode","STK.US.MAJOR"),
+            ["ResultsPerScan"]=Math.Clamp(Int("General","ResultsPerGroup",10),1,50).ToString(CultureInfo.InvariantCulture),
+            ["Sort"]="ScannerRank",["AutoRescan"]="True",["RescanIntervalSeconds"]="60",["ScanTimeoutSeconds"]="30",["HistoryTimeoutSeconds"]="60"
+        };
+        return true;
+    }
     public override string ToString()
     {
         var b = new StringBuilder();
@@ -41,14 +55,11 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        int rows=Int("General","ResultsPerGroup"), candidates=Int("General","CandidatesPerGroup");
-        if(rows<1 || rows>50 || candidates<rows || candidates>50 || Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
-        if (Groups.Where(g=>Bool(g,"Enabled")).Sum(g=>Codes(g).Length)>10) throw new ArgumentException("IBKR permits up to 10 active scanner subscriptions.");
-        foreach(var g in Groups.Where(g=>Bool(g,"Enabled")))
-        {
-            if(Codes(g).Length==0 || Get(g,"Instrument").Length==0 || Get(g,"LocationCode").Length==0 || Get(g,"Sort") is not ("GapDesc" or "GapAsc" or "MomentumAbs" or "MomentumDesc" or "MomentumAsc" or "ScannerRank")) throw new ArgumentException("Invalid "+g+" scanner settings.");
-            if(Num(g,"MinGapPercent")<0 || Num(g,"MaxGapPercent")<0 || Num(g,"MinMomentumPercent")<0 || (Num(g,"MaxGapPercent")>0 && Num(g,"MaxGapPercent")<Num(g,"MinGapPercent"))) throw new ArgumentException("Use nonnegative threshold magnitudes.");
-        }
+        UpgradeDiscovery();
+        int rows=Int("Discovery","ResultsPerScan");
+        if(rows<1 || rows>50 || Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
+        if(DiscoveryLists.Any(g=>string.IsNullOrWhiteSpace(DiscoveryCode(g))) || Get("Discovery","Instrument").Length==0 || Get("Discovery","LocationCode").Length==0 || Get("Discovery","Sort") is not ("ScannerRank" or "GainDesc" or "MomentumAbs" or "VolumeDesc")) throw new ArgumentException("Invalid discovery settings.");
+        if(Int("Discovery","RescanIntervalSeconds",60)<10 || Int("Discovery","ScanTimeoutSeconds",30)<5 || Int("Discovery","HistoryTimeoutSeconds",60)<10)throw new ArgumentException("Invalid discovery timing (scan interval ≥10s, scan timeout ≥5s, history timeout ≥10s).");
         if(Int("Volume","AverageVolumeDays") is <1 or >60 || Num("Volume","HistoricalVolumeMultiplier")<=0 || Get("Volume","HistoryBarSize")!="5 mins") throw new ArgumentException("V1 requires 5-minute history, positive volume multiplier and 1–60 baseline days.");
         foreach(var k in new[]{"MinPrice","MaxPrice","MinVolume","MinMarketCap"}) if(Num("Filters",k)<0) throw new ArgumentException(k+" cannot be negative.");
         foreach(var k in new[]{"MinAverageVolume","MinTodayVolume","MinRelativeVolume"}) if(Num("Volume",k)<0) throw new ArgumentException(k+" cannot be negative.");
