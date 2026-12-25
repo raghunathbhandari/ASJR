@@ -160,31 +160,50 @@ internal sealed class MainForm : Form
         content.LinkClicked+=(_,ev)=>{if(Uri.TryCreate(ev.LinkText,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});};
         form.Controls.Add(content);theme.Apply(form);form.ShowDialog(this);
     }
-    sealed record DisplayEnrichment(string NewsText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label);
+    sealed record DisplayEnrichment(string NewsText,string RevenueText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label);
+    static string Outcome(string? state,DateTimeOffset? checkedAt,bool fresh,string empty,bool expiredValue=false)
+    {
+        if(state=="Fetching")return "Fetching";
+        if(state=="Failed")return "Failed";
+        if(state=="NotApplicable")return "Not Applicable";
+        if(checkedAt.HasValue)return fresh && !expiredValue?empty:"Stale";
+        return "N/A";
+    }
     DisplayEnrichment Display(string symbol,DateTimeOffset now)
     {
         var y=yahoo.Find(symbol);var e=enrichment.Find(symbol);
         bool freshNews=y?.Sentiment.HasValue==true && Enrichment.Fresh(y.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24))) && y.Label is "+" or "-" or "N";
         var legacy=e?.NewsScore is >=0 and <=10 && !string.IsNullOrWhiteSpace(e.NewsSource) && Enrichment.Fresh(e.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)))?e.NewsScore:null;
-        bool freshFund=y?.RevenueGrowth.HasValue==true && Enrichment.Fresh(y.FinancialChecked,now,TimeSpan.FromMinutes(config.Int("Enrichment","FinancialRefreshMinutes",1440)*2.0));
+        bool fundChecked=Enrichment.Fresh(y?.FinancialChecked,now,TimeSpan.FromMinutes(config.Int("Enrichment","FinancialRefreshMinutes",1440)*2.0));
+        bool freshFund=y?.RevenueGrowth.HasValue==true && fundChecked;
         if(freshFund && DateTimeOffset.TryParse(y!.RevenuePeriod,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var period))freshFund=Enrichment.Fresh(period,now,TimeSpan.FromDays(config.Int("Enrichment","MaxRevenueAgeDays",180)));
         var rev=freshFund?y!.RevenueGrowth:e?.RevenueGrowth!=null && !string.IsNullOrWhiteSpace(e.RevenueSource) && Enrichment.Fresh(e.RevenueAt,now,TimeSpan.FromDays(config.Int("Enrichment","MaxRevenueAgeDays",180)))?e.RevenueGrowth:null;
         bool freshEarn=y!=null && Enrichment.Fresh(y.EarningsChecked,now,TimeSpan.FromMinutes(config.Int("Enrichment","EarningsRefreshMinutes",60)*2.0));
         var parts=new List<string>();
         if(freshEarn && y!.EarningsAvg.HasValue)parts.Add("Est "+Number(y.EarningsAvg,"0.00"));
         if(freshEarn && DateTime.TryParse(y!.EarningsDate,CultureInfo.InvariantCulture,DateTimeStyles.None,out var date) && date.Date>=now.UtcDateTime.Date)parts.Add(date.ToString("dd MMM",CultureInfo.InvariantCulture));
+        if(freshEarn && y!.EpsActual.HasValue && !y.EpsSurprise.HasValue)parts.Add("Actual "+Number(y.EpsActual,"0.00"));
         if(freshEarn && y!.EpsSurprise.HasValue)parts.Add((y.EpsSurprise>0?"Beat ":y.EpsSurprise<0?"Miss ":"Meet ")+Number(y.EpsSurprise,Signed)+"%");
-        string newsText=freshNews?$"{Number(y!.Sentiment,"+0.000;-0.000;0.000")} ({y.Label})":legacy.HasValue?Number(legacy,"0.0")+"/10":"N/A";
-        string newsTip=freshNews?string.Join("\n",y!.Headlines?.Select(h=>$"{h.Published:u} | {h.Source} | {h.Title}")??[]):legacy.HasValue?$"{e!.NewsSource} | {e.NewsAt:u}":"No fresh headlines, or Yahoo not yet available.";
-        string revTip=freshFund?$"{y!.RevenueSource} | period {y.RevenuePeriod??"not confirmed"} | sector {y.Sector??"N/A"} {y.SectorETF??""} | net income {y.NetIncome}":rev.HasValue?$"{e!.RevenueSource} | {e.RevenueAt:u}":"No recent verified revenue data.";
-        string earnTip=freshEarn?$"Next EPS estimate {y!.EarningsAvg}; date {y.EarningsDate}; latest reported quarter {y.EpsQuarter}; actual {y.EpsActual}; estimate {y.EpsEstimate}; surprise {y.EpsSurprise:0.00}%":"Earnings data pending or stale.";
-        return new(newsText,parts.Count>0?string.Join(" | ",parts):"N/A",rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null);
+        bool newsChecked=Enrichment.Fresh(y?.NewsChecked,now,TimeSpan.FromMinutes(config.Int("Enrichment","NewsRefreshMinutes",5)*2.0));
+        string newsOutcome=Outcome(y?.NewsStatus,y?.NewsChecked,newsChecked,"No News",y?.Sentiment.HasValue==true);
+        string revOutcome=Outcome(y?.FinancialStatus,y?.FinancialChecked,fundChecked,"No Revenue",y?.RevenueGrowth.HasValue==true);
+        string earnOutcome=Outcome(y?.EarningsStatus,y?.EarningsChecked,freshEarn,"No Earnings");
+        string newsText=freshNews?$"{Number(y!.Sentiment,"+0.000;-0.000;0.000")} ({y.Label})":legacy.HasValue?Number(legacy,"0.0")+"/10":newsOutcome;
+        string newsTip=freshNews?string.Join("\n",y!.Headlines?.Select(h=>$"{h.Published:u} | {h.Source} | {h.Title}")??[]):legacy.HasValue?$"{e!.NewsSource} | {e.NewsAt:u}":$"{newsOutcome} | Last checked: {y?.NewsChecked:u} | {y?.Error}";
+        string revTip=freshFund?$"{y!.RevenueSource} | period {y.RevenuePeriod??"not confirmed"} | sector {y.Sector??"N/A"} {y.SectorETF??""} | net income {y.NetIncome}":rev.HasValue?$"{e!.RevenueSource} | {e.RevenueAt:u}":$"{revOutcome} | Last checked: {y?.FinancialChecked:u} | {y?.Error}";
+        string earnTip=freshEarn?$"Next EPS estimate {y!.EarningsAvg}; date {y.EarningsDate}; latest reported quarter {y.EpsQuarter}; actual {y.EpsActual}; estimate {y.EpsEstimate}; surprise {y.EpsSurprise:0.00}%":$"{earnOutcome} | Last checked: {y?.EarningsChecked:u} | {y?.Error}";
+        return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null);
     }
     void StyleYahoo(DataGridViewRow row,DisplayEnrichment y)
     {
         row.Cells[1].ToolTipText=y.NewsTip;row.Cells[2].ToolTipText=y.RevenueTip;row.Cells[3].ToolTipText=y.EarningsTip;
         row.Cells[1].Style.ForeColor=y.Label=="+"?theme.Positive:y.Label=="-"?theme.Negative:theme.Text;
         if(y.Revenue.HasValue)row.Cells[2].Style.ForeColor=y.Revenue>0?theme.Positive:y.Revenue<0?theme.Negative:theme.Text;
+        for(int i=1;i<=3;i++){
+            string? value=Convert.ToString(row.Cells[i].Value);
+            if(value=="Failed")row.Cells[i].Style.ForeColor=theme.Negative;
+            else if(value is "Fetching" or "Stale")row.Cells[i].Style.ForeColor=theme.Warning;
+        }
     }
     void Render()
     {
@@ -216,7 +235,7 @@ internal sealed class MainForm : Form
             var r=detail.Data;var y=Display(r.Symbol,now);
             var strength=MarketMath.MomentumStrength(r,y.LegacyNews,y.Revenue,config,y.Positive);
             if(detail.Fresh && r.Price.HasValue && strength.Moving)candidates.Add((detail,strength,y));
-            int i=dataGrid.Rows.Add(r.Symbol,y.NewsText,Number(y.Revenue,Signed),y.EarningsText,detail.Source,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Change,Signed),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),detail.Progress);
+            int i=dataGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,detail.Source,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Change,Signed),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),detail.Progress);
             var row=dataGrid.Rows[i];StyleYahoo(row,y);
             foreach(var col in new[]{5,7,8,9,10,11})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var v))row.Cells[col].Style.ForeColor=v>0?theme.Positive:v<0?theme.Negative:theme.Text;
             if(r.Symbol==selected)dataGrid.CurrentCell=row.Cells[0];
@@ -226,7 +245,7 @@ internal sealed class MainForm : Form
         momentumGrid.Rows.Clear();
         var top=candidates.OrderByDescending(x=>x.Strength.Met).ThenByDescending(x=>x.Detail.Data.M15??double.MinValue).ThenByDescending(x=>x.Detail.Data.Rvol??double.MinValue).Take(config.Int("Momentum","TopCount",10)).ToArray();
         foreach(var item in top){
-            var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,Number(y.Revenue,Signed),y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
+            var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
         }
         momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Ranked by strength, then 15m change");
