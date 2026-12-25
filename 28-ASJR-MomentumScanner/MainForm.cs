@@ -51,13 +51,15 @@ internal sealed class MainForm : Form
         var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Exit",null,(_,_)=>Close());
         var connection=new ToolStripMenuItem("Connection");connection.DropDownItems.Add("Start / Check Connection",null,(_,_)=>Connect());connection.DropDownItems.Add("Disconnect",null,(_,_)=>Disconnect());
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
+        var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
+        var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
         var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V1\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
-        menu.Items.AddRange([file,connection,settings,logs,themes,help,ibIndicator]);MainMenuStrip=menu;
+        menu.Items.AddRange([file,connection,settings,logs,themes,heatmap,sectors,help,ibIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
@@ -68,19 +70,19 @@ internal sealed class MainForm : Form
         AddColumns(rawGrid,[("Rank",35),("Top Gainers",150),("Most Active",150)]);
         rawGrid.Columns[0].AutoSizeMode=DataGridViewAutoSizeColumnMode.None;rawGrid.Columns[0].MinimumWidth=70;rawGrid.Columns[0].Width=78;
         rawGrid.Columns[0].DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleCenter;
-        rawGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex is 1 or 2 && rawGrid.Rows[ev.RowIndex].Cells[ev.ColumnIndex].Value is string symbol && symbol.Length>0)Clipboard.SetText(symbol);};
+        rawGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex is 1 or 2 && rawGrid.Rows[ev.RowIndex].Cells[ev.ColumnIndex].Value is string symbol && symbol.Length>0)OpenChart(symbol);};
         rawPanel.Controls.Add(rawGrid);rawPanel.Controls.Add(rawHeader);
         var detailPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
         detailHeading.Font=new Font(Font,FontStyle.Bold);
         AddColumns(dataGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Gain %",65),("Price",72),("Today Δ $",75),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("Today Vol",82),("Avg Vol",82),("RVOL",62),("Data / Progress",145)]);
-        dataGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex==1)ShowNews(dataGrid,ev.RowIndex);else if(ev.RowIndex>=0)CopyTicker(dataGrid,false);};
+        dataGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(dataGrid,ev);
         detailPanel.Controls.Add(dataGrid);detailPanel.Controls.Add(detailHeading);
         var momentumPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
         momentumHeading.Font=new Font(Font,FontStyle.Bold);
         AddColumns(momentumGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Score",64),("Known",60),("Gain %",65),("Price",72),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("RVOL",62),("Data",130)]);
         momentumPanel.Controls.Add(momentumGrid);momentumPanel.Controls.Add(momentumHeading);
         AddCopyMenu(rawGrid,true);AddCopyMenu(dataGrid,false);AddCopyMenu(momentumGrid,false);
-        momentumGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex==1)ShowNews(momentumGrid,ev.RowIndex);else if(ev.RowIndex>=0)CopyTicker(momentumGrid,false);};
+        momentumGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(momentumGrid,ev);
         body.Controls.Add(rawPanel,0,0);body.Controls.Add(detailPanel,0,1);body.Controls.Add(momentumPanel,0,2);
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         Controls.Add(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
@@ -92,19 +94,47 @@ internal sealed class MainForm : Form
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
         FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
-    static void CopyTicker(DataGridView grid,bool raw)
+    static string? SelectedTicker(DataGridView grid,bool raw)
     {
-        if(grid.CurrentRow==null)return;
+        if(grid.CurrentRow==null)return null;
         int col=raw?(grid.CurrentCell?.ColumnIndex??1):0;
         if(raw && col==0)col=string.IsNullOrWhiteSpace(Convert.ToString(grid.CurrentRow.Cells[1].Value))?2:1;
         var ticker=Convert.ToString(grid.CurrentRow.Cells[col].Value);
-        if(!string.IsNullOrWhiteSpace(ticker))Clipboard.SetText(ticker);
+        return string.IsNullOrWhiteSpace(ticker)?null:ticker;
     }
-    static void AddCopyMenu(DataGridView grid,bool raw)
+    static void CopyTicker(DataGridView grid,bool raw){var ticker=SelectedTicker(grid,raw);if(ticker!=null)Clipboard.SetText(ticker);}
+    void OpenWeb(string url,string description)
+    {
+        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});log.Write("INFO","Opened browser: "+description);}
+        catch(Exception ex){log.Write("WARN","Browser link failed: "+ex.Message);MessageBox.Show(this,ex.Message,"Open link failed");}
+    }
+    void OpenChart(string symbol){var full=scanner?.ChartSymbol(symbol)??symbol.Trim().Replace(' ','.');OpenWeb("https://www.tradingview.com/chart/?symbol="+Uri.EscapeDataString(full),"TradingView chart "+full);}
+    static string YahooSymbol(string symbol)=>Uri.EscapeDataString(symbol.Trim().Replace(' ','-').Replace('.','-'));
+    void OpenYahooNews(string symbol)=>OpenWeb("https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/news/","Yahoo news "+symbol);
+    void OpenYahooFinancials(string symbol)=>OpenWeb("https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/financials/","Yahoo financials "+symbol);
+    void OpenDataLink(DataGridView grid,DataGridViewCellEventArgs ev)
+    {
+        if(ev.RowIndex<0 || ev.ColumnIndex<0)return;
+        string? symbol=Convert.ToString(grid.Rows[ev.RowIndex].Cells[0].Value);
+        if(string.IsNullOrWhiteSpace(symbol))return;
+        if(ev.ColumnIndex==0)OpenChart(symbol);
+        else if(ev.ColumnIndex is 1 or 2 or 3)OpenYahooNews(symbol);
+        else CopyTicker(grid,false);
+    }
+    void AddCopyMenu(DataGridView grid,bool raw)
     {
         var menu=new ContextMenuStrip();
         void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).Select(c=>Convert.ToString(c.Value)??"")));}
         menu.Items.Add("Copy ticker",null,(_,_)=>CopyTicker(grid,raw));menu.Items.Add("Copy row",null,(_,_)=>CopyRow());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Open TradingView chart",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenChart(ticker);});
+        menu.Items.Add("Open Yahoo news",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooNews(ticker);});
+        menu.Items.Add("Open Yahoo financials",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooFinancials(ticker);});
+        if(!raw)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
+        if(raw){grid.Columns[1].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";grid.Columns[2].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";}
+        else{grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView";for(int i=1;i<=3;i++)grid.Columns[i].HeaderCell.ToolTipText="Double-click to open Yahoo Finance news";}
+        grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
+        grid.CellMouseLeave+=(_,_)=>grid.Cursor=Cursors.Default;
         grid.ContextMenuStrip=menu;
         grid.CellMouseDown+=(_,e)=>{if(e.Button==MouseButtons.Right && e.RowIndex>=0 && e.ColumnIndex>=0)grid.CurrentCell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];};
         grid.KeyDown+=(_,e)=>{if(e.Control && e.KeyCode==Keys.C){if(e.Shift)CopyTicker(grid,raw);else CopyRow();e.Handled=true;e.SuppressKeyPress=true;}};
