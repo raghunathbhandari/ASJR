@@ -18,9 +18,11 @@ internal sealed class MainForm : Form
     string WatchlistPath=>Path.Combine(home,"last-watchlist.txt");
     readonly DataGridView rawGrid=NewGrid(),dataGrid=NewGrid(),momentumGrid=NewGrid();
     readonly Label rawHeading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=30,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Label momentumHeading=new(){Dock=DockStyle.Top,Height=30,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Button rescanButton=new(){Text="Rescan now",Dock=DockStyle.Right,Width=116,Enabled=false};
+    readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    readonly Label momentumHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+    readonly Button rescanButton=new(){Text="Rescan now",Dock=DockStyle.Top,Height=36,Enabled=false};
+    readonly Panel rawHeader=new(){Dock=DockStyle.Top,Height=86};
+    readonly ToolTip headerHints=new(){AutoPopDelay=15000,InitialDelay=500,ReshowDelay=100};
     readonly StatusStrip footer=new(){Dock=DockStyle.Bottom,SizingGrip=false,ShowItemToolTips=true};
     readonly ToolStripStatusLabel status=new(){Spring=true,TextAlign=ContentAlignment.MiddleLeft};
     readonly ToolStripStatusLabel logsLink=new(){Text="View Logs",IsLink=true};
@@ -33,7 +35,7 @@ internal sealed class MainForm : Form
     public MainForm()
     {
         Text="ASJR Trading — Momentum Scanner V1";Width=1450;Height=980;MinimumSize=new Size(900,640);
-        WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",9);
+        WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
@@ -57,21 +59,23 @@ internal sealed class MainForm : Form
         ibIndicator.Click+=(_,_)=>ShowLogs();
         menu.Items.AddRange([file,connection,settings,logs,themes,help,ibIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
-        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(8),ColumnCount=1,RowCount=3};
+        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
-        var rawPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
-        var rawHeader=new Panel{Dock=DockStyle.Top,Height=72};
-        rawHeading.Font=new Font(Font,FontStyle.Bold);rawHeading.AutoEllipsis=false;
-        rawHeader.Controls.Add(rawHeading);rawHeader.Controls.Add(rescanButton);
+        var rawPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
+        rawHeading.Font=new Font(Font,FontStyle.Bold);rawHeading.AutoEllipsis=true;
+        var actionPanel=new Panel{Dock=DockStyle.Right,Width=144,Padding=new Padding(8,8,0,0)};
+        actionPanel.Controls.Add(rescanButton);rawHeader.Controls.Add(rawHeading);rawHeader.Controls.Add(actionPanel);
         AddColumns(rawGrid,[("Rank",35),("Top Gainers",150),("Most Active",150)]);
+        rawGrid.Columns[0].AutoSizeMode=DataGridViewAutoSizeColumnMode.None;rawGrid.Columns[0].MinimumWidth=70;rawGrid.Columns[0].Width=78;
+        rawGrid.Columns[0].DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleCenter;
         rawGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex is 1 or 2 && rawGrid.Rows[ev.RowIndex].Cells[ev.ColumnIndex].Value is string symbol && symbol.Length>0)Clipboard.SetText(symbol);};
         rawPanel.Controls.Add(rawGrid);rawPanel.Controls.Add(rawHeader);
-        var detailPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
+        var detailPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
         detailHeading.Font=new Font(Font,FontStyle.Bold);
         AddColumns(dataGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Gain %",65),("Price",72),("Today Δ $",75),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("Today Vol",82),("Avg Vol",82),("RVOL",62),("Data / Progress",145)]);
         dataGrid.CellDoubleClick+=(_,ev)=>{if(ev.RowIndex>=0 && ev.ColumnIndex==1)ShowNews(dataGrid,ev.RowIndex);else if(ev.RowIndex>=0)CopyTicker(dataGrid,false);};
         detailPanel.Controls.Add(dataGrid);detailPanel.Controls.Add(detailHeading);
-        var momentumPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(5)};
+        var momentumPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
         momentumHeading.Font=new Font(Font,FontStyle.Bold);
         AddColumns(momentumGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Score",64),("Known",60),("Gain %",65),("Price",72),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("RVOL",62),("Data",130)]);
         momentumPanel.Controls.Add(momentumGrid);momentumPanel.Controls.Add(momentumHeading);
@@ -86,7 +90,7 @@ internal sealed class MainForm : Form
             RefreshStatus();
         };
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
-        FormClosed+=(_,_)=>{timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
+        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static void CopyTicker(DataGridView grid,bool raw)
     {
@@ -105,16 +109,26 @@ internal sealed class MainForm : Form
         grid.CellMouseDown+=(_,e)=>{if(e.Button==MouseButtons.Right && e.RowIndex>=0 && e.ColumnIndex>=0)grid.CurrentCell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];};
         grid.KeyDown+=(_,e)=>{if(e.Control && e.KeyCode==Keys.C){if(e.Shift)CopyTicker(grid,raw);else CopyRow();e.Handled=true;e.SuppressKeyPress=true;}};
     }
-    static DataGridView NewGrid()=>new(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=23}};
-    static void AddColumns(DataGridView grid,(string Name,int Weight)[] columns){foreach(var column in columns){int ci=grid.Columns.Add(column.Name,column.Name);grid.Columns[ci].FillWeight=column.Weight;grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;}}
-    void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";}
+    static DataGridView NewGrid()=>new(){Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,EnableHeadersVisualStyles=false,RowTemplate={Height=28},ColumnHeadersHeightSizeMode=DataGridViewColumnHeadersHeightSizeMode.DisableResizing,ColumnHeadersHeight=34,CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None};
+    static void AddColumns(DataGridView grid,(string Name,int Weight)[] columns){foreach(var column in columns){int ci=grid.Columns.Add(column.Name,column.Name);grid.Columns[ci].FillWeight=column.Weight;grid.Columns[ci].MinimumWidth=Math.Clamp(column.Weight,68,190);grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;}}
+    void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";if(!section.ContainsKey("FontSize"))section["FontSize"]="10";}
     void ChangeTheme(string name)
     {
         EnsureThemeSetting();config.Sections["UI"]["Theme"]=name;theme=ScannerTheme.Get(name);
         try{config.Save(ConfigPath);log.Write("INFO","Theme changed to "+theme.Name);}catch(Exception ex){log.Write("ERROR","Theme save failed: "+ex.Message);}
         ApplyTheme();Render();
     }
-    void ApplyTheme(){theme.Apply(this);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
+    void ApplyTypography()
+    {
+        float size=(float)Math.Clamp(config.Num("UI","FontSize",10),9,13);
+        if(Math.Abs(Font.SizeInPoints-size)>.01f)Font=new Font("Segoe UI",size);
+        menu.Font=Font;footer.Font=Font;menu.Padding=new Padding(8,4,8,4);footer.Padding=new Padding(10,3,10,3);
+        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid})grid.Font=Font;
+        foreach(var h in new[]{rawHeading,detailHeading,momentumHeading})if(Math.Abs(h.Font.SizeInPoints-size)>.01f||!h.Font.Bold)h.Font=new Font(Font,FontStyle.Bold);
+        rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
+        detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
+    }
+    void ApplyTheme(){ApplyTypography();theme.Apply(this);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     string Applied(string list,string name)
     {
@@ -138,6 +152,8 @@ internal sealed class MainForm : Form
         string candle=data.Contains("No current-session candles found")?" • No current-session candles found":"";
         rawHeading.Text=$"Scanner results  |  Gainers: {scanner?.ScanProgress("Gainers")??"Waiting"}  |  Most Active: {scanner?.ScanProgress("MostActive")??"Waiting"}  |  {cycle}"+candle+"\n"+Applied("Gainers","Gainers")+"\n"+Applied("MostActive","Most Active");
         detailHeading.Text="Ticker details  |  "+yahoo.Status+"  |  "+data;
+        if(headerHints.GetToolTip(rawHeading)!=rawHeading.Text)headerHints.SetToolTip(rawHeading,rawHeading.Text);
+        if(headerHints.GetToolTip(detailHeading)!=detailHeading.Text)headerHints.SetToolTip(detailHeading,detailHeading.Text);
         rawHeading.ForeColor=state=="CONNECTED"?(scanner?.Cycling==true?theme.Warning:theme.Positive):theme.Accent;
         detailHeading.ForeColor=data.Contains("No current-session")?theme.Warning:theme.Accent;
     }
@@ -155,7 +171,7 @@ internal sealed class MainForm : Form
         var ticker=Convert.ToString(grid.Rows[index].Cells[0].Value)??"";
         var result=yahoo.Find(ticker);
         using var form=new Form{Text=ticker+" — Yahoo Finance news",Width=850,Height=550,StartPosition=FormStartPosition.CenterParent};
-        var content=new RichTextBox{Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=true,Font=new Font("Segoe UI",10)};
+        var content=new RichTextBox{Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=true,Font=new Font("Segoe UI",10.5f)};
         content.Text=result?.Headlines is {Length:>0}?string.Join("\n\n",result.Headlines.Select(h=>$"{h.Published:u} | {h.Source} | score {h.Sentiment:0.000}\n{h.Title}\n{h.Url}")):"No recent Yahoo headlines available.";
         content.LinkClicked+=(_,ev)=>{if(Uri.TryCreate(ev.LinkText,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});};
         form.Controls.Add(content);theme.Apply(form);form.ShowDialog(this);
