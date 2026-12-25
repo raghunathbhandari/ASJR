@@ -7,12 +7,12 @@ internal sealed class SetupForm : Form
     {
         Text="ASJR Setup"; Width=670; Height=570; StartPosition=FormStartPosition.CenterParent;
         var tabs=new TabControl {Dock=DockStyle.Fill};
-        foreach(var section in config.Sections)
+        foreach(var section in config.Sections.Where(s=>!Ini.Groups.Contains(s.Key)))
         {
             var page=new TabPage(section.Key);
             var grid=new DataGridView {Dock=DockStyle.Fill,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,AllowUserToAddRows=true,AllowUserToDeleteRows=true,RowHeadersVisible=false};
             grid.Columns.Add("Key","Setting"); grid.Columns.Add("Value","Value");
-            foreach(var pair in section.Value) grid.Rows.Add(pair.Key,pair.Value);
+            foreach(var pair in section.Value.Where(p=>section.Key!="General" || p.Key is not ("ResultsPerGroup" or "CandidatesPerGroup"))) grid.Rows.Add(pair.Key,pair.Value);
             grids.Add(section.Key,grid); page.Controls.Add(grid);tabs.TabPages.Add(page);
         }
         var save=new Button{Text="Save && apply",AutoSize=true}; var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
