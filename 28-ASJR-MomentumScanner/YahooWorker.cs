@@ -8,7 +8,7 @@ internal sealed record YahooHeadline(string? Title,string? Url,string? Source,Da
 internal sealed record YahooResult(string Symbol,double? Sentiment,string? Label,DateTimeOffset? NewsAt,DateTimeOffset? NewsChecked,YahooHeadline[]? Headlines,
     double? RevenueGrowth,string? RevenuePeriod,string? RevenueSource,DateTimeOffset? FinancialChecked,
     double? EarningsAvg,string? EarningsDate,double? EpsActual,double? EpsEstimate,double? EpsSurprise,string? EpsQuarter,
-    DateTimeOffset? EarningsChecked,string? Sector,string? SectorETF,double? NetIncome,string? Error);
+    DateTimeOffset? EarningsChecked,string? Sector,string? SectorETF,double? NetIncome,string? Error,string? NewsStatus,string? FinancialStatus,string? EarningsStatus,string? QuoteType);
 
 internal sealed class YahooWorker : IDisposable
 {
@@ -103,7 +103,10 @@ internal sealed class YahooWorker : IDisposable
             }
         }catch(OperationCanceledException){lastFailed=true;if(!token.IsCancellationRequested)messages.Enqueue(("WARN",$"Yahoo timed out; {count}/{symbols.Length} received."));}
         catch(Exception ex){lastFailed=true;messages.Enqueue(("WARN","Yahoo unavailable — install yfinance or check PythonExecutable: "+ex.Message));}
-        finally{Interlocked.Increment(ref revision);}
+        finally{
+            if(lastFailed)foreach(var symbol in symbols)if(results.TryGetValue(symbol,out var data))results[symbol]=data with {NewsStatus=data.NewsStatus=="Fetching"?"Failed":data.NewsStatus,FinancialStatus=data.FinancialStatus=="Fetching"?"Failed":data.FinancialStatus,EarningsStatus=data.EarningsStatus=="Fetching"?"Failed":data.EarningsStatus};
+            Interlocked.Increment(ref revision);
+        }
     }
     public void Dispose()
     {
