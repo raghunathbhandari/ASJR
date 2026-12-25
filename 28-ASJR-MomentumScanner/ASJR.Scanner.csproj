@@ -11,5 +11,7 @@
   <ItemGroup>
     <PackageReference Include="Google.Protobuf" Version="3.30.0" />
     <None Update="ASJR.ini" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="yahoo_enrichment.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="sentiment-config.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
