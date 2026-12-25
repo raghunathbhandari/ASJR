@@ -2,7 +2,7 @@ using System.Globalization;
 namespace ASJR.Scanner;
 internal sealed class ScannerManager : IDisposable
 {
-    readonly Ini config;readonly string path;readonly IBConnection ib;readonly AppLog log;
+    readonly Ini config;readonly string path;readonly IBConnection ib;readonly AppLog log;readonly ScanHistory history;
     readonly DateTimeOffset connectStarted=DateTimeOffset.UtcNow;
     public string ConnectionState{get;private set;}="CONNECTING";
     public bool ApiConnected=>ConnectionState=="CONNECTED";
@@ -25,16 +25,26 @@ internal sealed class ScannerManager : IDisposable
     DateTimeOffset? nextCycle;
     TimeSpan? lastCycleDuration;
     public bool Cycling{get;private set;}
+    public Guid CycleId{get;private set;}
+    public Guid CompletedCycleId{get;private set;}
+    public DateTimeOffset CycleStartedAt=>cycleStart;
+    public DateTimeOffset? CompletedCycleAt{get;private set;}
     public int Revision{get;private set;}
     public string Status{get;private set;}="Connecting to IB Gateway…";
     public string LastError{get;private set;}="";
-    public ScannerManager(Ini c,string basePath,AppLog log){config=c;path=basePath;this.log=log;Status="Checking IBKR port…";log.Write("INFO",$"Start connection to {c.Get("Connection","Host")}:{c.Int("Connection","Port")} | client ID {c.Int("Connection","ClientId")}");ib=new(c,basePath);}
+    public ScannerManager(Ini c,string basePath,AppLog log,ScanHistory history){config=c;path=basePath;this.log=log;this.history=history;Status="Checking IBKR port…";log.Write("INFO",$"Start connection to {c.Get("Connection","Host")}:{c.Int("Connection","Port")} | client ID {c.Int("Connection","ClientId")}");ib=new(c,basePath);}
+    void Archive(string kind,object data){
+        try{history.Write(kind,data,DateTimeOffset.UtcNow);}
+        catch(Exception ex){log.Write("ERROR","Scan history write failed: "+ex.Message);}
+    }
     void Report(string message){if(LastError!=message)log.Write("ERROR",message);LastError=message;}
     void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Cycling=false;Report(message);ib.Dispose();stocks.Clear();members=[];results.Clear();Revision++;}
     public bool Rescan()
     {
         if(!ApiConnected || Cycling)return false;
-        Cycling=true;cycleStart=DateTimeOffset.UtcNow;nextCycle=null;LastError="";
+        Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;nextCycle=null;LastError="";
+        Archive("ScanStarted",new{CycleId,StartedAt=cycleStart,MarketDataType=config.Int("Connection","MarketDataType",1),
+            Settings=config.Sections.Where(s=>s.Key is "Gainers" or "MostActive" or "Discovery" or "Momentum" or "Volume").ToDictionary(s=>s.Key,s=>s.Value)});
         foreach(var stock in stocks.Values.Where(x=>historyErrors.ContainsKey(x.ConId)).ToArray()){
             historyIds.Remove(stock.HistoryId);historyStarted.Remove(stock.HistoryId);stock.HistoryId=0;stock.HistoryReady=false;
         }
@@ -54,6 +64,8 @@ internal sealed class ScannerManager : IDisposable
         results[list]=accept?raw.OrderBy(x=>x.Rank).GroupBy(x=>x.ConId).Select(x=>x.First()).ToList():new();
         scanStatus[list]=failure??$"Complete: {results[list].Count} returned";
         log.Write(failure==null?"INFO":"WARN",$"{list} • {scanStatus[list]}");
+        Archive("RawScannerResult",new{CycleId,List=list,ScanCode=config.DiscoveryCode(list),RequestId=id,Status=scanStatus[list],
+            Candidates=results[list].Select((x,i)=>new{Rank=i+1,BrokerRank=x.Rank,x.ConId,x.Symbol}).ToArray()});
         Reconcile();Revision++;
     }
     public void Pump()
@@ -88,7 +100,7 @@ internal sealed class ScannerManager : IDisposable
             }
             if(Cycling && scans.Count==0 && stocks.Values.All(x=>x.HistoryReady||historyErrors.ContainsKey(x.ConId))){
                 Cycling=false;nextCycle=now.AddSeconds(config.Int("Discovery","RescanIntervalSeconds",60));
-                lastCycleDuration=now-cycleStart;
+                lastCycleDuration=now-cycleStart;CompletedCycleId=CycleId;CompletedCycleAt=now;
                 Status=$"Discovery cycle complete in {lastCycleDuration.Value.TotalSeconds:0.0}s";log.Write("INFO",Status);Revision++;
             }
             if(!Cycling && nextCycle.HasValue && now>=nextCycle.Value && config.Bool("Discovery","AutoRescan",true))Rescan();
