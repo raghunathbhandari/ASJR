@@ -1,0 +1,81 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Runtime.Loader;
+namespace ASJR.Scanner;
+// SDK is supplied locally from IBKR; reflection keeps the UI build independent of proprietary DLLs.
+public class CallbackProxy : DispatchProxy
+{
+    public Action<string,object?[]>? Handler;
+    protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)
+    {
+        if(targetMethod!=null)Handler?.Invoke(targetMethod.Name,args??[]);
+        return targetMethod?.ReturnType is {IsValueType:true} t && t!=typeof(void)?Activator.CreateInstance(t):null;
+    }
+}
+internal sealed class IBConnection : IDisposable
+{
+    readonly ConcurrentQueue<(string Name,object?[] Args)> events=new();
+    readonly CancellationTokenSource stop=new();
+    Assembly? sdk; dynamic? client, signal, reader;
+    volatile bool disposed;
+    public bool Ready {get;private set;}
+    public bool TryRead(out (string Name,object?[] Args) message)=>events.TryDequeue(out message);
+    public IBConnection(Ini c,string basePath)
+    {
+        _=Task.Run(()=>{
+            try {
+                string dll=Path.GetFullPath(Path.Combine(basePath,c.Get("Connection","SdkPath")));
+                if(!File.Exists(dll))throw new FileNotFoundException("Set SDK path to your official IBKR C# API DLL.",dll);
+                string directory=Path.GetDirectoryName(dll)!;
+                AssemblyLoadContext.Default.Resolving+=(context,name)=>{
+                    var dependency=Path.Combine(directory,name.Name+".dll");
+                    return File.Exists(dependency)?context.LoadFromAssemblyPath(dependency):null;
+                };
+                sdk=AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
+                var proxy=DispatchProxy.Create(Type("EWrapper"),typeof(CallbackProxy));
+                ((CallbackProxy)proxy).Handler=(name,args)=>events.Enqueue((name,args));
+                signal=Activator.CreateInstance(Type("EReaderMonitorSignal"))!;
+                client=Activator.CreateInstance(Type("EClientSocket"),proxy,(object)signal)!;
+                if(disposed)return;
+                client.eConnect(c.Get("Connection","Host"),c.Int("Connection","Port"),c.Int("Connection","ClientId"));
+                if(disposed){client.eDisconnect();return;}
+                if(!client.IsConnected())throw new InvalidOperationException("Gateway connection failed.");
+                reader=Activator.CreateInstance(Type("EReader"),(object)client,(object)signal)!;
+                reader.Start();
+                while(!stop.IsCancellationRequested && client.IsConnected()) {
+                    signal.waitForSignal();
+                    if(!stop.IsCancellationRequested)reader.processMsgs();
+                }
+                events.Enqueue(("connectionClosed",[]));
+            } catch(Exception ex){events.Enqueue(("localError",[ex.GetBaseException().Message]));}
+        });
+    }
+    Type Type(string name)=>sdk!.GetType("IBApi."+name,true)!;
+    object Tags(IEnumerable<KeyValuePair<string,string>>? filters=null)
+    {
+        var list=(System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(Type("TagValue")))!;
+        if(filters!=null)foreach(var p in filters)list.Add(Activator.CreateInstance(Type("TagValue"),p.Key,p.Value));
+        return list;
+    }
+    public void MarkReady(int dataType){Ready=true;client!.reqMarketDataType(dataType);client.reqScannerParameters();}
+    public void Scan(int id,string group,string code,Ini c)
+    {
+        dynamic sub=Activator.CreateInstance(Type("ScannerSubscription"))!;
+        sub.Instrument=c.Get(group,"Instrument");sub.LocationCode=c.Get(group,"LocationCode");sub.ScanCode=code;
+        sub.NumberOfRows=c.Int("General","CandidatesPerGroup",15);
+        if(c.Num("Filters","MinPrice")>0)sub.AbovePrice=c.Num("Filters","MinPrice");
+        if(c.Num("Filters","MaxPrice")>0)sub.BelowPrice=c.Num("Filters","MaxPrice");
+        if(c.Num("Filters","MinVolume")>0)sub.AboveVolume=(int)c.Num("Filters","MinVolume");
+        var filters=c.Sections[group].Where(p=>p.Key.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)).Select(p=>new KeyValuePair<string,string>(p.Key[7..],p.Value)).ToList();
+        if(c.Num("Filters","MinMarketCap")>0)filters.Add(new("usdMarketCapAbove",c.Get("Filters","MinMarketCap")));
+        client!.reqScannerSubscription(id,sub,(dynamic)Tags(),(dynamic)Tags(filters));
+    }
+    public void Quote(int id,object contract)=>client!.reqMktData(id,(dynamic)contract,"",false,false,(dynamic)Tags());
+    public void History(int id,object contract,Ini c)=>client!.reqHistoricalData(id,(dynamic)contract,"",c.Get("Volume","HistoryDuration"),c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
+    public void CancelStock(Stock s){if(!Ready)return; if(s.QuoteId>0)client!.cancelMktData(s.QuoteId);if(s.HistoryId>0)client!.cancelHistoricalData(s.HistoryId);}
+    public void Dispose()
+    {
+        disposed=true;Ready=false;stop.Cancel();
+        try{client?.eDisconnect();signal?.issueSignal();}catch{}
+    }
+}
