@@ -1,0 +1,39 @@
+namespace ASJR.Scanner;
+internal sealed class AppLog
+{
+    readonly Queue<string> recent=new();
+    readonly string directory;
+    static readonly TimeZoneInfo London=TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time");
+    public AppLog(string home){directory=Path.Combine(home,"Logs");Directory.CreateDirectory(directory);}
+    public string DirectoryPath=>directory;
+    public string CurrentFile=>Path.Combine(directory,TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,London).ToString("yyyy-MM-dd")+".log");
+    public int Revision{get;private set;}
+    public void Write(string level,string message)
+    {
+        var now=TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,London);
+        var line=$"{now:yyyy-MM-dd HH:mm:ss zzz} [{level}] {message.Replace("\r"," ").Replace("\n"," ")}";
+        Append(line);
+        try{File.AppendAllText(CurrentFile,line+Environment.NewLine);}
+        catch(Exception ex){Append("Log file write failed: "+ex.Message);}
+    }
+    void Append(string line){recent.Enqueue(line);while(recent.Count>2500)recent.Dequeue();Revision++;}
+    public string Snapshot()=>string.Join(Environment.NewLine,recent);
+}
+internal sealed class LogForm:Form
+{
+    readonly AppLog log;
+    readonly TextBox output=new(){Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10)};
+    readonly System.Windows.Forms.Timer timer=new(){Interval=500};
+    int revision=-1;
+    public LogForm(AppLog log,ScannerTheme theme)
+    {
+        this.log=log;Text="ASJR — Connection & Scanner Logs (UK time)";Width=1050;Height=570;StartPosition=FormStartPosition.CenterParent;
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=42,Padding=new Padding(6)};
+        var copy=new Button{Text="Copy logs",AutoSize=true};copy.Click+=(_,_)=>{if(output.TextLength>0)Clipboard.SetText(output.Text);};
+        var open=new Button{Text="Open log folder",AutoSize=true};open.Click+=(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(log.DirectoryPath){UseShellExecute=true});
+        bar.Controls.Add(copy);bar.Controls.Add(open);
+        Controls.Add(output);Controls.Add(bar);theme.Apply(this);
+        timer.Tick+=(_,_)=>RefreshLog();Shown+=(_,_)=>{RefreshLog();timer.Start();};FormClosed+=(_,_)=>timer.Dispose();
+    }
+    void RefreshLog(){if(revision==log.Revision)return;revision=log.Revision;output.Text=log.Snapshot();output.SelectionStart=output.TextLength;output.ScrollToCaret();}
+}
