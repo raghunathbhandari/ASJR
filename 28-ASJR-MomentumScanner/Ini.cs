@@ -44,7 +44,7 @@ internal sealed class Ini
             var values=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
                 ["ScanCode"]=Get("Discovery",list+"ScanCode",list=="Gainers"?"TOP_PERC_GAIN":"MOST_ACTIVE"),
                 ["Instrument"]=Get("Discovery","Instrument","STK"),["LocationCode"]=Get("Discovery","LocationCode","STK.US.MAJOR"),
-                ["ResultsPerScan"]="20",["MinPrice"]="20",["MaxPrice"]="0",["MinAverageVolume"]="1000000",["MinTodayVolume"]="0",["MinGainPercent"]=list=="Gainers"?"3":"0",["MinMarketCap"]="1000000000"
+                ["ResultsPerScan"]="20",["MinPrice"]="20",["MaxPrice"]="0",["MinAverageVolume"]="1000000",["MinTodayVolume"]="0",["MinGainPercent"]=list=="Gainers"?"3":"0",["MinMarketCap"]="0"
             };
             foreach(var p in cycle.Where(p=>p.Key.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)))
                 if(!ManagedFilterTags.Contains(p.Key[7..]))values[p.Key]=p.Value;
@@ -56,6 +56,13 @@ internal sealed class Ini
         if(Sections.TryGetValue("Volume",out var vol))foreach(var key in new[]{"MinAverageVolume","MinTodayVolume","MinRelativeVolume"})vol.Remove(key);
         Sections.TryAdd("Momentum",new(StringComparer.OrdinalIgnoreCase){["TopCount"]="10",["MinGapPercent"]="2",["Min5mPercent"]="0.3",["Min15mPercent"]="0.5",["Min30mPercent"]="1",["MinRelativeVolume"]="2",["MinNewsScore"]="7",["MinRevenueGrowth"]="0"});
         return true;
+    }
+    public bool UpgradeBulk()
+    {
+        if(!Sections.TryGetValue("General",out var general))return false;
+        bool changed=general.TryAdd("HistoryBatchSize","5");
+        changed=general.TryAdd("MaxInitialHistoryInFlight","10")||changed;
+        return changed;
     }
     static readonly HashSet<string> ManagedFilterTags=new(new[]{"priceAbove","priceBelow","volumeAbove","avgVolumeAbove","changePercAbove","usdMarketCapAbove"},StringComparer.OrdinalIgnoreCase);
     public List<KeyValuePair<string,string>> ScannerTags(string list)
@@ -87,8 +94,10 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        UpgradeMomentumPreset();
+        UpgradeMomentumPreset();UpgradeBulk();
         if( Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
+        int batch=Int("General","HistoryBatchSize"),inFlight=Int("General","MaxInitialHistoryInFlight");
+        if(batch is <1 or >10 || inFlight is <1 or >20 || batch>inFlight)throw new ArgumentException("History batch size must be 1–10 and no greater than the initial history concurrency limit (1–20).");
         foreach(var list in DiscoveryLists){
             if(string.IsNullOrWhiteSpace(DiscoveryCode(list)) || Get(list,"Instrument").Length==0 || Get(list,"LocationCode").Length==0 || ScanRows(list) is <1 or >50)throw new ArgumentException("Invalid "+list+" scanner settings.");
             foreach(var k in new[]{"MinPrice","MaxPrice","MinAverageVolume","MinTodayVolume","MinGainPercent","MinMarketCap"})
