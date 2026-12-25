@@ -5,19 +5,19 @@ internal sealed class SetupForm : Form
     public Ini? Result {get;private set;}
     public SetupForm(Ini config)
     {
-        Text="ASJR Setup"; Width=900; Height=610; StartPosition=FormStartPosition.CenterParent;
+        Text="ASJR Setup"; Width=960; Height=650; StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",(float)Math.Clamp(config.Num("UI","FontSize",10),9,13));
         var tabs=new TabControl {Dock=DockStyle.Fill};
         string[] order=["Gainers","MostActive","Discovery","Momentum","Connection","General","Volume","Enrichment","UI"];
         foreach(var section in config.Sections.Where(s=>!Ini.Groups.Contains(s.Key)).OrderBy(s=>Array.IndexOf(order,s.Key)>=0?Array.IndexOf(order,s.Key):99))
         {
             var page=new TabPage(section.Key switch {"Gainers"=>"Gainers Scanner","MostActive"=>"Most Active Scanner","Discovery"=>"Scan Cycle",_=>section.Key});
             var grid=new DataGridView {Dock=DockStyle.Fill,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,AllowUserToAddRows=true,AllowUserToDeleteRows=true,RowHeadersVisible=false};
-            grid.Columns.Add("Key","Setting"); grid.Columns.Add("Value","Value");
+            grid.Columns.Add("Key","Setting"); grid.Columns.Add("Value","Value");grid.Columns[0].FillWeight=38;grid.Columns[1].FillWeight=62;
             foreach(var pair in section.Value.Where(p=>section.Key!="General" || p.Key is not ("ResultsPerGroup" or "CandidatesPerGroup"))) grid.Rows.Add(pair.Key,pair.Value);
             grids.Add(section.Key,grid); page.Controls.Add(grid);tabs.TabPages.Add(page);
         }
         var save=new Button{Text="Save && apply",AutoSize=true}; var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
-        var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=46,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(8)};
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(8)};
         buttons.Controls.Add(save);buttons.Controls.Add(cancel);Controls.Add(tabs);Controls.Add(buttons);CancelButton=cancel;
         save.Click+=(_,_)=> {
             try {
