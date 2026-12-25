@@ -78,6 +78,11 @@ internal sealed class MainForm : Form
         var detailPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
         detailHeading.Font=new Font(Font,FontStyle.Bold);
         AddColumns(dataGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Gain %",65),("Price",72),("Today Δ $",75),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("Today Vol",82),("Avg Vol",82),("RVOL",62),("Data / Progress",145)]);
+        // Move the three default momentum sort columns next to Ticker.
+        // DisplayIndex preserves the internal cell indices used by links, colours and rendering.
+        dataGrid.Columns["Gap %"]!.DisplayIndex=1;
+        dataGrid.Columns["News Sentiment"]!.DisplayIndex=2;
+        dataGrid.Columns["Today Vol"]!.DisplayIndex=3;
         dataGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(dataGrid,ev);
         detailPanel.Controls.Add(dataGrid);detailPanel.Controls.Add(detailHeading);
         var momentumPanel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,4,12,8),Margin=new Padding(0,5,0,5)};
@@ -185,7 +190,7 @@ internal sealed class MainForm : Form
     void AddCopyMenu(DataGridView grid,bool raw)
     {
         var menu=new ContextMenuStrip();
-        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).Select(c=>Convert.ToString(c.Value)??"")));}
+        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
         menu.Items.Add("Copy ticker",null,(_,_)=>CopyTicker(grid,raw));menu.Items.Add("Copy row",null,(_,_)=>CopyRow());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Open TradingView chart",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenChart(ticker);});
