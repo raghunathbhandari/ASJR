@@ -14,6 +14,7 @@ internal sealed class YahooWorker : IDisposable
 {
     readonly string home;
     readonly AppLog log;
+    readonly ScanHistory history;
     readonly CancellationTokenSource stop=new();
     readonly ConcurrentDictionary<string,YahooResult> results=new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentQueue<(string Level,string Message)> messages=new();
@@ -28,9 +29,9 @@ internal sealed class YahooWorker : IDisposable
     public string Status {get;private set;}="Yahoo waiting";
     string CachePath=>Path.Combine(home,"yahoo-enrichment-cache.json");
     string KeywordsPath=>Path.Combine(home,"sentiment-config.json");
-    public YahooWorker(string home,AppLog log)
+    public YahooWorker(string home,AppLog log,ScanHistory history)
     {
-        this.home=home;this.log=log;
+        this.home=home;this.log=log;this.history=history;
         try{
             if(!File.Exists(KeywordsPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"sentiment-config.json"),KeywordsPath);
             if(File.Exists(CachePath))
@@ -57,7 +58,7 @@ internal sealed class YahooWorker : IDisposable
     }
     async Task Run(string[] symbols,Ini c,CancellationToken token)
     {
-        int count=0;
+        int count=0,archived=0;bool archiveFailed=false;
         try{
             var info=new ProcessStartInfo{
                 FileName=c.Get("Enrichment","PythonExecutable","python"),UseShellExecute=false,CreateNoWindow=true,
@@ -88,7 +89,10 @@ internal sealed class YahooWorker : IDisposable
                         var data=JsonSerializer.Deserialize<YahooResult>(line,json);
                         if(data==null||!symbols.Contains(data.Symbol,StringComparer.OrdinalIgnoreCase))continue;
                         results[data.Symbol]=data;Interlocked.Increment(ref revision);
-                        if(doc.RootElement.TryGetProperty("Partial",out var partial)&&partial.ValueKind==JsonValueKind.True)continue;
+                        bool isPartial=doc.RootElement.TryGetProperty("Partial",out var partial)&&partial.ValueKind==JsonValueKind.True;
+                        try{history.Write("YahooResponse",new{Partial=isPartial,Result=data},DateTimeOffset.UtcNow,true);archived++;}
+                        catch(Exception ex){if(!archiveFailed)messages.Enqueue(("ERROR","Yahoo history write failed: "+ex.Message));archiveFailed=true;}
+                        if(isPartial)continue;
                         count++;
                         messages.Enqueue(("INFO",$"Yahoo {data.Symbol}: result {count}/{symbols.Length} | News {data.Sentiment} ({data.Label}) | EPS estimate {data.EarningsAvg} | Revenue YoY {data.RevenueGrowth}"));
                         if(!string.IsNullOrWhiteSpace(data.Error))messages.Enqueue(("WARN",$"Yahoo {data.Symbol}: {data.Error}"));
@@ -105,6 +109,7 @@ internal sealed class YahooWorker : IDisposable
         catch(Exception ex){lastFailed=true;messages.Enqueue(("WARN","Yahoo unavailable — install yfinance or check PythonExecutable: "+ex.Message));}
         finally{
             if(lastFailed)foreach(var symbol in symbols)if(results.TryGetValue(symbol,out var data))results[symbol]=data with {NewsStatus=data.NewsStatus=="Fetching"?"Failed":data.NewsStatus,FinancialStatus=data.FinancialStatus=="Fetching"?"Failed":data.FinancialStatus,EarningsStatus=data.EarningsStatus=="Fetching"?"Failed":data.EarningsStatus};
+            messages.Enqueue((archiveFailed?"WARN":"INFO",$"Yahoo history saved: {archived} timestamped responses"+(archiveFailed?" (some writes failed)":"")));
             Interlocked.Increment(ref revision);
         }
     }
