@@ -22,13 +22,13 @@ internal sealed class AppLog
 internal sealed class LogForm:Form
 {
     readonly AppLog log;
-    readonly TextBox output=new(){Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10)};
+    readonly TextBox output=new(){Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Both,WordWrap=false,Font=new Font("Consolas",10.5f)};
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     int revision=-1;
     public LogForm(AppLog log,ScannerTheme theme)
     {
-        this.log=log;Text="ASJR — Connection & Scanner Logs (UK time)";Width=1050;Height=570;StartPosition=FormStartPosition.CenterParent;
-        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=42,Padding=new Padding(6)};
+        this.log=log;Text="ASJR — Connection & Scanner Logs (UK time)";Width=1100;Height=620;StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,Padding=new Padding(8)};
         var copy=new Button{Text="Copy logs",AutoSize=true};copy.Click+=(_,_)=>{if(output.TextLength>0)Clipboard.SetText(output.Text);};
         var open=new Button{Text="Open log folder",AutoSize=true};open.Click+=(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(log.DirectoryPath){UseShellExecute=true});
         bar.Controls.Add(copy);bar.Controls.Add(open);
