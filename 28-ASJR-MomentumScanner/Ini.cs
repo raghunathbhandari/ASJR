@@ -32,7 +32,39 @@ internal sealed class Ini
     // Legacy groups remain available to the V1 arithmetic tests; discovery uses two independent scans.
     public static readonly string[] Groups = ["GroupA","GroupB","GroupC"];
     public static readonly string[] DiscoveryLists=["Gainers","MostActive"];
-    public string DiscoveryCode(string list)=>Get("Discovery",list+"ScanCode");
+    public string DiscoveryCode(string list)=>Get(list,"ScanCode");
+    public int ScanRows(string list)=>Int(list,"ResultsPerScan",20);
+    public int MaxScanRows=>DiscoveryLists.Max(ScanRows);
+    public bool UpgradeMomentumPreset()
+    {
+        if(Sections.ContainsKey("Gainers") && Sections.ContainsKey("MostActive") && Sections.ContainsKey("Momentum") && Sections.ContainsKey("Discovery"))return false;
+        UpgradeDiscovery();
+        var cycle=Sections["Discovery"];
+        foreach(var list in DiscoveryLists){
+            var values=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
+                ["ScanCode"]=Get("Discovery",list+"ScanCode",list=="Gainers"?"TOP_PERC_GAIN":"MOST_ACTIVE"),
+                ["Instrument"]=Get("Discovery","Instrument","STK"),["LocationCode"]=Get("Discovery","LocationCode","STK.US.MAJOR"),
+                ["ResultsPerScan"]="20",["MinPrice"]="20",["MaxPrice"]="0",["MinAverageVolume"]="1000000",["MinTodayVolume"]="0",["MinGainPercent"]=list=="Gainers"?"3":"0",["MinMarketCap"]="1000000000"
+            };
+            foreach(var p in cycle.Where(p=>p.Key.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)))
+                if(!ManagedFilterTags.Contains(p.Key[7..]))values[p.Key]=p.Value;
+            Sections.TryAdd(list,values);
+        }
+        foreach(var key in new[]{"GainersScanCode","MostActiveScanCode","Instrument","LocationCode","ResultsPerScan"})cycle.Remove(key);
+        foreach(var key in cycle.Keys.Where(k=>k.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)).ToArray())cycle.Remove(key);
+        Sections.Remove("Filters");
+        if(Sections.TryGetValue("Volume",out var vol))foreach(var key in new[]{"MinAverageVolume","MinTodayVolume","MinRelativeVolume"})vol.Remove(key);
+        Sections.TryAdd("Momentum",new(StringComparer.OrdinalIgnoreCase){["TopCount"]="10",["MinGapPercent"]="2",["Min5mPercent"]="0.3",["Min15mPercent"]="0.5",["Min30mPercent"]="1",["MinRelativeVolume"]="2",["MinNewsScore"]="7",["MinRevenueGrowth"]="0"});
+        return true;
+    }
+    static readonly HashSet<string> ManagedFilterTags=new(new[]{"priceAbove","priceBelow","volumeAbove","avgVolumeAbove","changePercAbove","usdMarketCapAbove"},StringComparer.OrdinalIgnoreCase);
+    public List<KeyValuePair<string,string>> ScannerTags(string list)
+    {
+        var tags=Sections[list].Where(p=>p.Key.StartsWith("Filter.",StringComparison.OrdinalIgnoreCase)&&!ManagedFilterTags.Contains(p.Key[7..])).Select(p=>new KeyValuePair<string,string>(p.Key[7..],p.Value)).ToList();
+        foreach(var (key,tag) in new[]{("MinAverageVolume","avgVolumeAbove"),("MinGainPercent","changePercAbove"),("MinMarketCap","usdMarketCapAbove")})
+            if(Num(list,key)>0)tags.Add(new(tag,Num(list,key).ToString(CultureInfo.InvariantCulture)));
+        return tags;
+    }
     public bool UpgradeDiscovery()
     {
         if(Sections.ContainsKey("Discovery"))return false;
@@ -55,13 +87,22 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        UpgradeDiscovery();
-        int rows=Int("Discovery","ResultsPerScan");
-        if(rows<1 || rows>50 || Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
-        if(DiscoveryLists.Any(g=>string.IsNullOrWhiteSpace(DiscoveryCode(g))) || Get("Discovery","Instrument").Length==0 || Get("Discovery","LocationCode").Length==0 || Get("Discovery","Sort") is not ("ScannerRank" or "GainDesc" or "MomentumAbs" or "VolumeDesc")) throw new ArgumentException("Invalid discovery settings.");
+        UpgradeMomentumPreset();
+        if( Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
+        foreach(var list in DiscoveryLists){
+            if(string.IsNullOrWhiteSpace(DiscoveryCode(list)) || Get(list,"Instrument").Length==0 || Get(list,"LocationCode").Length==0 || ScanRows(list) is <1 or >50)throw new ArgumentException("Invalid "+list+" scanner settings.");
+            foreach(var k in new[]{"MinPrice","MaxPrice","MinAverageVolume","MinTodayVolume","MinGainPercent","MinMarketCap"})
+                if(!double.TryParse(Get(list,k),NumberStyles.Float,CultureInfo.InvariantCulture,out var v)||!double.IsFinite(v)||v<0)throw new ArgumentException(list+" "+k+" must be a nonnegative number.");
+            if(Num(list,"MaxPrice")>0 && Num(list,"MaxPrice")<Num(list,"MinPrice"))throw new ArgumentException(list+" maximum price below minimum.");
+            if(Num(list,"MinTodayVolume")>int.MaxValue || Num(list,"MinTodayVolume")%1!=0)throw new ArgumentException(list+" minimum today volume must be a whole number up to "+int.MaxValue);
+        }
+        if(Get("Discovery","Sort") is not ("ScannerRank" or "GainDesc" or "MomentumAbs" or "VolumeDesc"))throw new ArgumentException("Invalid discovery sort.");
+        if(Int("Momentum","TopCount") is <1 or >50)throw new ArgumentException("Momentum TopCount must be 1–50.");
+        foreach(var k in new[]{"MinGapPercent","Min5mPercent","Min15mPercent","Min30mPercent","MinRelativeVolume","MinNewsScore","MinRevenueGrowth"})
+            if(!double.TryParse(Get("Momentum",k),NumberStyles.Float,CultureInfo.InvariantCulture,out var v)||!double.IsFinite(v)||v<0)throw new ArgumentException("Momentum "+k+" must be a nonnegative number.");
+        if(Num("Momentum","MinNewsScore")>10)throw new ArgumentException("News score must be 0–10.");
         if(Int("Discovery","RescanIntervalSeconds",60)<10 || Int("Discovery","ScanTimeoutSeconds",30)<5 || Int("Discovery","HistoryTimeoutSeconds",60)<10)throw new ArgumentException("Invalid discovery timing (scan interval ≥10s, scan timeout ≥5s, history timeout ≥10s).");
         if(Int("Volume","AverageVolumeDays") is <1 or >60 || Num("Volume","HistoricalVolumeMultiplier")<=0 || Get("Volume","HistoryBarSize")!="5 mins") throw new ArgumentException("V1 requires 5-minute history, positive volume multiplier and 1–60 baseline days.");
-        foreach(var k in new[]{"MinPrice","MaxPrice","MinVolume","MinMarketCap"}) if(Num("Filters",k)<0) throw new ArgumentException(k+" cannot be negative.");
-        foreach(var k in new[]{"MinAverageVolume","MinTodayVolume","MinRelativeVolume"}) if(Num("Volume",k)<0) throw new ArgumentException(k+" cannot be negative.");
+
     }
 }
