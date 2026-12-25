@@ -101,6 +101,15 @@ internal sealed class ScannerManager : IDisposable
         ExpectCancel(stock.HistoryId);try{ib.CancelHistory(stock.HistoryId);}catch{}
         log.Write("WARN",$"History {stock.Symbol}: {message}");Revision++;
     }
+    public string ChartSymbol(string symbol)
+    {
+        var normalized=symbol.Trim().Replace(' ','.');
+        var item=results.Values.SelectMany(x=>x).FirstOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
+        string exchange="";
+        if(item.Contract!=null){try{dynamic c=item.Contract;exchange=Convert.ToString(c.PrimaryExch)??"";if(string.IsNullOrWhiteSpace(exchange))exchange=Convert.ToString(c.Exchange)??"";}catch{}}
+        string prefix=exchange.Trim().ToUpperInvariant() switch {"NASDAQ" or "ISLAND" or "NASDAQ.NMS" or "NASDAQ.NGM" or "NASDAQ.NCM"=>"NASDAQ","NYSE"=>"NYSE","ARCA" or "NYSEARCA" or "AMEX" or "NYSEAMERICAN"=>"AMEX",_=>""};
+        return prefix.Length==0?normalized:prefix+":"+normalized;
+    }
     public string[] Raw(string list)=>ApiConnected && results.TryGetValue(list,out var raw)?raw.Select(x=>x.Symbol).ToArray():[];
     public string ScanProgress(string list)=>!ApiConnected?ConnectionState:scanStatus.GetValueOrDefault(list,"Waiting");
     public string CycleProgress
