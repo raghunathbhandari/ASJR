@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Net.Sockets;
 using System.Runtime.Loader;
 namespace ASJR.Scanner;
 // SDK is supplied locally from IBKR; reflection keeps the UI build independent of proprietary DLLs.
@@ -22,8 +23,18 @@ internal sealed class IBConnection : IDisposable
     public bool TryRead(out (string Name,object?[] Args) message)=>events.TryDequeue(out message);
     public IBConnection(Ini c,string basePath)
     {
-        _=Task.Run(()=>{
+        _=Task.Run(async()=>{
             try {
+                // One TCP reachability check per Connect action; closed immediately.
+                using(var probe=new TcpClient())
+                using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                    try{await probe.ConnectAsync(c.Get("Connection","Host"),c.Int("Connection","Port"),timeout.Token);}
+                    catch(Exception ex){if(!disposed)events.Enqueue(("portFailed",[ex.GetBaseException().Message]));return;}
+                }
+                if(disposed)return;
+                events.Enqueue(("portOpen",[]));
                 string dll=Path.GetFullPath(Path.Combine(basePath,c.Get("Connection","SdkPath")));
                 if(!File.Exists(dll))throw new FileNotFoundException("Set SDK path to your official IBKR C# API DLL.",dll);
                 string directory=Path.GetDirectoryName(dll)!;
@@ -40,6 +51,7 @@ internal sealed class IBConnection : IDisposable
                 client.eConnect(c.Get("Connection","Host"),c.Int("Connection","Port"),c.Int("Connection","ClientId"));
                 if(disposed){client.eDisconnect();return;}
                 if(!client.IsConnected())throw new InvalidOperationException("Gateway connection failed.");
+                events.Enqueue(("socketConnected",[]));
                 reader=Activator.CreateInstance(Type("EReader"),(object)client,(object)signal)!;
                 reader.Start();
                 while(!stop.IsCancellationRequested && client.IsConnected()) {
@@ -47,7 +59,7 @@ internal sealed class IBConnection : IDisposable
                     if(!stop.IsCancellationRequested)reader.processMsgs();
                 }
                 events.Enqueue(("connectionClosed",[]));
-            } catch(Exception ex){events.Enqueue(("localError",[ex.GetBaseException().Message]));}
+            } catch(Exception ex){if(!disposed)events.Enqueue(("localError",[ex.GetBaseException().Message]));}
         });
     }
     Type Type(string name)=>sdk!.GetType("IBApi."+name,true)!;
