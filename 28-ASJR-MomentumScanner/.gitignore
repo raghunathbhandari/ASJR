@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+lib/
+*.user
+ASJR.local.ini
+enrichment.json
+scanner-parameters.xml
+Logs/
