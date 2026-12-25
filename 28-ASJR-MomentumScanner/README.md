@@ -53,3 +53,10 @@ Manual integration checklist: connect in read-only mode; confirm scanner-paramet
 Official docs: [Market scanner subscriptions](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/subscription) · [Historical bars](https://www.interactivebrokers.com/docs/tws-api/doc/md/historical-bars) · [Streaming data](https://www.interactivebrokers.com/docs/tws-api/doc/md/streaming-data).
 
 Part of ASJR Mission 300: discover opportunities; do not replace the existing execution strategy.
+
+## V1 UI update — connection indicator, logs and themes
+
+- Connection → Start / Check Connection: checks the INI host and port (one TCP probe, timeout 4 seconds), then initiates the IBKR API handshake. Startup does this automatically when AutoConnect=True. A successful TCP probe only proves reachability, not an authenticated API connection. The top-right indicator displays red disconnected/failed, amber connecting/port open/handshake/degraded, green only after IBKR nextValidId. If the API DLL is missing or incompatible the indicator distinguishes port open from API failure. A 20-second connection-attempt watchdog exposes stalled handshakes. Click the indicator, Logs menu or bottom View Logs link for live diagnostics. On IBKR upstream loss or data-loss recovery, reconnect to restore subscriptions as indicated.
+- Logs include UK date/time with UTC offset, connection attempts, SDK and broker errors, scanner subscriptions/results and history request completion. Session viewer retains the latest 2,500 lines; daily text files are under `%LOCALAPPDATA%/ASJR/MomentumScanner/Logs/`. View, copy, or open the log directory. No per-tick logging.
+- Theme menu supports Monk (default), Dark, Bright and Blue/Purple, applied immediately to the dashboard and dialogs. The selection is saved in the existing local ASJR.ini under [UI] Theme; older INIs get a default without resetting connection settings.
+- Rebuild and launch on Windows to validate the UI and actual IBKR connection. No automatic orders, no changes to other ASJR folders.
