@@ -22,5 +22,18 @@ internal static class SelfTest
         Check(strength.Met==5 && strength.Known==5 && strength.Moving,"strength missing enrichment");
         Check(Math.Abs(MarketMath.Pct(103,100)!.Value-3)<0.000001,"return calculation");
         Check(MarketMath.Pct(1,0)==null,"invalid previous price");
+        SortKey[] keys=[new("Gap",true),new("News",true),new("Vol",true)];
+        var rows=new (string Symbol,double? Gap,double? News,double? Vol)[]{
+            ("MISSING",null,10,9000000),("C",3,0.2,900000),("B",3,0.3,900000),
+            ("A",3,0.3,2000000),("TOP",4,-0.5,100),("NO_NEWS",3,null,5000000),
+            ("NEG",3,-0.3,9000000),("NO_VOL",3,0.3,null)};
+        IComparable? Value((string Symbol,double? Gap,double? News,double? Vol) x,string col)=>col switch{"Gap"=>x.Gap,"News"=>x.News,"Vol"=>x.Vol,_=>null};
+        Check(BoardSort.Apply(rows,keys,Value).Select(x=>x.Symbol).SequenceEqual(new[]{"TOP","A","B","NO_VOL","C","NEG","NO_NEWS","MISSING"}),"three-level numeric sorting, missing values last");
+        Check(BoardSort.Apply(rows,BoardSort.Reverse(keys,0),Value).Last().Symbol=="MISSING","ascending keeps unknown last");
+        Check(BoardSort.Compare(double.NaN,1D,true)>0 && BoardSort.Compare(null,-1D,false)>0,"invalid values last");
+        Check(BoardSort.Assign(keys,new("Vol",true),0).Select(k=>k.Column).SequenceEqual(new[]{"Vol","News","Gap"}),"priority swap");
+        Check(BoardSort.Promote(keys,new("Revenue",true)).Select(k=>k.Column).SequenceEqual(new[]{"Revenue","Gap","News"}),"promote retains three priorities");
+        Check(BoardSort.Parse(BoardSort.Format(keys),keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"sort setting round trip");
+        Check(BoardSort.Parse("Gap:desc,Gap:asc,Vol:desc",keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"invalid duplicate resets to default");
     }
 }
