@@ -110,7 +110,7 @@ def earnings(stock):
 
 def fundamentals(stock, cfg):
     result = {"RevenueGrowth": None, "RevenuePeriod": None, "RevenueSource": None,
-              "Sector": None, "SectorETF": None, "NetIncome": None}
+              "Sector": None, "SectorETF": None, "NetIncome": None, "QuoteType": None}
     errors = []
     try:
         frame = stock.quarterly_income_stmt
@@ -137,6 +137,7 @@ def fundamentals(stock, cfg):
         errors.append("quarterly income: "+str(ex))
     try:
         info = stock.info or {}
+        result["QuoteType"] = info.get("quoteType")
         result["Sector"] = info.get("sector")
         result["SectorETF"] = cfg.get("sector_to_etf", {}).get(result["Sector"])
         if result["RevenueGrowth"] is None:
@@ -156,41 +157,57 @@ def process(symbol, old, cfg, args, yf):
     errors = []
     stock = yf.Ticker(symbol)
     event(symbol, "start ticker enrichment")
+    def begin(key, message):
+        item[key] = "Fetching"
+        event(symbol, message)
+        emit(dict(item, Partial=True))
+    def finish(key, state, message):
+        item[key] = state
+        item["Error"] = " | ".join(errors)[:500]
+        event(symbol, f"{message} | {state}")
+        emit(dict(item, Partial=True))
     if not fresh(item.get("NewsChecked"), args.news_minutes, now):
+        begin("NewsStatus", "request news")
         try:
-            event(symbol, "request news")
             articles = stock.get_news(count=10)
             item.update(sentiment(articles, cfg, now, args.news_age))
             item["NewsChecked"] = iso(now)
-            event(symbol, f"news complete: {len(item['Headlines'])} recent headlines; sentiment={item['Sentiment']}")
-            emit(dict(item, Partial=True))
+            finish("NewsStatus", "Ready" if item["Sentiment"] is not None else "Empty",
+                   f"news complete: {len(item['Headlines'])} recent headlines; sentiment={item['Sentiment']}")
         except Exception as ex:
             errors.append("news: "+str(ex))
+            finish("NewsStatus", "Failed", "news request failed")
     else:
-        event(symbol, "news cache hit")
+        finish("NewsStatus", "Ready" if item.get("Sentiment") is not None else "Empty", "news cache hit")
     if not fresh(item.get("EarningsChecked"), args.earnings_minutes, now):
-        event(symbol, "request earnings calendar and history")
+        begin("EarningsStatus", "request earnings calendar and history")
         result, err = earnings(stock)
         errors.extend(err)
-        # Do not wipe last successful data on a transport failure.
-        if not err or result["EarningsDate"] or result["EpsActual"] is not None:
+        has_data = any(result[k] is not None for k in ("EarningsAvg", "EarningsDate", "EpsActual", "EpsEstimate", "EpsSurprise"))
+        if not err or has_data:
             item.update(result)
             item["EarningsChecked"] = iso(now)
-        event(symbol, f"earnings complete: next={result['EarningsDate']}; estimate={result['EarningsAvg']}")
-        emit(dict(item, Partial=True))
+        finish("EarningsStatus", "Ready" if has_data else "Failed" if err else "Empty",
+               f"earnings complete: next={result['EarningsDate']}; estimate={result['EarningsAvg']}")
     else:
-        event(symbol, "earnings cache hit")
+        has_data = any(item.get(k) is not None for k in ("EarningsAvg", "EarningsDate", "EpsActual", "EpsEstimate", "EpsSurprise"))
+        finish("EarningsStatus", "Ready" if has_data else "Empty", "earnings cache hit")
     if not fresh(item.get("FinancialChecked"), args.financial_minutes, now):
-        event(symbol, "request fundamentals and sector")
+        begin("FinancialStatus", "request fundamentals and sector")
         result, err = fundamentals(stock, cfg)
         errors.extend(err)
-        if not err or result["RevenueGrowth"] is not None:
+        has_data = result["RevenueGrowth"] is not None
+        is_fund = str(result.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND")
+        if not err or has_data or is_fund:
             item.update(result)
             item["FinancialChecked"] = iso(now)
-        event(symbol, f"fundamentals complete: revenue YoY={result['RevenueGrowth']}; sector ETF={result['SectorETF']}")
-        emit(dict(item, Partial=True))
+        finish("FinancialStatus", "Ready" if has_data else "NotApplicable" if is_fund else "Failed" if err else "Empty",
+               f"fundamentals complete: revenue YoY={result['RevenueGrowth']}; sector ETF={result['SectorETF']}")
     else:
-        event(symbol, "fundamentals cache hit")
+        is_fund = str(item.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND")
+        finish("FinancialStatus", "Ready" if item.get("RevenueGrowth") is not None else "NotApplicable" if is_fund else "Empty", "fundamentals cache hit")
+    if str(item.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND") and item.get("EarningsStatus") in ("Empty", "Failed"):
+        item["EarningsStatus"] = "NotApplicable"
     item["Error"] = " | ".join(errors)[:500]
     return item
 
