@@ -12,6 +12,9 @@ internal sealed class MainForm : Form
     ScannerManager? scanner;
     readonly Enrichment enrichment=new();
     readonly YahooWorker yahoo;
+    readonly ScanHistory scanHistory;
+    Guid lastArchivedCycle;
+    DateTimeOffset nextArchiveRetry=DateTimeOffset.MinValue;
     string[] lastWatchlist=[];
     string[] yahooSymbols=[];
     int renderedYahooRevision=-1;
@@ -48,10 +51,11 @@ internal sealed class MainForm : Form
             config.Validate();
             if(preset||bulk||yf){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
-        yahoo=new YahooWorker(home,log);
+        scanHistory=new ScanHistory(home);
+        yahoo=new YahooWorker(home,log,scanHistory);
         try{if(File.Exists(WatchlistPath))lastWatchlist=File.ReadAllLines(WatchlistPath).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
-        var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Exit",null,(_,_)=>Close());
+        var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Open scan history folder",null,(_,_)=>OpenScanHistory());file.DropDownItems.Add("Exit",null,(_,_)=>Close());
         var connection=new ToolStripMenuItem("Connection");connection.DropDownItems.Add("Start / Check Connection",null,(_,_)=>Connect());connection.DropDownItems.Add("Disconnect",null,(_,_)=>Disconnect());
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
@@ -351,7 +355,12 @@ internal sealed class MainForm : Form
         rawHeading.ForeColor=state=="CONNECTED"?(scanner?.Cycling==true?theme.Warning:theme.Positive):theme.Accent;
         detailHeading.ForeColor=data.Contains("No current-session")?theme.Warning:theme.Accent;
     }
-    void Connect(){scanner?.Dispose();scanner=new(config,home,log);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
+    void OpenScanHistory()
+    {
+        try{Directory.CreateDirectory(scanHistory.DirectoryPath);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(scanHistory.DirectoryPath){UseShellExecute=true});}
+        catch(Exception ex){log.Write("ERROR","Open scan history failed: "+ex.Message);MessageBox.Show(this,ex.Message,"Scan history");}
+    }
+    void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
         try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
@@ -370,7 +379,7 @@ internal sealed class MainForm : Form
         content.LinkClicked+=(_,ev)=>{if(Uri.TryCreate(ev.LinkText,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});};
         form.Controls.Add(content);theme.Apply(form);form.ShowDialog(this);
     }
-    sealed record DisplayEnrichment(string NewsText,string RevenueText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label,double? Sentiment,double? EpsSurprise);
+    sealed record DisplayEnrichment(string NewsText,string RevenueText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label,double? Sentiment,double? EpsSurprise,YahooResult? YahooSource);
     sealed record BoardItem(ScannerManager.Detailed Detail,MarketMath.Strength Strength,DisplayEnrichment Yahoo);
     static IComparable? BoardValue(BoardItem item,string column)
     {
@@ -412,7 +421,7 @@ internal sealed class MainForm : Form
         string newsTip=freshNews?string.Join("\n",y!.Headlines?.Select(h=>$"{h.Published:u} | {h.Source} | {h.Title}")??[]):legacy.HasValue?$"{e!.NewsSource} | {e.NewsAt:u}":$"{newsOutcome} | Last checked: {y?.NewsChecked:u} | {y?.Error}";
         string revTip=freshFund?$"{y!.RevenueSource} | period {y.RevenuePeriod??"not confirmed"} | sector {y.Sector??"N/A"} {y.SectorETF??""} | net income {y.NetIncome}":rev.HasValue?$"{e!.RevenueSource} | {e.RevenueAt:u}":$"{revOutcome} | Last checked: {y?.FinancialChecked:u} | {y?.Error}";
         string earnTip=freshEarn?$"Next EPS estimate {y!.EarningsAvg}; date {y.EarningsDate}; latest reported quarter {y.EpsQuarter}; actual {y.EpsActual}; estimate {y.EpsEstimate}; surprise {y.EpsSurprise:0.00}%":$"{earnOutcome} | Last checked: {y?.EarningsChecked:u} | {y?.Error}";
-        return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null,freshNews?y!.Sentiment:null,freshEarn?y!.EpsSurprise:null);
+        return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null,freshNews?y!.Sentiment:null,freshEarn?y!.EpsSurprise:null,y);
     }
     void StyleYahoo(DataGridViewRow row,DisplayEnrichment y)
     {
@@ -424,6 +433,31 @@ internal sealed class MainForm : Form
             if(value=="Failed")row.Cells[i].Style.ForeColor=theme.Negative;
             else if(value is "Fetching" or "Stale")row.Cells[i].Style.ForeColor=theme.Warning;
         }
+    }
+    void ArchiveCompletedScan(DateTimeOffset now,List<BoardItem> items,int brokerDetailCount,BoardItem[] top,string[] gainers,string[] active)
+    {
+        var manager=scanner;
+        if(manager==null||!manager.ApiConnected||manager.Cycling||manager.CompletedCycleId==Guid.Empty||manager.CompletedCycleId==lastArchivedCycle||now<nextArchiveRetry)return;
+        var id=manager.CompletedCycleId;
+        try{
+            // Only true scanner members, never cached/manual fallback rows masquerading as fresh results.
+            var actual=brokerDetailCount>0?items: new List<BoardItem>();
+            var details=actual.Select(item=>{
+                var y=item.Yahoo.YahooSource;
+                return new {item.Detail.Data,item.Detail.Source,item.Detail.Progress,item.Detail.Fresh,
+                    Strength=item.Strength,NewsSentiment=item.Yahoo.Sentiment,NewsLabel=item.Yahoo.Label,LegacyNewsScore=item.Yahoo.LegacyNews,
+                    RevenueYoY=item.Yahoo.Revenue,EpsSurprise=item.Yahoo.EpsSurprise,NewsDisplay=item.Yahoo.NewsText,
+                    RevenueDisplay=item.Yahoo.RevenueText,EarningsDisplay=item.Yahoo.EarningsText,
+                    YahooChecked=new {NewsAt=y?.NewsAt,NewsChecked=y?.NewsChecked,FinancialChecked=y?.FinancialChecked,EarningsChecked=y?.EarningsChecked,
+                        RevenuePeriod=y?.RevenuePeriod,RevenueSource=y?.RevenueSource,EarningsDate=y?.EarningsDate,EpsEstimate=y?.EarningsAvg}};
+            }).ToArray();
+            scanHistory.Write("ScanCompleted",new{CycleId=id,StartedAt=manager.CycleStartedAt,CompletedAt=manager.CompletedCycleAt,
+                MarketDataType=config.Int("Connection","MarketDataType",1),GainersStatus=manager.ScanProgress("Gainers"),MostActiveStatus=manager.ScanProgress("MostActive"),
+                Gainers=gainers,MostActive=active,Details=details,Momentum=top.Select((x,i)=>new{Rank=i+1,Symbol=x.Detail.Data.Symbol,x.Strength}).ToArray(),
+                DetailSort=BoardSort.Format(detailSort),MomentumSort=BoardSort.Format(momentumSort)},now);
+            lastArchivedCycle=id;nextArchiveRetry=DateTimeOffset.MinValue;
+            log.Write("INFO",$"Scan history saved: {id} | {gainers.Length} gainers | {active.Length} most active | {details.Length} details | {top.Length} shortlist");
+        }catch(Exception ex){nextArchiveRetry=now.AddSeconds(10);log.Write("ERROR","Scan history snapshot failed: "+ex.Message);}
     }
     void Render()
     {
@@ -449,7 +483,7 @@ internal sealed class MainForm : Form
         dataGrid.Columns["RVOL"]!.Visible=config.Bool("Volume","ShowRelativeVolume",true);
         dataGrid.Rows.Clear();
         var items=new List<BoardItem>();
-        var details=scanner?.Details()??[];
+        var details=scanner?.Details()??[];int brokerDetailCount=details.Length;
         if(details.Length==0 && yahooSymbols.Length>0)details=yahooSymbols.Select((s,i)=>new ScannerManager.Detailed(new Row(s,null,null,null,null,null,null,null,null,null,null,i,"N/A"),lastWatchlist.Contains(s,StringComparer.OrdinalIgnoreCase)?"Cached list":"Manual list","IBKR data unavailable",false)).ToArray();
         foreach(var detail in details){
             var r=detail.Data;var y=Display(r.Symbol,now);
@@ -467,6 +501,7 @@ internal sealed class MainForm : Form
         string? selectedMomentum=momentumGrid.CurrentRow?.Cells[0].Value as string;
         momentumGrid.Rows.Clear();
         var top=items.Where(x=>x.Detail.Fresh && x.Detail.Data.Price.HasValue && x.Strength.Moving).OrderByDescending(x=>x.Strength.Met).ThenByDescending(x=>x.Detail.Data.M15??double.MinValue).ThenByDescending(x=>x.Detail.Data.Rvol??double.MinValue).Take(config.Int("Momentum","TopCount",10)).ToArray();
+        ArchiveCompletedScan(now,items,brokerDetailCount,top,gainers,active);
         foreach(var item in BoardSort.Apply(top,momentumSort,BoardValue)){
             var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
