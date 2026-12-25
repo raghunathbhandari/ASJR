@@ -40,7 +40,7 @@ internal sealed class ScannerManager : IDisposable
         historyErrors.Clear();
         foreach(var list in Ini.DiscoveryLists){
             int id=Id();scans[id]=list;pending[id]=new();scanStatus[list]=(results.ContainsKey(list)?"Refreshing (previous list)":"Requesting")+" "+config.DiscoveryCode(list);
-            try{ib.Scan(id,"Discovery",config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id})");}
+            try{ib.Scan(id,list,config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id}) | rows {config.ScanRows(list)} | min price {config.Get(list,"MinPrice")} | max price {config.Get(list,"MaxPrice")} | today vol {config.Get(list,"MinTodayVolume")} | {string.Join(", ",config.ScannerTags(list).Select(t=>t.Key+"="+t.Value))}");}
             catch(Exception ex){CompleteScan(id,"Failed: "+ex.GetBaseException().Message,false);}
         }
         Status="Discovery cycle running";Revision++;return true;
@@ -119,7 +119,7 @@ internal sealed class ScannerManager : IDisposable
             return line;
         }
     }
-    public sealed record Detailed(Row Data,string Source,string Progress);
+    public sealed record Detailed(Row Data,string Source,string Progress,bool Fresh);
     public Detailed[] Details()
     {
         if(!ApiConnected)return [];
@@ -130,7 +130,8 @@ internal sealed class ScannerManager : IDisposable
             var row=st!=null && HasTodayCandle(st,now)?MarketMath.Read(st,i,config,now):new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A");
             string progress=st==null?"Subscription limit":historyErrors.ContainsKey(id)?"History unavailable":st.HistoryReady?(HasTodayCandle(st,now)?row.State:"No current-session candles"):st.HistoryId==0?"Queued":"Fetching";
             if(quoteErrors.ContainsKey(id) && st?.HistoryReady==true && HasTodayCandle(st,now))progress+=" / Quote unavailable";
-            return new Detailed(row,sources[id],progress);
+            bool fresh=st!=null && st.HistoryReady && !historyErrors.ContainsKey(id) && st.Bars.Values.Any(b=>b.Volume>=0 && MarketMath.ET(b.Start).Date==MarketMath.ET(now).Date && b.Start.AddMinutes(5)<=now && now-b.Start.AddMinutes(5)<=TimeSpan.FromMinutes(10));
+            return new Detailed(row,sources[id],progress,fresh);
         });
         return config.Get("Discovery","Sort") switch {
             "GainDesc"=>items.OrderByDescending(x=>x.Data.Gain.HasValue).ThenByDescending(x=>x.Data.Gain).ToArray(),
@@ -213,9 +214,9 @@ internal sealed class ScannerManager : IDisposable
     {
         var selected=new Dictionary<int,(int Rank,int ConId,object Contract,string Symbol)>();
         sources.Clear();
-        int limit=config.Int("Discovery","ResultsPerScan",10);
+        int limit=config.MaxScanRows;
         for(int i=0;i<limit;i++)foreach(var list in Ini.DiscoveryLists){
-            if(!results.TryGetValue(list,out var raw)||i>=raw.Count)continue;
+            if(!results.TryGetValue(list,out var raw)||i>=raw.Count||i>=config.ScanRows(list))continue;
             var item=raw[i];string label=list=="Gainers"?"Gainer":"Most Active";
             if(selected.TryAdd(item.ConId,item))sources[item.ConId]=label;
             else if(!sources[item.ConId].Contains(label))sources[item.ConId]+=" / "+label;
