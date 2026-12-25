@@ -57,6 +57,13 @@ internal sealed class Ini
         Sections.TryAdd("Momentum",new(StringComparer.OrdinalIgnoreCase){["TopCount"]="10",["MinGapPercent"]="2",["Min5mPercent"]="0.3",["Min15mPercent"]="0.5",["Min30mPercent"]="1",["MinRelativeVolume"]="2",["MinNewsScore"]="7",["MinRevenueGrowth"]="0"});
         return true;
     }
+    public bool UpgradeYahoo()
+    {
+        if(!Sections.TryGetValue("Enrichment",out var section))Sections["Enrichment"]=section=new(StringComparer.OrdinalIgnoreCase);
+        bool changed=false;
+        foreach(var (key,value) in new[]{("YahooEnabled","True"),("PythonExecutable","python"),("YahooWorkers","10"),("NewsRefreshMinutes","5"),("EarningsRefreshMinutes","60"),("FinancialRefreshMinutes","1440"),("YahooTimeoutSeconds","180"),("FallbackTickers","")})changed=section.TryAdd(key,value)||changed;
+        return changed;
+    }
     public bool UpgradeBulk()
     {
         if(!Sections.TryGetValue("General",out var general))return false;
@@ -94,7 +101,7 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        UpgradeMomentumPreset();UpgradeBulk();
+        UpgradeMomentumPreset();UpgradeBulk();UpgradeYahoo();
         if( Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
         int batch=Int("General","HistoryBatchSize"),inFlight=Int("General","MaxInitialHistoryInFlight");
         if(batch is <1 or >10 || inFlight is <1 or >20 || batch>inFlight)throw new ArgumentException("History batch size must be 1–10 and no greater than the initial history concurrency limit (1–20).");
@@ -109,6 +116,7 @@ internal sealed class Ini
         if(Int("Momentum","TopCount") is <1 or >50)throw new ArgumentException("Momentum TopCount must be 1–50.");
         foreach(var k in new[]{"MinGapPercent","Min5mPercent","Min15mPercent","Min30mPercent","MinRelativeVolume","MinNewsScore","MinRevenueGrowth"})
             if(!double.TryParse(Get("Momentum",k),NumberStyles.Float,CultureInfo.InvariantCulture,out var v)||!double.IsFinite(v)||v<0)throw new ArgumentException("Momentum "+k+" must be a nonnegative number.");
+        if(Int("Enrichment","YahooWorkers") is <1 or >10 || Int("Enrichment","NewsRefreshMinutes")<1 || Int("Enrichment","EarningsRefreshMinutes")<5 || Int("Enrichment","FinancialRefreshMinutes")<60 || Int("Enrichment","YahooTimeoutSeconds")<30 || Int("Enrichment","MaxNewsAgeHours")<1 || string.IsNullOrWhiteSpace(Get("Enrichment","PythonExecutable")))throw new ArgumentException("Invalid Yahoo enrichment settings.");
         if(Num("Momentum","MinNewsScore")>10)throw new ArgumentException("News score must be 0–10.");
         if(Int("Discovery","RescanIntervalSeconds",60)<10 || Int("Discovery","ScanTimeoutSeconds",30)<5 || Int("Discovery","HistoryTimeoutSeconds",60)<10)throw new ArgumentException("Invalid discovery timing (scan interval ≥10s, scan timeout ≥5s, history timeout ≥10s).");
         if(Int("Volume","AverageVolumeDays") is <1 or >60 || Num("Volume","HistoricalVolumeMultiplier")<=0 || Get("Volume","HistoryBarSize")!="5 mins") throw new ArgumentException("V1 requires 5-minute history, positive volume multiplier and 1–60 baseline days.");
