@@ -23,6 +23,7 @@ internal sealed class ScannerManager : IDisposable
     int requestId=1000; int Id()=>++requestId;
     DateTimeOffset nextRequest=DateTimeOffset.MinValue, cycleStart=DateTimeOffset.MinValue;
     DateTimeOffset? nextCycle;
+    TimeSpan? lastCycleDuration;
     public bool Cycling{get;private set;}
     public int Revision{get;private set;}
     public string Status{get;private set;}="Connecting to IB Gateway…";
@@ -59,20 +60,27 @@ internal sealed class ScannerManager : IDisposable
     {
         if(terminated)return;
         try {
-            for(int i=0;i<3000 && ib.TryRead(out var evt);i++) Handle(evt.Name,evt.Args);
+            long pumpStart=System.Diagnostics.Stopwatch.GetTimestamp();
+            for(int i=0;i<15000 && System.Diagnostics.Stopwatch.GetElapsedTime(pumpStart)<TimeSpan.FromMilliseconds(40) && ib.TryRead(out var evt);i++) Handle(evt.Name,evt.Args);
             var now=DateTimeOffset.UtcNow;
             if((ConnectionState is "CONNECTING" or "PORT OPEN" or "HANDSHAKE") && now-connectStarted>TimeSpan.FromSeconds(20)){Fail("FAILED","IBKR API handshake timed out; check Gateway API settings and client ID.");return;}
             if(!ApiConnected || !ib.Ready)return;
             if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
                 foreach(var id in scans.Keys.ToArray())CompleteScan(id,"Scan timed out",false);
             if(Cycling && now>=nextRequest){
-                var stock=stocks.Values.FirstOrDefault(s=>s.HistoryId==0 && !historyErrors.ContainsKey(s.ConId));
-                if(stock!=null){
+                int free=Math.Max(0,config.Int("General","MaxInitialHistoryInFlight",10)-historyStarted.Count);
+                int count=Math.Min(config.Int("General","HistoryBatchSize",5),free);
+                var batch=members.Where(id=>stocks.TryGetValue(id,out var stock)&&stock.HistoryId==0&&!historyErrors.ContainsKey(id))
+                    .Take(count).Select(id=>stocks[id]).ToArray();
+                foreach(var stock in batch){
                     try{if(stock.QuoteId==0){stock.QuoteId=Id();quoteIds[stock.QuoteId]=stock;ib.Quote(stock.QuoteId,stock.Contract);}}
                     catch(Exception ex){quoteErrors[stock.ConId]=ex.GetBaseException().Message;log.Write("WARN",$"Quote {stock.Symbol}: {quoteErrors[stock.ConId]}");}
                     try{stock.HistoryId=Id();historyIds[stock.HistoryId]=stock;historyStarted[stock.HistoryId]=now;ib.History(stock.HistoryId,stock.Contract,config);log.Write("INFO",$"Requested quotes / history: {stock.Symbol}");}
                     catch(Exception ex){FailHistory(stock,ex.GetBaseException().Message);}
+                }
+                if(batch.Length>0){
                     nextRequest=now.AddMilliseconds(config.Int("General","RequestIntervalMs",1500));Revision++;
+                    log.Write("INFO",$"History batch: {batch.Length} dispatched | {historyStarted.Count} initial requests in flight");
                 }
             }
             foreach(var pair in historyStarted.ToArray()){
@@ -80,7 +88,8 @@ internal sealed class ScannerManager : IDisposable
             }
             if(Cycling && scans.Count==0 && stocks.Values.All(x=>x.HistoryReady||historyErrors.ContainsKey(x.ConId))){
                 Cycling=false;nextCycle=now.AddSeconds(config.Int("Discovery","RescanIntervalSeconds",60));
-                Status="Discovery cycle complete";log.Write("INFO",Status);Revision++;
+                lastCycleDuration=now-cycleStart;
+                Status=$"Discovery cycle complete in {lastCycleDuration.Value.TotalSeconds:0.0}s";log.Write("INFO",Status);Revision++;
             }
             if(!Cycling && nextCycle.HasValue && now>=nextCycle.Value && config.Bool("Discovery","AutoRescan",true))Rescan();
         }catch(Exception e){Report(e.GetBaseException().Message);}
@@ -100,7 +109,7 @@ internal sealed class ScannerManager : IDisposable
             if(!ApiConnected)return ConnectionState+(PortReachable?" • Port reachable":"");
             if(Cycling)return scans.Count>0?"Scanning — waiting for "+scans.Count+" response(s)":"Fetching ticker data";
             if(!config.Bool("Discovery","AutoRescan",true))return "Complete • Manual rescan";
-            return "Complete • Next scan in "+Math.Max(0,(int)Math.Ceiling(((nextCycle??DateTimeOffset.UtcNow)-DateTimeOffset.UtcNow).TotalSeconds))+"s";
+            return "Complete"+(lastCycleDuration.HasValue?$" in {lastCycleDuration.Value.TotalSeconds:0.0}s":"")+" • Next scan in "+Math.Max(0,(int)Math.Ceiling(((nextCycle??DateTimeOffset.UtcNow)-DateTimeOffset.UtcNow).TotalSeconds))+"s";
         }
     }
     bool HasTodayCandle(Stock s,DateTimeOffset now)=>s.Bars.Count>0 && s.Bars.Values.Reverse().Take(2).Any(b=>b.Volume>=0 && MarketMath.ET(b.Start).Date==MarketMath.ET(now).Date && b.Start.AddMinutes(5)<=now);
@@ -200,7 +209,7 @@ internal sealed class ScannerManager : IDisposable
                     if(errorCode==1102 && ib.Ready){ConnectionState="CONNECTED";Status="IBKR upstream restored";LastError="";log.Write("INFO",Status);}
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
                     int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
-                    if(expectedCancel.Contains(failedId) && (errorCode is 162 or 366 or 300)){expectedCancel.Remove(failedId);break;}
+                    if(expectedCancel.Contains(failedId) && (errorCode is 162 or 365 or 366 or 300)){expectedCancel.Remove(failedId);break;}
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
                         if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
                         else if(historyIds.TryGetValue(failedId,out var hfailed)&&!hfailed.HistoryReady)FailHistory(hfailed,msg);
