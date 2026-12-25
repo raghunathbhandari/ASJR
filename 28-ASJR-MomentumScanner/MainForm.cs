@@ -17,6 +17,9 @@ internal sealed class MainForm : Form
     int renderedYahooRevision=-1;
     string WatchlistPath=>Path.Combine(home,"last-watchlist.txt");
     readonly DataGridView rawGrid=NewGrid(),dataGrid=NewGrid(),momentumGrid=NewGrid();
+    static readonly SortKey[] DefaultDetailSort=[new("Gap %",true),new("News Sentiment",true),new("Today Vol",true)];
+    static readonly SortKey[] DefaultMomentumSort=[new("Score",true),new("15m %",true),new("RVOL",true)];
+    SortKey[] detailSort=(SortKey[])DefaultDetailSort.Clone(),momentumSort=(SortKey[])DefaultMomentumSort.Clone();
     readonly Label rawHeading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label momentumHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
@@ -82,6 +85,7 @@ internal sealed class MainForm : Form
         AddColumns(momentumGrid,[("Ticker",76),("News Sentiment",100),("Rev YoY %",75),("Earnings",160),("Source",85),("Score",64),("Known",60),("Gain %",65),("Price",72),("Gap %",65),("5m %",62),("15m %",62),("30m %",62),("RVOL",62),("Data",130)]);
         momentumPanel.Controls.Add(momentumGrid);momentumPanel.Controls.Add(momentumHeading);
         AddCopyMenu(rawGrid,true);AddCopyMenu(dataGrid,false);AddCopyMenu(momentumGrid,false);
+        LoadBoardSorts();ConfigureBoardSorting(dataGrid);ConfigureBoardSorting(momentumGrid);
         momentumGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(momentumGrid,ev);
         body.Controls.Add(rawPanel,0,0);body.Controls.Add(detailPanel,0,1);body.Controls.Add(momentumPanel,0,2);
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
@@ -218,7 +222,86 @@ internal sealed class MainForm : Form
         return grid;
     }
     static void AddColumns(DataGridView grid,(string Name,int Weight)[] columns){foreach(var column in columns){int ci=grid.Columns.Add(column.Name,column.Name);grid.Columns[ci].FillWeight=column.Weight;grid.Columns[ci].MinimumWidth=Math.Clamp(column.Weight,68,190);grid.Columns[ci].SortMode=DataGridViewColumnSortMode.NotSortable;}}
-    void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";if(!section.ContainsKey("FontSize"))section["FontSize"]="10";}
+    void EnsureThemeSetting(){if(!config.Sections.TryGetValue("UI",out var section))config.Sections["UI"]=section=new(StringComparer.OrdinalIgnoreCase);if(!section.ContainsKey("Theme"))section["Theme"]="Monk";if(!section.ContainsKey("FontSize"))section["FontSize"]="10";
+        section.TryAdd("DetailSort",BoardSort.Format(DefaultDetailSort));section.TryAdd("MomentumSort",BoardSort.Format(DefaultMomentumSort));
+    }
+    static bool Sortable(string column)=>column is not ("Data" or "Data / Progress");
+    SortKey[] SortKeys(DataGridView grid)=>grid==dataGrid?detailSort:momentumSort;
+    void LoadBoardSorts()
+    {
+        detailSort=BoardSort.Parse(config.Get("UI","DetailSort"),DefaultDetailSort,dataGrid.Columns.Cast<DataGridViewColumn>().Where(c=>Sortable(c.Name)).Select(c=>c.Name));
+        momentumSort=BoardSort.Parse(config.Get("UI","MomentumSort"),DefaultMomentumSort,momentumGrid.Columns.Cast<DataGridViewColumn>().Where(c=>Sortable(c.Name)).Select(c=>c.Name));
+    }
+    static bool DefaultDescending(string column)=>column is not ("Ticker" or "Source");
+    void ChangeBoardSort(DataGridView grid,SortKey[] keys)
+    {
+        string setting=grid==dataGrid?"DetailSort":"MomentumSort";
+        if(grid==dataGrid)detailSort=keys;else momentumSort=keys;
+        EnsureThemeSetting();config.Sections["UI"][setting]=BoardSort.Format(keys);
+        try{config.Save(ConfigPath);log.Write("INFO",setting+": "+BoardSort.Format(keys));}
+        catch(Exception ex){log.Write("WARN","Sort settings could not be saved: "+ex.Message);}
+        RefreshSortHeaders(grid);Render();
+    }
+    void ConfigureBoardSorting(DataGridView grid)
+    {
+        foreach(DataGridViewColumn column in grid.Columns){
+            if(!Sortable(column.Name))continue;
+            string name=column.Name;
+            var context=new ContextMenuStrip();
+            for(int i=0;i<3;i++){
+                int priority=i;
+                var item=new ToolStripMenuItem("Set sort priority "+(i+1));
+                item.Click+=(_,_)=>ChangeBoardSort(grid,BoardSort.Assign(SortKeys(grid),new(name,DefaultDescending(name)),priority));
+                context.Items.Add(item);
+            }
+            var reverse=new ToolStripMenuItem("Reverse sort direction");
+            reverse.Click+=(_,_)=>{
+                var keys=SortKeys(grid);int index=Array.FindIndex(keys,k=>k.Column==name);
+                if(index>=0)ChangeBoardSort(grid,BoardSort.Reverse(keys,index));
+            };
+            context.Items.Add(reverse);context.Items.Add(new ToolStripSeparator());
+            context.Items.Add("Restore default three sorts",null,(_,_)=>ChangeBoardSort(grid,(SortKey[])(grid==dataGrid?DefaultDetailSort:DefaultMomentumSort).Clone()));
+            context.Opening+=(_,_)=>{
+                int index=Array.FindIndex(SortKeys(grid),k=>k.Column==name);
+                for(int i=0;i<3;i++)((ToolStripMenuItem)context.Items[i]).Checked=index==i;
+                reverse.Enabled=index>=0;
+            };
+            column.HeaderCell.ContextMenuStrip=context;
+        }
+        grid.ColumnHeaderMouseClick+=(_,e)=>{
+            if(e.Button!=MouseButtons.Left||e.ColumnIndex<0)return;
+            string name=grid.Columns[e.ColumnIndex].Name;
+            if(!Sortable(name))return;
+            var keys=SortKeys(grid);int index=Array.FindIndex(keys,k=>k.Column==name);
+            if((ModifierKeys&Keys.Shift)==Keys.Shift){
+                ChangeBoardSort(grid,index>=0?BoardSort.Reverse(keys,index):BoardSort.Assign(keys,new(name,DefaultDescending(name)),2));
+            }else{
+                ChangeBoardSort(grid,index==0?BoardSort.Reverse(keys,0):BoardSort.Promote(keys,new(name,DefaultDescending(name))));
+            }
+        };
+    }
+    void RefreshSortHeaders(DataGridView grid)
+    {
+        var keys=SortKeys(grid);
+        grid.ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.True;
+        grid.ColumnHeadersHeight=Math.Max(52,grid.Font.Height*2+12);
+        foreach(DataGridViewColumn column in grid.Columns){
+            string name=column.Name;
+            int index=Array.FindIndex(keys,k=>k.Column==name);
+            string label=name=="News Sentiment"?"News":name;
+            column.HeaderText=index>=0?(index+1)+(keys[index].Descending?"↓ ":"↑ ")+label:label;
+            if(!Sortable(name))continue;
+            string extra=name switch{
+                "Ticker"=>" Double-click data for TradingView web chart.",
+                "News Sentiment"=>" Sorts by signed Yahoo sentiment; legacy /10 scores are not comparable. Double-click data for news.",
+                "Rev YoY %"=>" Double-click data for financial statements.",
+                "Earnings"=>" Sorts by last reported EPS surprise %, not the estimate. Double-click data for earnings.",
+                _=>""
+            };
+            column.HeaderCell.ToolTipText=name+(index>=0?$" — priority {index+1}, {(keys[index].Descending?"descending":"ascending")}.":".")+" Click: primary sort; Shift-click: change direction or replace third; right-click: choose priority 1/2/3."+extra;
+            if(column.HeaderCell.ContextMenuStrip!=null)theme.Apply(column.HeaderCell.ContextMenuStrip);
+        }
+    }
     void ChangeTheme(string name)
     {
         EnsureThemeSetting();config.Sections["UI"]["Theme"]=name;theme=ScannerTheme.Get(name);
@@ -235,7 +318,7 @@ internal sealed class MainForm : Form
         rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
         detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
     }
-    void ApplyTheme(){ApplyTypography();theme.Apply(this);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
+    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     string Applied(string list,string name)
     {
@@ -267,7 +350,7 @@ internal sealed class MainForm : Form
     void Connect(){scanner?.Dispose();scanner=new(config,home,log);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
-        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
+        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }}
     static string Number(double? n,string fmt)=>n?.ToString(fmt,CultureInfo.InvariantCulture)??"N/A";
@@ -283,7 +366,17 @@ internal sealed class MainForm : Form
         content.LinkClicked+=(_,ev)=>{if(Uri.TryCreate(ev.LinkText,UriKind.Absolute,out var uri)&&uri.Scheme==Uri.UriSchemeHttps)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true});};
         form.Controls.Add(content);theme.Apply(form);form.ShowDialog(this);
     }
-    sealed record DisplayEnrichment(string NewsText,string RevenueText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label);
+    sealed record DisplayEnrichment(string NewsText,string RevenueText,string EarningsText,double? Revenue,double? LegacyNews,bool? Positive,string NewsTip,string RevenueTip,string EarningsTip,string? Label,double? Sentiment,double? EpsSurprise);
+    sealed record BoardItem(ScannerManager.Detailed Detail,MarketMath.Strength Strength,DisplayEnrichment Yahoo);
+    static IComparable? BoardValue(BoardItem item,string column)
+    {
+        var r=item.Detail.Data;var y=item.Yahoo;
+        return column switch {
+            "Ticker"=>r.Symbol,"Source"=>item.Detail.Source,"News Sentiment"=>y.Sentiment,"Rev YoY %"=>y.Revenue,"Earnings"=>y.EpsSurprise,
+            "Gain %"=>r.Gain,"Price"=>r.Price,"Today Δ $"=>r.Change,"Gap %"=>r.Gap,"5m %"=>r.M5,"15m %"=>r.M15,"30m %"=>r.M30,
+            "Today Vol"=>r.TodayVol,"Avg Vol"=>r.AvgVol,"RVOL"=>r.Rvol,"Score"=>(double)item.Strength.Met,"Known"=>(double)item.Strength.Known,_=>null
+        };
+    }
     static string Outcome(string? state,DateTimeOffset? checkedAt,bool fresh,string empty,bool expiredValue=false)
     {
         if(state=="Fetching")return "Fetching";
@@ -315,7 +408,7 @@ internal sealed class MainForm : Form
         string newsTip=freshNews?string.Join("\n",y!.Headlines?.Select(h=>$"{h.Published:u} | {h.Source} | {h.Title}")??[]):legacy.HasValue?$"{e!.NewsSource} | {e.NewsAt:u}":$"{newsOutcome} | Last checked: {y?.NewsChecked:u} | {y?.Error}";
         string revTip=freshFund?$"{y!.RevenueSource} | period {y.RevenuePeriod??"not confirmed"} | sector {y.Sector??"N/A"} {y.SectorETF??""} | net income {y.NetIncome}":rev.HasValue?$"{e!.RevenueSource} | {e.RevenueAt:u}":$"{revOutcome} | Last checked: {y?.FinancialChecked:u} | {y?.Error}";
         string earnTip=freshEarn?$"Next EPS estimate {y!.EarningsAvg}; date {y.EarningsDate}; latest reported quarter {y.EpsQuarter}; actual {y.EpsActual}; estimate {y.EpsEstimate}; surprise {y.EpsSurprise:0.00}%":$"{earnOutcome} | Last checked: {y?.EarningsChecked:u} | {y?.Error}";
-        return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null);
+        return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null,freshNews?y!.Sentiment:null,freshEarn?y!.EpsSurprise:null);
     }
     void StyleYahoo(DataGridViewRow row,DisplayEnrichment y)
     {
@@ -351,13 +444,16 @@ internal sealed class MainForm : Form
         int scroll=dataGrid.FirstDisplayedScrollingRowIndex;
         dataGrid.Columns["RVOL"]!.Visible=config.Bool("Volume","ShowRelativeVolume",true);
         dataGrid.Rows.Clear();
-        var candidates=new List<(ScannerManager.Detailed Detail,MarketMath.Strength Strength,DisplayEnrichment Yahoo)>();
+        var items=new List<BoardItem>();
         var details=scanner?.Details()??[];
         if(details.Length==0 && yahooSymbols.Length>0)details=yahooSymbols.Select((s,i)=>new ScannerManager.Detailed(new Row(s,null,null,null,null,null,null,null,null,null,null,i,"N/A"),lastWatchlist.Contains(s,StringComparer.OrdinalIgnoreCase)?"Cached list":"Manual list","IBKR data unavailable",false)).ToArray();
         foreach(var detail in details){
             var r=detail.Data;var y=Display(r.Symbol,now);
             var strength=MarketMath.MomentumStrength(r,y.LegacyNews,y.Revenue,config,y.Positive);
-            if(detail.Fresh && r.Price.HasValue && strength.Moving)candidates.Add((detail,strength,y));
+            items.Add(new(detail,strength,y));
+        }
+        foreach(var item in BoardSort.Apply(items,detailSort,BoardValue)){
+            var detail=item.Detail;var r=detail.Data;var y=item.Yahoo;
             int i=dataGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,detail.Source,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Change,Signed),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),detail.Progress);
             var row=dataGrid.Rows[i];StyleYahoo(row,y);
             foreach(var col in new[]{5,7,8,9,10,11})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var v))row.Cells[col].Style.ForeColor=v>0?theme.Positive:v<0?theme.Negative:theme.Text;
@@ -366,12 +462,12 @@ internal sealed class MainForm : Form
         if(scroll>=0 && scroll<dataGrid.Rows.Count)dataGrid.FirstDisplayedScrollingRowIndex=scroll;
         string? selectedMomentum=momentumGrid.CurrentRow?.Cells[0].Value as string;
         momentumGrid.Rows.Clear();
-        var top=candidates.OrderByDescending(x=>x.Strength.Met).ThenByDescending(x=>x.Detail.Data.M15??double.MinValue).ThenByDescending(x=>x.Detail.Data.Rvol??double.MinValue).Take(config.Int("Momentum","TopCount",10)).ToArray();
-        foreach(var item in top){
+        var top=items.Where(x=>x.Detail.Fresh && x.Detail.Data.Price.HasValue && x.Strength.Moving).OrderByDescending(x=>x.Strength.Met).ThenByDescending(x=>x.Detail.Data.M15??double.MinValue).ThenByDescending(x=>x.Detail.Data.Rvol??double.MinValue).Take(config.Int("Momentum","TopCount",10)).ToArray();
+        foreach(var item in BoardSort.Apply(top,momentumSort,BoardValue)){
             var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
         }
-        momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Ranked by strength, then 15m change");
+        momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Selected by strength; display sorted by numbered headers");
         if(scanner?.DataProgress.Contains("No current-session candles found")==true)momentumHeading.Text+=" • No current-session candles found";
     }
 }
