@@ -1,0 +1,55 @@
+# ASJR Momentum Scanner — V1
+
+Windows desktop watchlist discovery, separate from DeepChart charting and IBKR order execution. **No order-placement methods or automated trades.** No traditional momentum indicators are required.
+
+## Quick start
+
+1. Install .NET 8 SDK (Windows) and the official IBKR TWS API C# package: https://www.interactivebrokers.com/campus/ibkr-api-page/
+2. In the folder run `dotnet build -c Release`, or open `ASJR.Scanner.csproj` in Visual Studio. The result is `bin/Release/net8.0-windows/ASJR.Scanner.exe` (requires .NET Desktop Runtime 8).
+3. Start IB Gateway manually. Enable socket clients and **Read-Only API**; choose a unique client ID. Default port 4002 is paper; change to 4001 for live if desired. No credentials go into this application.
+4. Launch ASJR.Scanner.exe. The main form opens with three empty boards. Open Setup to set your actual C# SDK DLL's absolute path (typically CSharpAPI.dll, name varies by SDK). Keep any dependencies next to your DLL. Alternatively copy the locally installed DLL/dependencies to `%LOCALAPPDATA%/ASJR/MomentumScanner/lib/`. Do not distribute the broker SDK in this repository.
+5. Confirm the Setup form; the app saves `%LOCALAPPDATA%/ASJR/MomentumScanner/ASJR.ini` and reconnects. The bundled INI is a template, not overwritten on subsequent releases. File → Open settings folder opens the location. The API is loaded at runtime and uses a callback proxy to avoid generating a version-specific EWrapper implementation. A compatible IBKR C# SDK and running Gateway are required for live operation.
+6. Inspect the status line; IBKR returns supported scan metadata to `scanner-parameters.xml`. Check actual scan codes and permissions, and edit the three groups in Setup. No need for a second dxFeed subscription for this app; API-compatible IBKR Level 1 data is required for real-time quotes and history. Basic scanner discovery alone does not require that subscription.
+7. Double-click a ticker to copy the symbol into DeepChart. Confirm Direction → Location → Aggression and manage execution outside the scanner.
+
+## Boards
+
+Each group uses editable IBKR scanner subscriptions, a deduplicated candidate pool and a configurable top-N limit (default ten). A symbol may appear in more than one board; it consumes one quote/history subscription.
+
+| Group | Default discovery | Local sorting |
+| --- | --- | --- |
+| Gap Up | TOP_OPEN_PERC_GAIN | Opening gap descending (positive magnitude ≥ 1%) |
+| Momentum | HOT_BY_VOLUME, TOP_PERC_GAIN, TOP_PERC_LOSE | Absolute 15-minute return descending (≥ 0.5%, both directions) |
+| Gap Down | TOP_OPEN_PERC_LOSE | Opening gap ascending (negative magnitude ≥ 1%) |
+
+Codes are candidate defaults pending actual Gateway scanner XML confirmation; invalid codes produce visible errors rather than synthetic results. This is not a market-wide tick stream. Broker scanner refresh is asynchronous; the display uses its own reload interval. Candidate pools are limited by candidate counts and a fair group-round-robin subscription cap. Request pacing and filters are configurable; tune under your actual IBKR limits. The max data subscription setting is an app cap, not the number of lines your IBKR account is guaranteed.
+
+## Columns and definitions
+
+- Ticker, latest price, gain from previous RTH close, dollar change from today's RTH open and opening gap percentage.
+- 5, 15 and 30 minute returns: calculated using completed, contiguous regular-hours five-minute bars. Momentum is signed in the grid and absolute by default for Group B. No incomplete bar or future bar included.
+- Today's volume: sum of **completed RTH five-minute bars** from today's 09:30 ET open. It updates as bars complete, not on every trade. Avg Vol: mean of configured prior full regular sessions (default 20; short sessions excluded). If history is incomplete, unavailable or shorter than that baseline, show N/A. Increase history duration if needed. Confirm historical volume is in shares in Gateway settings; HistoricalVolumeMultiplier allows explicit normalization; no mixing of streaming and historical volume units.
+- RVOL: today's cumulative completed-bar volume divided by average cumulative volume at the same elapsed RTH bar count, using those same prior full days. No denominator = N/A. This excludes premarket activity.
+- Price uses live last trade when the feed is confirmed live, recent and current-session history exists; otherwise a current-session completed close is clearly marked HIST / WAIT / STALE. No delayed tick is silently treated as live. US/Eastern session calculations, not UK fixed open times; V1 has no standalone exchange holiday/early-close calendar. Rates on corporate-action dates may be affected by broker adjustments; verify with chart.
+- Gap needs an observed 09:30 ET bar and previous contiguous normal/half-day close. Data needs at least one complete bar, so gap board does not claim an opening price before 09:35 ET. A stock may disappear if its data is not available.
+- News Score (0–10) and latest reported revenue growth YoY %: optional enrichment from a local JSON file, **not computed by IBKR**. No automated news scoring or fundamental-data retrieval has been implemented yet. Missing, invalid or stale fields show N/A. See enrichment.example.json (empty, intentionally).
+- Scores, candidate lists and gap thresholds are research heuristics, not win probabilities or executable signals.
+
+## Setup / INI
+
+The Setup form exposes every supplied INI key, grouped by section. Edit scan codes (comma-separated), scan instrument, location, ranking mode, constraints, market data type, history and refresh options. Additional broker scanner filter tags can be added in each group using `Filter.<IBKR tag>=value`; consult scanner-parameters.xml for valid tags. MinMarketCap is sent as usdMarketCapAbove to IBKR when nonzero. All filter values are optional, zero means disabled; thresholds are magnitudes. UI supports market data type 1/2/3/4 (live/frozen/delayed/delayed frozen), but history fallback is visibly marked. Broker/API errors and disconnections appear in status. Reconnect manually via menu; no passwords are stored. No existing ASJR/VPS files need to change.
+
+For enrichment file, each JSON object may have symbol, newsScore, newsAt (ISO UTC), newsSource, revenueGrowth (percentage points, i.e. 12.4 = +12.4%), revenueAt (publication time ISO UTC), revenueSource. Keep only licensed/authorized source references and values; don't store private data in Git.
+
+## Validation
+
+Run local arithmetic/config checks from the Windows build directory:
+`ASJR.Scanner.exe --self-test`
+
+Manual integration checklist: connect in read-only mode; confirm scanner-parameters.xml generated; verify scan codes on your Gateway; compare 3 known stocks' prior close, session open, latest price and completed 5-minute volume against DeepChart; verify RVOL baseline; disconnect/reconnect; modify INI through Setup; check no placeholders presented as real data. Confirm news/fundamentals JSON values and timestamps if supplied.
+
+**Delivery status:** source implementation, not a compiled EXE. The development environment has no .NET SDK or Windows UI runtime; compilation, live Gateway behavior, exact SDK compatibility and performance are unverified. The SDK is deliberately not vendored. A Windows build and Gateway smoke test are the next steps.
+
+Official docs: [Market scanner subscriptions](https://www.interactivebrokers.com/docs/tws-api/doc/market-scanner/subscription) · [Historical bars](https://www.interactivebrokers.com/docs/tws-api/doc/md/historical-bars) · [Streaming data](https://www.interactivebrokers.com/docs/tws-api/doc/md/streaming-data).
+
+Part of ASJR Mission 300: discover opportunities; do not replace the existing execution strategy.
