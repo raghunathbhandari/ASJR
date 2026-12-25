@@ -20,7 +20,7 @@ internal sealed class MainForm : Form
     readonly ToolStripStatusLabel status=new(){Spring=true,TextAlign=ContentAlignment.MiddleLeft};
     readonly ToolStripStatusLabel logsLink=new(){Text="View Logs",IsLink=true};
     readonly ToolStripMenuItem ibIndicator=new(){Alignment=ToolStripItemAlignment.Right,ToolTipText="Click to view IBKR connection logs"};
-    readonly System.Windows.Forms.Timer timer=new(){Interval=500};
+    readonly System.Windows.Forms.Timer timer=new(){Interval=100};
     DateTimeOffset nextRender=DateTimeOffset.MinValue;
     int renderedRevision=-1;
     string rawSignature="";
@@ -33,8 +33,10 @@ internal sealed class MainForm : Form
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
             config=Ini.Load(ConfigPath);
-            if(config.UpgradeMomentumPreset()){var backup=ConfigPath+".pre-momentum-preset."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);config.Validate();config.Save(ConfigPath);log.Write("INFO","Applied separate scanner preset; previous INI backed up: "+backup);}
+            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk();
+            if(preset){var backup=ConfigPath+".pre-momentum-preset."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","Applied separate scanner preset; previous INI backed up: "+backup);}
             config.Validate();
+            if(preset||bulk){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
         var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Exit",null,(_,_)=>Close());
