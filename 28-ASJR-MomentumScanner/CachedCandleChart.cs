@@ -5,6 +5,13 @@ namespace ASJR.Scanner;
 
 // Read-only chart data derived from the scanner's existing OHLCV cache.
 internal sealed record CachedChartSnapshot(DateTimeOffset Cutoff,V2.Candle[] Minute,V2.Candle[] Daily);
+// Deliberately independent of the green/purple candle palette.
+internal static class ChartReferencePalette
+{
+    internal static readonly Color Prior=Color.FromArgb(255,93,105),Premarket=Color.FromArgb(70,171,255),
+        Opening=Color.FromArgb(255,223,54),Session=Color.FromArgb(255,151,52),
+        Vwap=Color.FromArgb(255,232,126),Signal=Color.FromArgb(248,248,248),Last=Color.FromArgb(202,210,219);
+}
 internal static class CachedChartMath
 {
     internal static readonly TimeZoneInfo UK=TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time");
@@ -39,7 +46,7 @@ internal static class CachedChartMath
     {
         var output=new List<Level>();
         var prior=s.Daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<day.Date&&b.At.UtcDateTime.Date<MarketMath.ET(s.Cutoff).Date).OrderBy(b=>b.At).LastOrDefault();
-        var daily=Color.FromArgb(168,133,232);var pre=Color.FromArgb(91,193,219);var opening=Color.FromArgb(196,181,253);var rth=Color.FromArgb(112,182,154);
+        var daily=ChartReferencePalette.Prior;var pre=ChartReferencePalette.Premarket;var opening=ChartReferencePalette.Opening;var rth=ChartReferencePalette.Session;
         if(prior!=null){string date=prior.At.ToString("dd MMM",CultureInfo.InvariantCulture);output.Add(new("PDH "+date,prior.High,daily));output.Add(new("PDL "+date,prior.Low,daily));}
         var all=Session(s,day,false);var pm=all.Where(b=>b.At<At(day,9,30)).ToArray();
         if(pm.Length>0){output.Add(new("PMH*",pm.Max(b=>b.High),pre));output.Add(new("PML*",pm.Min(b=>b.Low),pre));}
@@ -197,27 +204,47 @@ internal sealed class CandlePlot : Control
             g.DrawRectangle(pen,x-body/2,top,body,height);
             float vh=(float)(c.Volume/peak*Math.Max(1,volumeRect.Height-8));g.FillRectangle(fill,x-body/2,volumeRect.Bottom-vh,body,vh);
         }
-        using(var vp=new Pen(Color.FromArgb(209,184,121),1.5f))
+        using(var vp=new Pen(ChartReferencePalette.Vwap,2f))
             for(int i=1;i<vwap.Length;i++)if(vwap[i].At-vwap[i-1].At==TimeSpan.FromMinutes(1))
                 g.DrawLine(vp,X(Minute(vwap[i-1].At)+.5),Y(vwap[i-1].Price),X(Minute(vwap[i].At)+.5),Y(vwap[i].Price));
         var drawn=new List<(string Name,double Price,Color Color)>();
-        void Line(string name,double p,Color color,DashStyle dash){
-            if(p<lo||p>hi)return;float y=Y(p);using var line=new Pen(color){DashStyle=dash};g.DrawLine(line,priceRect.Left,y,priceRect.Right,y);drawn.Add((name,p,color));
+        void Line(string name,double p,Color color,DashStyle dash,float width=1.7f){
+            if(p<lo||p>hi)return;float y=Y(p);using var line=new Pen(color,width){DashStyle=dash};g.DrawLine(line,priceRect.Left,y,priceRect.Right,y);drawn.Add((name,p,color));
         }
         foreach(var r in refs)Line(r.Name,r.Price,r.Color,DashStyle.Dash);
         if(signal!=null){
-            Line("Signal level",signal.Level,Color.Gold,DashStyle.DashDot);
-            float sx=X(Minute(signal.At));if(sx>=priceRect.Left&&sx<=priceRect.Right){using var p=new Pen(Color.Gold){DashStyle=DashStyle.Dot};g.DrawLine(p,sx,priceRect.Top,sx,volumeRect.Bottom);using var gold=new SolidBrush(Color.Gold);g.DrawString(signal.Side+" "+CachedChartMath.UKTime(signal.At).ToString("HH:mm")+" UK",Font,gold,sx+3,priceRect.Top+2);}
+            Line("Signal level",signal.Level,ChartReferencePalette.Signal,DashStyle.DashDot,2f);
+            float sx=X(Minute(signal.At));if(sx>=priceRect.Left&&sx<=priceRect.Right){using var p=new Pen(ChartReferencePalette.Signal,1.8f){DashStyle=DashStyle.Dot};g.DrawLine(p,sx,priceRect.Top,sx,volumeRect.Bottom);using var gold=new SolidBrush(ChartReferencePalette.Signal);g.DrawString(signal.Side+" "+CachedChartMath.UKTime(signal.At).ToString("HH:mm")+" UK",Font,gold,sx+3,priceRect.Top+2);}
         }
-        Line("Last",bars[^1].Close,TextColor,DashStyle.Dot);
+        Line("Last",bars[^1].Close,ChartReferencePalette.Last,DashStyle.Dot,1.3f);
         if(selected>=0&&selected<bars.Length){float x=X(Minute(bars[selected].At)+tf*.5);if(x>=priceRect.Left&&x<=priceRect.Right){using var pen=new Pen(Color.FromArgb(132,168,176),1){DashStyle=DashStyle.Dot};g.DrawLine(pen,x,priceRect.Top,x,volumeRect.Bottom);}}
         if(cursor is Point pt&&priceRect.Contains(pt)){using var p=new Pen(Color.FromArgb(132,168,176)){DashStyle=DashStyle.Dot};g.DrawLine(p,priceRect.Left,pt.Y,priceRect.Right,pt.Y);}
         g.Restore(state);
         if(showLabels){
-            float previousY=priceRect.Top-Font.Height;
-            foreach(var r in drawn.OrderBy(r=>Y(r.Price))){
-                float y=Math.Max(Y(r.Price)-Font.Height/2f,previousY+Font.Height);if(y>priceRect.Bottom-Font.Height)break;
-                using var brush=new SolidBrush(r.Color);g.DrawString(r.Name+" "+r.Price.ToString("N2"),Font,brush,priceRect.Left+4,y);previousY=y;
+            var ordered=drawn.OrderBy(r=>Y(r.Price)).ToArray();
+            using var labelFont=new Font(Font,FontStyle.Bold);
+            float labelHeight=labelFont.Height+4;
+            var positions=new float[ordered.Length];
+            for(int i=0;i<ordered.Length;i++){
+                float wanted=Math.Clamp(Y(ordered[i].Price)-labelHeight/2,priceRect.Top,Math.Max(priceRect.Top,priceRect.Bottom-labelHeight));
+                positions[i]=i==0?wanted:Math.Max(wanted,positions[i-1]+labelHeight);
+            }
+            // Backward pass keeps close levels at the bottom readable too.
+            if(positions.Length>0&&positions[^1]+labelHeight>priceRect.Bottom){
+                positions[^1]=priceRect.Bottom-labelHeight;
+                for(int i=positions.Length-2;i>=0;i--)positions[i]=Math.Min(positions[i],positions[i+1]-labelHeight);
+            }
+            using var background=new SolidBrush(Color.FromArgb(240,Bg));
+            for(int i=0;i<ordered.Length;i++){
+                var r=ordered[i];float y=positions[i];
+                if(y<priceRect.Top||y+labelHeight>priceRect.Bottom+.1f)continue;
+                string label=r.Name+" "+r.Price.ToString("N2");
+                var size=g.MeasureString(label,labelFont);float x=priceRect.Left+13;
+                using var brush=new SolidBrush(r.Color);using var leader=new Pen(r.Color,1.2f);
+                g.DrawLine(leader,priceRect.Left,Y(r.Price),x,y+labelHeight/2);
+                g.FillRectangle(background,x,y,size.Width+8,labelHeight);
+                g.FillRectangle(brush,x,y,3,labelHeight);
+                g.DrawString(label,labelFont,brush,x+6,y+1);
             }
         }
         for(int i=0;i<=6;i++){double t=left+(right-left)*i/6;string stamp=CachedChartMath.UKTime(Stamp(t)).ToString("HH:mm");float x=X(t);var size=g.MeasureString(stamp,Font);g.DrawString(stamp,Font,text,Math.Clamp(x-size.Width/2,priceRect.Left,priceRect.Right-size.Width),volumeRect.Bottom+7);}

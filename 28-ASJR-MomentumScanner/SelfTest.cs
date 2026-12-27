@@ -136,6 +136,9 @@ internal static class SelfTest
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Price==104&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Price==101,"chart levels use prior daily and completed opening range");
         Check(!CachedChartMath.Levels(chartSnapshot with {Minute=chartMinutes.Skip(1).ToArray()},chartDay,5).Any(l=>l.Name.StartsWith("ORH")),"missing first minute makes OR unavailable");
         Check(CachedChartMath.Vwap(chartSnapshot,chartDay).Length==6,"VWAP estimate from completed observed minutes");
+        var refPalette=new[]{ChartReferencePalette.Prior,ChartReferencePalette.Premarket,ChartReferencePalette.Opening,ChartReferencePalette.Session,ChartReferencePalette.Vwap,ChartReferencePalette.Signal,ChartReferencePalette.Last};
+        Check(refPalette.Distinct().Count()==refPalette.Length&&refPalette.All(color=>Contrast(color,CandlePlot.Bg)>=4.5),"reference lines and labels use distinct high-contrast colors");
+        Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Color==ChartReferencePalette.Prior&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Color==ChartReferencePalette.Opening,"reference groups use their assigned colors");
         var chartLayout=V2.DisplayColumns("ORB",V2.FastDefaults("ORB"),layoutFields.Append("Cached Chart"));
         Check(chartLayout.Take(2).SequenceEqual(new[]{"Cached Chart","Ticker"})&&chartLayout.Skip(2).Take(3).SequenceEqual(V2.FastDefaults("ORB").Select(x=>x.Column)),"eye precedes ticker; priority fields retained");
         Check(V2.ColumnLabel("VolumeBreakout","Volume Spike")=="Volume Spike (x)"&&V2.ColumnLabel("VolumeBreakout","Strength %")=="Breakout %","readable volume header labels");

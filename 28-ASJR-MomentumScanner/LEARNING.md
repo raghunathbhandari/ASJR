@@ -1,5 +1,10 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.10 — high-contrast chart reference lines
+
+- User verified the V2.0.9 chart opens and renders; reference lines were too similar to the green/purple candle theme. PDH/PDL bright red; PMH/PML electric blue; ORH/ORL yellow; HOD/LOD orange; estimated VWAP warm yellow solid; confirmed signal white dash-dot; last price light grey dotted. Reference lines are thicker, with bold dark-backed labels and leaders to the actual level, including closely spaced levels near the bottom. Grid and crosshair remain neutral; candle and volume colors unchanged.
+- Rendering only: no changes to scanner logic, cache, requests, timeframes, calculations or trading functionality. Deterministic palette contrast and level mapping checks added. Windows build/CI and actual PC appearance to be verified.
+
 ## Release 2.0.9 — local ASJR Candle Viewer
 
 - Eye icon before the ticker in each V2 detail table opens a separate non-modal, read-only WinForms candle chart. Raw discovery, chart double-click (TradingView Web), Yahoo links, copy ticker/row and priority sorting remain unchanged; Ctrl+C excludes the action column. Keyboard Enter/Space on the eye and right-click menu also open the viewer. One viewer per scanner/ticker/date/mode; no extra IBKR or Yahoo requests. Reload cache is explicit, and is rejected if the scanner context changed.
