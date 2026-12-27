@@ -35,6 +35,16 @@ internal static class SelfTest
         Check(BoardSort.Promote(keys,new("Revenue",true)).Select(k=>k.Column).SequenceEqual(new[]{"Revenue","Gap","News"}),"promote retains three priorities");
         Check(BoardSort.Parse(BoardSort.Format(keys),keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"sort setting round trip");
         Check(BoardSort.Parse("Gap:desc,Gap:asc,Vol:desc",keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"invalid duplicate resets to default");
+        Check(V2.Lists.Length==8&&V2.Lists.Distinct().Count()==8,"V2 scanner names");
+        Check(source.Int("V2","RefreshSeconds")==300&&!V2.Upgrade(source),"V2 migration and 5 minute timer");
+        var session=new DateTimeOffset(2026,7,1,13,30,0,TimeSpan.Zero);
+        var bars=Enumerable.Range(0,5).Select(i=>new V2.Candle(session.AddMinutes(i),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(5),100,103,100,102,3000)).ToArray();
+        Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(6))?.Side=="Long","completed five minute ORB");
+        Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(5))==null,"ORB excludes incomplete candle");
+        Check(V2.Evaluate("ORB",bars.Where((b,i)=>i!=2),source,session.AddMinutes(6))==null,"gap in bars rejects signal");
+        Check(V2.Aggregate(bars,5).Length==1&&V2.Aggregate(bars,5)[0].Volume==5000,"complete local aggregation");
+        var daily=Enumerable.Range(0,15).Select(i=>new V2.Candle(session.AddDays(i),100,102,99,101,1000));
+        Check(V2.Atr(daily)==3&&V2.Atr(daily.Take(14))==null,"ATR requires 15 daily candles");
         // Archive uses independent daily UK-labelled files and appends across instances.
         string root=Path.Combine(Path.GetTempPath(),"ASJR-history-test-"+Guid.NewGuid().ToString("N"));
         try{
