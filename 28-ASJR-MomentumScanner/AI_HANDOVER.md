@@ -1,0 +1,77 @@
+# ASJR Momentum Scanner V2 — AI Handover
+
+Last updated: 27 December 2026 (UK). This is the current handover for project 28 only; the VPS, OrderFlow, Analyst and other strategies are out of scope.
+
+## Resume here
+
+- Repository: `raghunathbhandari/ASJR`; branch `feature/momentum-scanner-v2`; [draft PR #9](https://github.com/raghunathbhandari/ASJR/pull/9) into main.
+- Last tested application-source commit: `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`. [Windows CI](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed Release build (0 errors, 0 warnings), C# self-tests and offline Python calendar/streak/history tests. These are not live Gateway or UI tests.
+- Status: implementation ready for owner testing, **not production-approved**. No live orders were submitted. Keep PR draft until the owner validates Paper Gateway and UI.
+- Read [README](README.md), [Learning](LEARNING.md), [daily data contract](MarketHistory/Daily/README.md), and [repository Git safety handoff](../21-Documentation/GIT_SAFETY_HANDOFF.md) before changing code. Inspect current branch and source; this snapshot may become outdated.
+
+## Owner requirements (preserve on every change)
+
+1. Market View first, then Top Gainers, Top Losers, Most Active, ORB, VWAP, HOD / LOD, Extreme Reversal, Volume Breakout; keep the original V1 boards accessible via View.
+2. Each scanner has its own settings, three readable summary lines and persistent three-level sorting; Ticker first, chosen priority columns next. First table is raw broker-ranked tickers immediately after discovery; second table retains every candidate with progressive metric enrichment and explicit status, including failures/loading. Sorting must not alter qualification.
+3. Default one startup scan after handshake when auto is enabled; global 300-second cadence, per-tab manual refresh, global Start/Stop Auto Scan, no overlapping cycles. Stop releases scanner subscriptions and retains displayed rows; manual refresh stays possible.
+4. Keep Segoe UI, spacious 38px rows, Monk (maroon/gold), Dark, Bright and Blue/Purple themes; preserve semantic cell colours at selection, copy ticker/row, Ctrl+C/Ctrl+Shift+C, TradingView **web** double-click, news/financials/earnings links, market heatmap/sector links, logs and connection display.
+5. Read-only discovery: user trades through DeepChart/IBKR separately. Paper Gateway 4002, unique client ID (owner has used 20); no orders or live order testing from this scanner. Avoid interfering with the trading client. Do not increase pacing blindly.
+6. No fabricated prices, matches, news, seasonality, or backtest outcomes. Use completed bars, show N/A/failed/stale, label UK times and compute RTH in US Eastern time.
+
+## Source map
+
+| File | Responsibility |
+| --- | --- |
+| MainForm.cs, MainForm.V2.cs, MainForm.MarketView.cs | Legacy/V2 views, raw/detail tables, links/copy, themes, sorting, Market View |
+| ScannerManager.cs, IBConnection.cs | Connection/proxy callbacks, grouped broker discovery, request IDs, history/stream lifecycle, scan scheduler, throttling and background evaluation |
+| V2.cs, V2History.cs | Independent profiles, qualification heuristics, aggregation, ATR; contract-level persistent minute/daily cache |
+| MarketModel.cs, BoardSort.cs | Shared candle/legacy metrics and stable sort logic |
+| Ini.cs, SetupForm.cs, ASJR.ini, Theme.cs | Settings, migration/backups, local configuration and presentation |
+| YahooWorker.cs, yahoo_enrichment.py, sentiment-config.json | Shared provider enrichment/cache; keyword sentiment and financial/earnings data |
+| MarketViewWorker.cs, market_overview.py | Independent background daily market/sector snapshot, calendar and historical streak statistics, reusable daily CSVs |
+| AppLog.cs, ScanHistory.cs | Local UK-time diagnostics and append-only research archive |
+| SelfTest.cs, ASJR.Scanner.csproj | Deterministic tests, .NET 8 Windows project and sidecar packaging |
+
+## Runtime data and performance
+
+Runtime root: `%LOCALAPPDATA%/ASJR/MomentumScanner/`. Keep ASJR.ini (and backups), SDK/lib path, scanner-parameters.xml, Logs/, ScanHistory/, CandleCacheV2/, Yahoo cache, market-view-cache.json and MarketHistory/Daily/ intact across builds. CandleCacheV2 is keyed by IBKR contract ID, retains up to five distinct Eastern minute session dates and 30 completed daily sessions. Initial history is 5 D minute / 45 D daily best-effort, not guaranteed complete. Locally aggregate completed 5/15/30/60-minute bars; legacy 5-minute feed still supports V1 RVOL/baseline. Identical scanner queries share discovery; one initial-history budget, capped at three concurrent requests, conservative default 1.5 s spacing. Cache reads, bounded pump and legacy metrics remain on the UI thread; technical evaluation and cache writes are background work. CSV daily history uses independent Yahoo requests, not IBKR. Read the data contract for reuse and permissions.
+
+## Market View / research
+
+Prior US session, strictly earlier than the current Eastern date; SPY/QQQ/DIA/IWM, all 11 SPDR sectors, SMH/IGV industry ETFs. Calendar: roughly 10 years of adjusted SPY/QQQ close returns for month, Monday-based week of month and weekday; only completed periods. Streak Outlook: exact 1–5 and 6+ daily same-direction streaks, all/strong subsets (historical 75th percentile absolute compounded return, last six for 6+), next-session up/down/flat frequencies, baseline, mean, N. Watch only with N ≥ 30 and directional frequency ≥ baseline + 5 percentage points. Not expert predictions, statistical significance or trade entries; "Sell-off watch" means potential negative close-to-close day, not necessarily a large decline.
+
+Reusable SPY.csv and QQQ.csv are local, not committed to public Git. User requested reuse by other ASJR projects: use the same documented schema and `ASJR_MARKET_HISTORY_DIR` to point to an authorized shared directory. Git contains code and schema; vendor redistribution rights remain unverified. Do not silently publish data.
+
+## Update and run on owner's Windows PC
+
+Close the scanner first. Preserve local modifications; never reset/stash automatically. Run PowerShell:
+
+```powershell
+Set-Location "D:\Projects\ASJR"
+if (git status --porcelain) { throw "Local changes detected. Commit or preserve them first." }
+git fetch origin
+if ($LASTEXITCODE -ne 0) { throw "Git fetch failed" }
+git switch feature/momentum-scanner-v2
+if ($LASTEXITCODE -ne 0) { throw "Branch switch failed" }
+git pull --ff-only origin feature/momentum-scanner-v2
+if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
+Set-Location "28-ASJR-MomentumScanner"
+dotnet build -c Release
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+Start-Process ".\bin\Release\net8.0-windows\ASJR.Scanner.exe"
+```
+
+Install Windows .NET 8 SDK/Desktop Runtime, locally installed compatible IBKR C# API DLL, Python 3 and yfinance (`python -m pip install -U yfinance`). Set the correct DLL and Python executable in Setup. Do not store SDK binaries or credentials in Git.
+
+## Next session: acceptance checklist
+
+- [ ] Windows UI: first tab, three lines, table sizing, independent sorting/settings, V1 and all four themes; verify copy/column links/heatmap in web browser.
+- [ ] Market View: first real Yahoo fetch, prior actual session/sector alignment, CSV creation/reuse and error/stale display; sample-check SPY/QQQ rows and calendar/streak figures independently.
+- [ ] Paper 4002: read-only enabled, distinct client ID, handshake and scanner-parameters.xml; verify scan codes, filter support, data permissions and SDK callbacks.
+- [ ] RTH: raw ticker list first; all enriched candidates retained; compare 1m history, ORB/VWAP/HOD/LOD/reversal/volume rules and ATR/RVOL against DeepChart, check no stale or incomplete matches.
+- [ ] Time startup/whole cycle/individual refresh; test no duplicate requests when >300s, Stop during scan, manual refresh while stopped, restart, reconnect, cache reuse, no subscription leakage and no duplicate archives.
+- [ ] Confirm trading client remains responsive with scanner running; use paper only and no order placement as part of scanner tests. Record timestamps, counts, errors, latency and version; do not claim zero interference based on CI.
+- [ ] Assess legacy 5m/V2 1m feed consolidation and UI-pump/cache read overhead after measurements; monitor disk size and entitlement/pacing issues.
+- [ ] Update this handover, learning, README and PR with actual results. Do not merge until acceptance checks pass.
+
+For each change: inspect source and Git state, preserve V1 and user runtime data, scope changes to this project, build/test, document observed results separately from assumptions, and avoid force-push or production/VPS changes.

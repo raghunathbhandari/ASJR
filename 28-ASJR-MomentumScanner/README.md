@@ -1,5 +1,7 @@
 # ASJR Momentum Scanner V2 — development branch
 
+**Current documentation (27 December 2026):** [AI handover / Windows update and acceptance checklist](AI_HANDOVER.md) · [Learning and research methods](LEARNING.md) · [Reusable daily data schema](MarketHistory/Daily/README.md). [Draft PR #9](https://github.com/raghunathbhandari/ASJR/pull/9). The V2 sections are authoritative; the V1 material below is retained as a historical implementation record.
+
 This branch adds a new native Windows V2 workspace to the existing .NET 8 scanner. Use **View → V1 discovery / momentum boards** to access the original workflow. Start/Stop Auto Scan applies to the shared scanner, and each V2 tab has its own refresh and settings. Startup requests all eight lists once after a successful IBKR handshake. Automatic whole-scanner refresh targets 300 seconds from scan start; if a cycle exceeds that interval it waits another interval rather than overlapping. Manual refresh refreshes only the selected list and its selected candidates; it does not reset the global timer. Stop cancels outstanding scans/history where possible, releases scanner quote/history subscriptions, disables new automatic requests, and keeps the V2 last completed results displayed. The client is read-only by design; no order API is added.
 
 ## Market View (first tab)
@@ -27,7 +29,7 @@ Daily OHLCV is reusable outside the scanner: the first successful fetch writes S
 | Most Active | MOST_ACTIVE | broker-ranked activity candidates |
 | ORB | MOST_ACTIVE | latest completed 1-minute close crosses opening range high/low, default 5 minutes |
 | VWAP | MOST_ACTIVE | latest completed close crosses session VWAP (typical-price × bar volume proxy) |
-| HOD / LOD | MOST_ACTIVE | latest completed close breaks prior completed session extreme |
+| HOD / LOD | MOST_ACTIVE | latest completed close breaks the earlier high/low of the same regular-hours session |
 | Extreme Reversal | MOST_ACTIVE | at least 30 prior minutes, ≥3% expansion from open, ≥0.5% pullback and close through previous bar's countertrend extreme |
 | Volume Breakout | MOST_ACTIVE | break of prior 20-minute high/low with last minute volume ≥2× prior 20-minute mean |
 
@@ -43,11 +45,13 @@ Eight tabs, matching settings names, three summary lines, 38px rows, double-buff
 
 ## Verification status
 
-Development branch; Windows CI runs the Release build and `ASJR.Scanner.exe --self-test`. New deterministic tests cover ORB completion, five-minute recent breakout persistence/expiry, gaps, aggregation, ATR and V2 configuration. Existing tests are retained. Consult the latest GitHub Actions result. No IB Gateway or interactive WinForms desktop is available in the development environment; layout, API DLL callback compatibility and simultaneous paper execution remain unverified. Test with read-only IB Gateway 4002 and distinct client IDs; do not send live orders. Inspect scanner-parameters.xml for candidate/filter availability, check actual request durations and pacing, test stop/manual/global scheduling, all eight sorts and links, compare candles/ATR/qualified rows against chart data. Do not merge into main until those checks pass.
+Development branch; Windows CI runs the Release build and `ASJR.Scanner.exe --self-test`. New deterministic tests cover ORB completion, five-minute recent breakout persistence/expiry, gaps, aggregation, ATR and V2 configuration. Existing tests are retained. Last tested application-source commit `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`: [Windows CI run 52089235164](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed with 0 build errors, 0 warnings, C# self-tests and Python offline calendar/streak/CSV tests. Consult the newest CI run for subsequent changes. No IB Gateway or interactive WinForms desktop is available in the development environment; layout, API DLL callback compatibility and simultaneous paper execution remain unverified. Test with read-only IB Gateway 4002 and distinct client IDs; do not send live orders. Inspect scanner-parameters.xml for candidate/filter availability, check actual request durations and pacing, test stop/manual/global scheduling, all eight sorts and links, compare candles/ATR/qualified rows against chart data. Do not merge into main until those checks pass.
 
 ---
 
-# ASJR Momentum Scanner — V1
+# ASJR Momentum Scanner — V1 (historical reference)
+
+The dated V1 descriptions below record the successive development stages. Earlier statements about omitted enrichment, UI layout and unverified compilation refer to those stages, not current V2; use the V2 verification section and [AI Handover](AI_HANDOVER.md) for present status.
 
 **Latest UI:** see the [discovery-first workflow](#v1-discovery-first-workflow-latest-ui-supersedes-the-three-group-boards-above) at the end of this guide. The older three-board instructions below are retained for reference.
 

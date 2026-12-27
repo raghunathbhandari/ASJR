@@ -1,0 +1,65 @@
+# ASJR Momentum Scanner V2 — Learning and research notes
+
+Last updated: 27 December 2026 (UK). Read alongside [AI handover](AI_HANDOVER.md) and [README](README.md). These notes capture the design lessons and research definitions, not validated profitable trading strategies.
+
+## Trading workflow
+
+Market → Sector → Leaders → Direction → Location → Aggression. Market View gives context before scanning; the stock scanners generate candidates, not orders. A raw IBKR ranking is a discovery input; technical qualification is a separate completed-candle check. This supports the owner's later US-session trading schedule and research into afternoon reversals without assuming a reversal must occur.
+
+## Scanner research
+
+| Scanner | What the rule looks for | Limitation |
+| --- | --- | --- |
+| Top Gainers / Losers | Broker-ranked positive / negative movers and configurable threshold | Ranking can be stale outside market hours; a gap is not the same as current gain |
+| Most Active | Broker-ranked activity | Volume alone gives no direction |
+| ORB | Close crossing completed opening range; default 5 min | Requires contiguous RTH history and enough completed bars |
+| VWAP | Close crossing session typical-price × minute-volume VWAP | Bar approximation, not tick-level VWAP |
+| HOD / LOD | Close breaks earlier same-session high/low | Not the prior trading day's high/low |
+| Extreme Reversal | ≥30 prior minutes, default 3% expansion from open, 0.5% pullback, close through previous bar's countertrend extreme | A reversal candidate, not proof of distribution or a tested afternoon fade |
+| Volume Breakout | Close breaks prior 20-minute extreme, last minute volume ≥2× their average | Volume baseline is short and not time-of-day adjusted |
+
+For breakout-style rules the default minimum move is 0.1% where applicable. Thresholds are configurable; ORB permits 1/5/15/30-minute opening range. Technical matches use the latest five-minute window of completed 1m signal times. ATR uses 14 true ranges from 15 completed daily bars. Missing settings/data must not be treated as passed. Candidate universe is the configured broker scanner pool, not every US stock.
+
+## Historical calendar seasonality
+
+Adjusted SPY and QQQ close-to-close returns, approximately 10 years:
+
+- Month: adjacent completed calendar month ends, grouped by month number.
+- Week: adjacent completed Monday-based week ends, grouped by a Monday's week-of-month.
+- Day: previous-session close to current-session close grouped by weekday; not open-to-close or intraday direction.
+- Report N, positive/negative/flat frequency and mean. Exclude incomplete periods and distinguish missing data. No expert score or external opinion is currently incorporated. More up/More down/Mixed is a historical description, not a forecast.
+
+## Historical streak outlook
+
+For each session t, compute its return from the prior adjusted close. Define consecutive up/down runs by sign; flat and missing observations interrupt runs. Take exact length 1, 2, 3, 4, 5, or 6+ as of t **before** viewing the next return. Use the compound move across those sessions (last six for 6+). At each historical position, record the next completed session's return if observable; do not select only runs that ended. Both continuation and reversal outcomes count.
+
+For each direction/length:
+- All: every eligible historical position.
+- Strong: magnitude at least historical 75th percentile of the compound moves for the same bucket.
+- Compare positive/negative next-session frequencies with unconditional all-session baseline for the same index; require ≥30 observations and ≥5 percentage-point directional uplift for a watch label.
+- After an up streak: Sell-off watch or Uptrend continuation watch. After a down streak: Rebound watch or Downtrend continuation watch. Otherwise Low sample or No clear edge.
+
+Example (illustrative only, **not actual SPY/QQQ data**): if a four-day strong-up subset has 40 observations and 24 next-day declines (60%), while usual down frequency is 46%, then 14 percentage points exceeds the watch threshold. That is a caution flag, not a 60% calibrated trading forecast. Magnitude of a daily decline is not implied. The current unresolved outcome is never used as a historical outcome.
+
+### Research discipline / future validation
+
+- The 75th percentile and 5pp/30 thresholds are developer-chosen research heuristics. A strong subset can be tiny and overlapping six-plus runs are dependent.
+- The full historical table is descriptive. For an honest out-of-sample backtest, fit the percentile and threshold rules only on prior training data; evaluate later dates with expanding/rolling walk-forward windows, not today's fitted distribution on old trades.
+- Compare against unconditional and simple buy/hold/continuation baselines; include confidence intervals, non-independent events, multiple-testing correction, regime changes and corporate-action/missing-session effects. SPY/QQQ are correlated, not two independent confirmations.
+- Separate close-to-close outcomes from gaps and open-to-close outcomes; intraday trading requires its own entry/exit data, fees, slippage and risk validation. No daily streak statistic proves intraday profitability.
+- Potential next research: stratify by return magnitude, volatility/range and proximity to levels, compare exact vs at-least streaks, and test weekly/monthly consecutive runs separately. These are proposed only, not implemented. Don't add execution logic based on this table.
+
+## Reusable data and engineering lessons
+
+- Use shared daily CSVs ([schema](MarketHistory/Daily/README.md)) across future ASJR research: calendar, streaks, gaps, daily volatility/ATR, trend and cross-index relationships. Store data provenance, exact sample dates, adjustment method and retrieval/as-of time for reproducible research. Do not mix price and adjusted-close units.
+- Daily OHLCV cannot reconstruct real intraday candles or order flow. Shared daily cache (Yahoo SPY/QQQ) is distinct from IBKR contract cache (5 session dates of minute bars and 30 completed daily sessions).
+- Do not publish vendor data into public Git without verified redistribution permission. Version the loader, data schema, research scripts and permitted artifacts; use a shared local or authorized source directory for data.
+- "Bulk" is batched independent per-contract requests, not a broker multi-symbol history API. Group equivalent discovery queries and reuse cached history/enrichment; avoid escalating concurrency until actual measurements.
+- Raw discovery appears early; missing history/enrichment should not hide the candidate or become a zero. Preserve timestamp and actual outcome in archive, including incomplete/failed states; never apply later enrichment retroactively.
+- On this user's Gateway, `usdMarketCapAbove` was previously disabled (error 162); keep it optional and inspect actual scanner XML. Expected cancellation 365 may be ignored only for known cancelled request IDs.
+- UI responsiveness is not proven by build success. Separate scanner from execution, respect Stop, keep last data and evaluate actual shared-Gateway impact with the paper client.
+- UK timestamps for operator/logs; US Eastern session dates for market analysis; never hard-code the UK open time across daylight-saving transitions.
+
+## Evidence ledger
+
+As of source commit `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`, [CI run](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed Windows .NET 8 Release build (0 errors/warnings), C# deterministic tests and Python offline tests. This verifies software/arithmetic using fixtures, not actual prices, predictive value, Windows interaction, real IBKR permissions or timing. Real sample counts and frequencies are populated on the owner's PC when verified data is fetched. No live orders placed. Keep this evidence ledger current after actual paper and visual tests.
