@@ -101,7 +101,7 @@ internal sealed partial class MainForm : Form
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            scanner?.Pump();if(scanner?.AutoScan!=false||scanner.Cycling)yahoo.Pump(config,yahooSymbols);
+            scanner?.Pump();if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true)yahoo.Pump(config,yahooSymbols);
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
             RefreshStatus();RefreshV2Status();
         };
@@ -222,7 +222,7 @@ internal sealed partial class MainForm : Form
         // Tint the inherited alternating background lightly with the theme accent;
         // preserve each cell's semantic foreground colour and keyboard focus.
         grid.CellPainting+=(_,e)=>{
-            if(e.RowIndex<0||e.ColumnIndex<0||(e.State&DataGridViewElementStates.Selected)==0)return;
+            if(e.RowIndex<0||e.ColumnIndex<0||e.CellStyle==null||(e.State&DataGridViewElementStates.Selected)==0)return;
             e.CellStyle.SelectionBackColor=ScannerTheme.Mix(e.CellStyle.BackColor,grid.ColumnHeadersDefaultCellStyle.ForeColor,.12);
             e.CellStyle.SelectionForeColor=e.CellStyle.ForeColor;
             e.Paint(e.ClipBounds,e.PaintParts);
