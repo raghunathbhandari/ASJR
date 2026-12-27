@@ -1,0 +1,830 @@
+{
+  "data": {
+    "source_rows": 5867,
+    "daily_bars": 2514,
+    "first": "2016-10-03",
+    "last": "2026-10-02",
+    "UTC_bar_starts": {
+      "13:30,16:00": 1660,
+      "14:30,16:00,20:00": 839,
+      "14:30,16:00": 15
+    },
+    "sha256": "83e638a146689f5ded4b194fecfdf8ef3c41881c633415b2723983ba09d0fb96"
+  },
+  "warmup_sessions": 50,
+  "variants": {
+    "A_fixed_2R": {
+      "config": {
+        "trail": false,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": true,
+        "pattern_only": false,
+        "direction": 0,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 70,
+        "signals": 14,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": false,
+      "pending_at_end": false,
+      "all": {
+        "n": 14,
+        "wins": 4,
+        "losses": 10,
+        "flat": 0,
+        "win_rate_pct": 28.571428571428573,
+        "net_r": -3.5201933782426136,
+        "gross_r": -3.2716593063205215,
+        "profit_factor": 0.6926704463541472,
+        "expectancy_r": -0.25144238416018666,
+        "closed_trade_drawdown_r": 5.48347509867272,
+        "avg_hold_sessions": 34.57142857142857,
+        "avg_win_r": 1.9834847394549686,
+        "avg_loss_r": -1.1454132336062488,
+        "exit_reasons": {
+          "SL": 10,
+          "TP": 4
+        }
+      },
+      "long": {
+        "n": 7,
+        "wins": 3,
+        "losses": 4,
+        "flat": 0,
+        "win_rate_pct": 42.857142857142854,
+        "net_r": 1.6066179747327134,
+        "gross_r": 1.6748998664886516,
+        "profit_factor": 1.368149294274342,
+        "expectancy_r": 0.22951685353324477,
+        "closed_trade_drawdown_r": 2.336270271794402,
+        "avg_hold_sessions": 56.714285714285715,
+        "avg_win_r": 1.9902190791299226,
+        "avg_loss_r": -1.0910098156642634,
+        "exit_reasons": {
+          "SL": 4,
+          "TP": 3
+        }
+      },
+      "short": {
+        "n": 7,
+        "wins": 1,
+        "losses": 6,
+        "flat": 0,
+        "win_rate_pct": 14.285714285714286,
+        "net_r": -5.126811352975327,
+        "gross_r": -4.946559172809173,
+        "profit_factor": 0.2769049291883451,
+        "expectancy_r": -0.7324016218536181,
+        "closed_trade_drawdown_r": 7.090093073405435,
+        "avg_hold_sessions": 12.428571428571429,
+        "avg_win_r": 1.9632817204301076,
+        "avg_loss_r": -1.1816821789009058,
+        "exit_reasons": {
+          "SL": 6,
+          "TP": 1
+        }
+      },
+      "before_2022": {
+        "n": 3,
+        "wins": 0,
+        "losses": 3,
+        "flat": 0,
+        "win_rate_pct": 0.0,
+        "net_r": -3.97578401208449,
+        "gross_r": -3.9422348484848526,
+        "profit_factor": 0.0,
+        "expectancy_r": -1.3252613373614965,
+        "closed_trade_drawdown_r": 3.97578401208449,
+        "avg_hold_sessions": 77.33333333333333,
+        "avg_win_r": null,
+        "avg_loss_r": -1.3252613373614965,
+        "exit_reasons": {
+          "SL": 3
+        }
+      },
+      "2022_onward": {
+        "n": 11,
+        "wins": 4,
+        "losses": 7,
+        "flat": 0,
+        "win_rate_pct": 36.36363636363637,
+        "net_r": 0.4555906338418765,
+        "gross_r": 0.6705755421643314,
+        "profit_factor": 1.0609212909194274,
+        "expectancy_r": 0.0414173303492615,
+        "closed_trade_drawdown_r": 4.154556568590447,
+        "avg_hold_sessions": 22.90909090909091,
+        "avg_win_r": 1.9834847394549686,
+        "avg_loss_r": -1.0683354748539997,
+        "exit_reasons": {
+          "SL": 7,
+          "TP": 4
+        }
+      }
+    },
+    "B_EMA_early_exit": {
+      "config": {
+        "trail": true,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": true,
+        "pattern_only": false,
+        "direction": 0,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 79,
+        "signals": 19,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": false,
+      "pending_at_end": false,
+      "all": {
+        "n": 19,
+        "wins": 5,
+        "losses": 14,
+        "flat": 0,
+        "win_rate_pct": 26.31578947368421,
+        "net_r": -3.337823055960313,
+        "gross_r": -3.0165716224499493,
+        "profit_factor": 0.7232505360888875,
+        "expectancy_r": -0.17567489768212174,
+        "closed_trade_drawdown_r": 6.964264626147992,
+        "avg_hold_sessions": 14.052631578947368,
+        "avg_win_r": 1.7445976447264293,
+        "avg_loss_r": -0.8614865199708899,
+        "exit_reasons": {
+          "EMA trail": 8,
+          "TP": 4,
+          "SL": 7
+        }
+      },
+      "long": {
+        "n": 8,
+        "wins": 3,
+        "losses": 5,
+        "flat": 0,
+        "win_rate_pct": 37.5,
+        "net_r": 1.7944504473208411,
+        "gross_r": 1.87306182109176,
+        "profit_factor": 1.6060682802523631,
+        "expectancy_r": 0.22430630591510514,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 21.125,
+        "avg_win_r": 1.5850853981483277,
+        "avg_loss_r": -0.5921611494248282,
+        "exit_reasons": {
+          "EMA trail": 4,
+          "SL": 2,
+          "TP": 2
+        }
+      },
+      "short": {
+        "n": 11,
+        "wins": 2,
+        "losses": 9,
+        "flat": 0,
+        "win_rate_pct": 18.181818181818183,
+        "net_r": -5.132273503281154,
+        "gross_r": -4.889633443541709,
+        "profit_factor": 0.43601424362111807,
+        "expectancy_r": -0.46657031848010494,
+        "closed_trade_drawdown_r": 9.100005532468318,
+        "avg_hold_sessions": 8.909090909090908,
+        "avg_win_r": 1.9838660145935818,
+        "avg_loss_r": -1.011111725829813,
+        "exit_reasons": {
+          "TP": 2,
+          "EMA trail": 4,
+          "SL": 5
+        }
+      },
+      "before_2022": {
+        "n": 6,
+        "wins": 1,
+        "losses": 5,
+        "flat": 0,
+        "win_rate_pct": 16.666666666666668,
+        "net_r": -2.8774387416143363,
+        "gross_r": -2.8059844558479186,
+        "profit_factor": 0.4082262071193251,
+        "expectancy_r": -0.4795731236023894,
+        "closed_trade_drawdown_r": 4.521105909733497,
+        "avg_hold_sessions": 7.333333333333333,
+        "avg_win_r": 1.984957627118644,
+        "avg_loss_r": -0.9724792737465962,
+        "exit_reasons": {
+          "EMA trail": 3,
+          "TP": 1,
+          "SL": 2
+        }
+      },
+      "2022_onward": {
+        "n": 13,
+        "wins": 4,
+        "losses": 9,
+        "flat": 0,
+        "win_rate_pct": 30.76923076923077,
+        "net_r": -0.4603843143459768,
+        "gross_r": -0.2105871666020305,
+        "profit_factor": 0.9360436540478593,
+        "expectancy_r": -0.035414178026613605,
+        "closed_trade_drawdown_r": 6.021747028857298,
+        "avg_hold_sessions": 17.153846153846153,
+        "avg_win_r": 1.6845076491283755,
+        "avg_loss_r": -0.7998238789843866,
+        "exit_reasons": {
+          "EMA trail": 5,
+          "TP": 3,
+          "SL": 5
+        }
+      }
+    },
+    "C_EMA_early_plus_trend": {
+      "config": {
+        "trail": true,
+        "trend": true,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": true,
+        "pattern_only": false,
+        "direction": 0,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 84,
+        "signals": 3,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": false,
+      "pending_at_end": false,
+      "all": {
+        "n": 3,
+        "wins": 1,
+        "losses": 2,
+        "flat": 0,
+        "win_rate_pct": 33.333333333333336,
+        "net_r": -0.7052642232625239,
+        "gross_r": -0.6654533373445797,
+        "profit_factor": 0.5459836444388045,
+        "expectancy_r": -0.23508807442084131,
+        "closed_trade_drawdown_r": 1.0127398812736104,
+        "avg_hold_sessions": 15.666666666666666,
+        "avg_win_r": 0.8481252408477917,
+        "avg_loss_r": -0.7766947320551578,
+        "exit_reasons": {
+          "EMA trail": 2,
+          "SL": 1
+        }
+      },
+      "long": {
+        "n": 2,
+        "wins": 1,
+        "losses": 1,
+        "flat": 0,
+        "win_rate_pct": 50.0,
+        "net_r": -0.16461464042581864,
+        "gross_r": -0.1374438021836789,
+        "profit_factor": 0.8374561489384608,
+        "expectancy_r": -0.08230732021290932,
+        "closed_trade_drawdown_r": 1.0127398812736104,
+        "avg_hold_sessions": 21.5,
+        "avg_win_r": 0.8481252408477917,
+        "avg_loss_r": -1.0127398812736104,
+        "exit_reasons": {
+          "EMA trail": 1,
+          "SL": 1
+        }
+      },
+      "short": {
+        "n": 1,
+        "wins": 0,
+        "losses": 1,
+        "flat": 0,
+        "win_rate_pct": 0.0,
+        "net_r": -0.5406495828367053,
+        "gross_r": -0.5280095351609008,
+        "profit_factor": 0.0,
+        "expectancy_r": -0.5406495828367053,
+        "closed_trade_drawdown_r": 0.5406495828367053,
+        "avg_hold_sessions": 4.0,
+        "avg_win_r": null,
+        "avg_loss_r": -0.5406495828367053,
+        "exit_reasons": {
+          "EMA trail": 1
+        }
+      },
+      "before_2022": {
+        "n": 1,
+        "wins": 0,
+        "losses": 1,
+        "flat": 0,
+        "win_rate_pct": 0.0,
+        "net_r": -0.5406495828367053,
+        "gross_r": -0.5280095351609008,
+        "profit_factor": 0.0,
+        "expectancy_r": -0.5406495828367053,
+        "closed_trade_drawdown_r": 0.5406495828367053,
+        "avg_hold_sessions": 4.0,
+        "avg_win_r": null,
+        "avg_loss_r": -0.5406495828367053,
+        "exit_reasons": {
+          "EMA trail": 1
+        }
+      },
+      "2022_onward": {
+        "n": 2,
+        "wins": 1,
+        "losses": 1,
+        "flat": 0,
+        "win_rate_pct": 50.0,
+        "net_r": -0.16461464042581864,
+        "gross_r": -0.1374438021836789,
+        "profit_factor": 0.8374561489384608,
+        "expectancy_r": -0.08230732021290932,
+        "closed_trade_drawdown_r": 1.0127398812736104,
+        "avg_hold_sessions": 21.5,
+        "avg_win_r": 0.8481252408477917,
+        "avg_loss_r": -1.0127398812736104,
+        "exit_reasons": {
+          "EMA trail": 1,
+          "SL": 1
+        }
+      }
+    },
+    "D_pattern_only_control": {
+      "config": {
+        "trail": false,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": true,
+        "pattern_only": true,
+        "direction": 0,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 118,
+        "signals": 118,
+        "skipped_gap": 5,
+        "ambiguous": 0
+      },
+      "open_at_end": true,
+      "pending_at_end": false,
+      "all": {
+        "n": 112,
+        "wins": 40,
+        "losses": 72,
+        "flat": 0,
+        "win_rate_pct": 35.714285714285715,
+        "net_r": 1.2166529628321243,
+        "gross_r": 5.492149376599811,
+        "profit_factor": 1.0157182810694891,
+        "expectancy_r": 0.010862972882429682,
+        "closed_trade_drawdown_r": 14.220086212176522,
+        "avg_hold_sessions": 15.214285714285714,
+        "avg_win_r": 1.965508586153092,
+        "avg_loss_r": -1.0750512567123829,
+        "exit_reasons": {
+          "SL": 72,
+          "TP": 40
+        }
+      },
+      "long": {
+        "n": 62,
+        "wins": 27,
+        "losses": 35,
+        "flat": 0,
+        "win_rate_pct": 43.54838709677419,
+        "net_r": 15.403548660679997,
+        "gross_r": 17.186743444089082,
+        "profit_factor": 1.406601802984498,
+        "expectancy_r": 0.24844433323677415,
+        "closed_trade_drawdown_r": 7.722153185236596,
+        "avg_hold_sessions": 21.322580645161292,
+        "avg_win_r": 1.9735988816500731,
+        "avg_loss_r": -1.0823891755391994,
+        "exit_reasons": {
+          "SL": 35,
+          "TP": 27
+        }
+      },
+      "short": {
+        "n": 50,
+        "wins": 13,
+        "losses": 37,
+        "flat": 0,
+        "win_rate_pct": 26.0,
+        "net_r": -14.186895697847874,
+        "gross_r": -11.694594067489268,
+        "profit_factor": 0.6410204755461537,
+        "expectancy_r": -0.28373791395695747,
+        "closed_trade_drawdown_r": 14.864585884373952,
+        "avg_hold_sessions": 7.64,
+        "avg_win_r": 1.9487056647362857,
+        "avg_loss_r": -1.0681099821464755,
+        "exit_reasons": {
+          "SL": 37,
+          "TP": 13
+        }
+      },
+      "before_2022": {
+        "n": 55,
+        "wins": 24,
+        "losses": 31,
+        "flat": 0,
+        "win_rate_pct": 43.63636363636363,
+        "net_r": 13.451647058826074,
+        "gross_r": 16.072262323959787,
+        "profit_factor": 1.400154873609602,
+        "expectancy_r": 0.244575401069565,
+        "closed_trade_drawdown_r": 7.055217000380166,
+        "avg_hold_sessions": 15.181818181818182,
+        "avg_win_r": 1.961156212009839,
+        "avg_loss_r": -1.084390388045486,
+        "exit_reasons": {
+          "SL": 31,
+          "TP": 24
+        }
+      },
+      "2022_onward": {
+        "n": 57,
+        "wins": 16,
+        "losses": 41,
+        "flat": 0,
+        "win_rate_pct": 28.07017543859649,
+        "net_r": -12.23499409599395,
+        "gross_r": -10.580112947359977,
+        "profit_factor": 0.7205830572542208,
+        "expectancy_r": -0.21464901922796403,
+        "closed_trade_drawdown_r": 14.220086212176524,
+        "avg_hold_sessions": 15.24561403508772,
+        "avg_win_r": 1.972037147367972,
+        "avg_loss_r": -1.0679899622897928,
+        "exit_reasons": {
+          "TP": 16,
+          "SL": 41
+        }
+      }
+    },
+    "E_last_close_beyond_EMAs": {
+      "config": {
+        "trail": true,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": false,
+        "pattern_only": false,
+        "direction": 0,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 90,
+        "signals": 25,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": true,
+      "pending_at_end": false,
+      "all": {
+        "n": 24,
+        "wins": 8,
+        "losses": 16,
+        "flat": 0,
+        "win_rate_pct": 33.333333333333336,
+        "net_r": -0.7991290954235244,
+        "gross_r": -0.3921443891245515,
+        "profit_factor": 0.942007923892482,
+        "expectancy_r": -0.03329704564264685,
+        "closed_trade_drawdown_r": 5.711260548489221,
+        "avg_hold_sessions": 14.291666666666666,
+        "avg_win_r": 1.6226051700285666,
+        "avg_loss_r": -0.8612481534782536,
+        "exit_reasons": {
+          "TP": 6,
+          "SL": 9,
+          "EMA trail": 9
+        }
+      },
+      "long": {
+        "n": 13,
+        "wins": 6,
+        "losses": 7,
+        "flat": 0,
+        "win_rate_pct": 46.15384615384615,
+        "net_r": 4.745868322554134,
+        "gross_r": 4.907693136049815,
+        "profit_factor": 2.112163178295986,
+        "expectancy_r": 0.3650667940426257,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 19.53846153846154,
+        "avg_win_r": 1.5021848885068947,
+        "avg_loss_r": -0.6096058583553193,
+        "exit_reasons": {
+          "TP": 4,
+          "EMA trail": 6,
+          "SL": 3
+        }
+      },
+      "short": {
+        "n": 11,
+        "wins": 2,
+        "losses": 9,
+        "flat": 0,
+        "win_rate_pct": 18.181818181818183,
+        "net_r": -5.544997417977658,
+        "gross_r": -5.299837525174367,
+        "profit_factor": 0.41709711720748116,
+        "expectancy_r": -0.5040906743616053,
+        "closed_trade_drawdown_r": 8.491724307978526,
+        "avg_hold_sessions": 8.090909090909092,
+        "avg_win_r": 1.9838660145935818,
+        "avg_loss_r": -1.0569699385738691,
+        "exit_reasons": {
+          "SL": 6,
+          "TP": 2,
+          "EMA trail": 3
+        }
+      },
+      "before_2022": {
+        "n": 8,
+        "wins": 2,
+        "losses": 6,
+        "flat": 0,
+        "win_rate_pct": 25.0,
+        "net_r": -1.933567128033104,
+        "gross_r": -1.8059844558479188,
+        "profit_factor": 0.6713521717954399,
+        "expectancy_r": -0.241695891004138,
+        "closed_trade_drawdown_r": 4.521105909733497,
+        "avg_hold_sessions": 9.75,
+        "avg_win_r": 1.974917189943086,
+        "avg_loss_r": -0.9805669179865459,
+        "exit_reasons": {
+          "TP": 2,
+          "SL": 3,
+          "EMA trail": 3
+        }
+      },
+      "2022_onward": {
+        "n": 16,
+        "wins": 6,
+        "losses": 10,
+        "flat": 0,
+        "win_rate_pct": 37.5,
+        "net_r": 1.1344380326095795,
+        "gross_r": 1.4138400667233673,
+        "profit_factor": 1.1436621449288167,
+        "expectancy_r": 0.07090237703809872,
+        "closed_trade_drawdown_r": 5.711260548489221,
+        "avg_hold_sessions": 16.5625,
+        "avg_win_r": 1.5051678300570603,
+        "avg_loss_r": -0.7896568947732782,
+        "exit_reasons": {
+          "EMA trail": 6,
+          "TP": 4,
+          "SL": 6
+        }
+      }
+    },
+    "F_long_only_strict": {
+      "config": {
+        "trail": true,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": true,
+        "pattern_only": false,
+        "direction": 1,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 16,
+        "signals": 8,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": false,
+      "pending_at_end": false,
+      "all": {
+        "n": 8,
+        "wins": 3,
+        "losses": 5,
+        "flat": 0,
+        "win_rate_pct": 37.5,
+        "net_r": 1.7944504473208411,
+        "gross_r": 1.87306182109176,
+        "profit_factor": 1.6060682802523631,
+        "expectancy_r": 0.22430630591510514,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 21.125,
+        "avg_win_r": 1.5850853981483277,
+        "avg_loss_r": -0.5921611494248282,
+        "exit_reasons": {
+          "EMA trail": 4,
+          "SL": 2,
+          "TP": 2
+        }
+      },
+      "long": {
+        "n": 8,
+        "wins": 3,
+        "losses": 5,
+        "flat": 0,
+        "win_rate_pct": 37.5,
+        "net_r": 1.7944504473208411,
+        "gross_r": 1.87306182109176,
+        "profit_factor": 1.6060682802523631,
+        "expectancy_r": 0.22430630591510514,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 21.125,
+        "avg_win_r": 1.5850853981483277,
+        "avg_loss_r": -0.5921611494248282,
+        "exit_reasons": {
+          "EMA trail": 4,
+          "SL": 2,
+          "TP": 2
+        }
+      },
+      "short": {
+        "n": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate_pct": null,
+        "net_r": 0,
+        "gross_r": 0,
+        "profit_factor": null,
+        "expectancy_r": null,
+        "closed_trade_drawdown_r": 0,
+        "avg_hold_sessions": null,
+        "avg_win_r": null,
+        "avg_loss_r": null,
+        "exit_reasons": {}
+      },
+      "before_2022": {
+        "n": 2,
+        "wins": 0,
+        "losses": 2,
+        "flat": 0,
+        "win_rate_pct": 0.0,
+        "net_r": -1.3513803086235436,
+        "gross_r": -1.3357400722021653,
+        "profit_factor": 0.0,
+        "expectancy_r": -0.6756901543117718,
+        "closed_trade_drawdown_r": 1.3513803086235436,
+        "avg_hold_sessions": 7.5,
+        "avg_win_r": null,
+        "avg_loss_r": -0.6756901543117718,
+        "exit_reasons": {
+          "EMA trail": 1,
+          "SL": 1
+        }
+      },
+      "2022_onward": {
+        "n": 6,
+        "wins": 3,
+        "losses": 3,
+        "flat": 0,
+        "win_rate_pct": 50.0,
+        "net_r": 3.1458307559443845,
+        "gross_r": 3.2088018932939253,
+        "profit_factor": 2.954629696219516,
+        "expectancy_r": 0.5243051259907308,
+        "closed_trade_drawdown_r": 1.0127398812736104,
+        "avg_hold_sessions": 25.666666666666668,
+        "avg_win_r": 1.5850853981483277,
+        "avg_loss_r": -0.536475146166866,
+        "exit_reasons": {
+          "EMA trail": 3,
+          "TP": 2,
+          "SL": 1
+        }
+      }
+    },
+    "G_long_only_relaxed": {
+      "config": {
+        "trail": true,
+        "trend": false,
+        "rr": 2.0,
+        "wait": 5,
+        "strict": false,
+        "pattern_only": false,
+        "direction": 1,
+        "cost_per_side": 0.0002
+      },
+      "counts": {
+        "patterns": 21,
+        "signals": 13,
+        "skipped_gap": 0,
+        "ambiguous": 0
+      },
+      "open_at_end": false,
+      "pending_at_end": false,
+      "all": {
+        "n": 13,
+        "wins": 6,
+        "losses": 7,
+        "flat": 0,
+        "win_rate_pct": 46.15384615384615,
+        "net_r": 4.745868322554134,
+        "gross_r": 4.907693136049815,
+        "profit_factor": 2.112163178295986,
+        "expectancy_r": 0.3650667940426257,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 19.53846153846154,
+        "avg_win_r": 1.5021848885068947,
+        "avg_loss_r": -0.6096058583553193,
+        "exit_reasons": {
+          "TP": 4,
+          "EMA trail": 6,
+          "SL": 3
+        }
+      },
+      "long": {
+        "n": 13,
+        "wins": 6,
+        "losses": 7,
+        "flat": 0,
+        "win_rate_pct": 46.15384615384615,
+        "net_r": 4.745868322554134,
+        "gross_r": 4.907693136049815,
+        "profit_factor": 2.112163178295986,
+        "expectancy_r": 0.3650667940426257,
+        "closed_trade_drawdown_r": 1.7505102151656002,
+        "avg_hold_sessions": 19.53846153846154,
+        "avg_win_r": 1.5021848885068947,
+        "avg_loss_r": -0.6096058583553193,
+        "exit_reasons": {
+          "TP": 4,
+          "EMA trail": 6,
+          "SL": 3
+        }
+      },
+      "short": {
+        "n": 0,
+        "wins": 0,
+        "losses": 0,
+        "flat": 0,
+        "win_rate_pct": null,
+        "net_r": 0,
+        "gross_r": 0,
+        "profit_factor": null,
+        "expectancy_r": null,
+        "closed_trade_drawdown_r": 0,
+        "avg_hold_sessions": null,
+        "avg_win_r": null,
+        "avg_loss_r": null,
+        "exit_reasons": {}
+      },
+      "before_2022": {
+        "n": 3,
+        "wins": 1,
+        "losses": 2,
+        "flat": 0,
+        "win_rate_pct": 33.333333333333336,
+        "net_r": 0.6134964441439843,
+        "gross_r": 0.6642599277978347,
+        "profit_factor": 1.4539776406605072,
+        "expectancy_r": 0.20449881471466144,
+        "closed_trade_drawdown_r": 1.3513803086235436,
+        "avg_hold_sessions": 13.0,
+        "avg_win_r": 1.964876752767528,
+        "avg_loss_r": -0.6756901543117718,
+        "exit_reasons": {
+          "TP": 1,
+          "EMA trail": 1,
+          "SL": 1
+        }
+      },
+      "2022_onward": {
+        "n": 10,
+        "wins": 5,
+        "losses": 5,
+        "flat": 0,
+        "win_rate_pct": 50.0,
+        "net_r": 4.13237187841015,
+        "gross_r": 4.243433208251981,
+        "profit_factor": 2.417204833757431,
+        "expectancy_r": 0.413237187841015,
+        "closed_trade_drawdown_r": 1.3105346253953245,
+        "avg_hold_sessions": 21.5,
+        "avg_win_r": 1.4096465156547682,
+        "avg_loss_r": -0.5831721399727383,
+        "exit_reasons": {
+          "EMA trail": 5,
+          "TP": 3,
+          "SL": 2
+        }
+      }
+    }
+  }
+}
