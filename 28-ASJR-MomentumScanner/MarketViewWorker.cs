@@ -51,10 +51,10 @@ internal sealed class MarketViewWorker : IDisposable
             return;
         }
         string date=Backdate.Day(config);
-        if(Snapshot?.AsOf!=date){Snapshot=null;Revision++;}
+        if(Snapshot!=null&&Snapshot.AsOf!=date){Snapshot=null;Revision++;}
         if(!force&&attemptedDate==date)return;
         attemptedDate=date;
-        if(!force&&Snapshot?.AsOf==date&&Snapshot.Session!=null&&Snapshot.Streaks!=null&&Snapshot.CurrentStreaks!=null){Status="Cached for current US date";Revision++;return;}
+        if(!force&&Snapshot?.AsOf==date&&Snapshot.Session!=null&&Snapshot.Streaks!=null&&Snapshot.CurrentStreaks!=null){Status="Cached for selected US date";Revision++;return;}
         string python=config.Get("Enrichment","PythonExecutable","python");
         int seconds=Math.Max(180,config.Int("Enrichment","YahooTimeoutSeconds",180));
         Status="Loading market calendar and prior session…";Revision++;

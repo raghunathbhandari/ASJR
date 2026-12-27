@@ -202,7 +202,8 @@ internal sealed class V2History : IDisposable
         if(kind==1){
             // An explicit successful snapshot is reusable, including sparse premarket.
             if(File.Exists(HistoricalPath(id,cutoff,kind)))return false;
-            return !current.Any(b=>MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5))||current[^1].At.AddMinutes(1)<cutoff.AddMinutes(-1);
+            var rth=current.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)).ToArray();
+            return !current.Any(b=>MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5))||rth.Length==0||rth[0].At!=RthStart(day)||rth.Where((b,i)=>b.At!=rth[0].At.AddMinutes(i)).Any()||rth[^1].At.AddMinutes(1)<cutoff.AddMinutes(-1);
         }
         int full=bars.Where(b=>MarketMath.ET(b.At).Date<day).GroupBy(b=>MarketMath.ET(b.At).Date).Count(g=>g.Count()==78);
         return full<config.Int("Volume","AverageVolumeDays",20)||current[^1].At.AddMinutes(5)<cutoff.AddMinutes(-5);

@@ -44,6 +44,7 @@ internal static class V2
         var all=columns.ToArray();
         var front=new[]{"Ticker"}.Concat(keys.Select(x=>x.Column));
         if(Advanced(k))front=front.Concat(new[]{"Side","Level","Price","Signal UK"});
+        if(k=="RTHBreakout")front=front.Concat(new[]{"PMH","PML"});
         return front.Concat(all).Where(x=>all.Contains(x)).Distinct().ToArray();
     }
     public static bool Upgrade(Ini c)

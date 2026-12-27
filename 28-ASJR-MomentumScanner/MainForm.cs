@@ -345,7 +345,7 @@ internal sealed partial class MainForm : Form
     }
     void RefreshStatus()
     {
-        backdateIndicator.Text=Backdate.Enabled(config)?"BACKDATE ENABLED | "+Backdate.Day(config):"Default Date";backdateIndicator.ForeColor=Backdate.Enabled(config)?theme.Warning:theme.Text;
+        backdateIndicator.Text=Backdate.Enabled(config)?"BACKDATE ENABLED | "+Backdate.Day(config)+" "+MarketMath.ET(Backdate.Cutoff(config)).ToString("HH:mm")+" ET":"Default Date";backdateIndicator.ForeColor=Backdate.Enabled(config)?theme.Warning:theme.Text;
         string state=scanner?.ConnectionState??"DISCONNECTED";
         string display=state=="FAILED" && scanner?.PortReachable==true?"PORT OPEN / API FAILED":state;
         ibIndicator.Text=$"● IBKR :{config.Int("Connection","Port")}  {display}";

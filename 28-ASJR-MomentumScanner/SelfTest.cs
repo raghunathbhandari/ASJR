@@ -133,6 +133,13 @@ internal static class SelfTest
                 cache.SaveLegacy(456,new[]{five[1] with {Volume=6100}},at);
                 Check(cache.GetLegacy(456).Count==2&&cache.GetLegacy(456)[five[1].At].Volume==6100,"overlap merges by timestamp");
             }
+            using(var cache=new V2History(root)){
+                cache.CompleteHistorical(987,session.AddMinutes(6),1,bars.Append(new V2.Candle(session.AddMinutes(6),102,104,101,103,1000)),true);
+                Check(cache.Historical(987,session.AddMinutes(6),1).Length==6&&cache.Get(987,false).Count==0,"historical cache excludes future and does not mutate live");
+            }
+            using(var cache=new V2History(root))Check(cache.Historical(987,session.AddMinutes(6),1).Length==6,"historical cache survives restart");
+            archive.Write("ScanStarted",new{CycleId="historical-test"},stamp,backdate:true);
+            Check(File.Exists(Path.Combine(archive.DirectoryPath,"2026-07-02.backdate.jsonl"))&&!File.Exists(archive.FilePath(stamp)),"historical archive separate from live");
             archive.Write("ScanStarted",new{CycleId="cycle-test"},stamp);
             new ScanHistory(root).Write("ScanCompleted",new{CycleId="cycle-test",Gap=(double?)null},stamp);
             archive.Write("YahooResponse",new{Symbol="TEST"},stamp,true);
