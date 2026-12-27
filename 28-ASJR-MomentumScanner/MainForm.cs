@@ -54,6 +54,7 @@ internal sealed partial class MainForm : Form
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         scanHistory=new ScanHistory(home);
         yahoo=new YahooWorker(home,log,scanHistory);
+        marketView=new MarketViewWorker(home,log);
         try{if(File.Exists(WatchlistPath))lastWatchlist=File.ReadAllLines(WatchlistPath).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
         var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Open scan history folder",null,(_,_)=>OpenScanHistory());file.DropDownItems.Add("Exit",null,(_,_)=>Close());
@@ -101,12 +102,12 @@ internal sealed partial class MainForm : Form
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            scanner?.Pump();if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true)yahoo.Pump(config,yahooSymbols);
+            PumpMarketView();scanner?.Pump();if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true)yahoo.Pump(config,yahooSymbols);
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
             RefreshStatus();RefreshV2Status();
         };
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
-        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
+        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static string? SelectedTicker(DataGridView grid,bool raw)
     {
@@ -328,7 +329,7 @@ internal sealed partial class MainForm : Form
         rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
         detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
     }
-    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshV2Theme();RefreshStatus();}
+    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshV2Theme();RefreshMarketTheme();RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     string Applied(string list,string name)
     {
