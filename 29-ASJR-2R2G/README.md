@@ -26,3 +26,8 @@ python 29-ASJR-2R2G/backtest.py --source "$env:LOCALAPPDATA/ASJR/MomentumScanner
 ```
 
 The scanner's ten-year Yahoo daily history is intentionally local and is not bundled in Git. This test uses committed IBKR history instead. All results are historical research, not orders or forecasts. No scanner, broker, or VPS files are modified.
+
+## Intraday research
+
+- [COHR October 2026 5-minute backtest](results/cohr_2026_10_5m/README.md) — 22 sessions, 1,716 candles, eight research variants.
+- Run from ASJR root: `python 29-ASJR-2R2G/backtest_intraday.py`; tests: `python -m unittest discover -s 29-ASJR-2R2G -v`.
