@@ -26,7 +26,7 @@ internal sealed class ScannerManager : IDisposable
     readonly HashSet<(int,int)> attempted=new();
     readonly HashSet<int> legacyAttempted=new();
     readonly Dictionary<(int,int),string?> snapshotPlans=new();
-    sealed record Analysis(Dictionary<int,double?> Atr,Dictionary<(string,int),V2.Signal?> Signals,Dictionary<int,Row> Rows,Dictionary<int,(double? High,double? Low)> Ranges);
+    sealed record Analysis(Dictionary<int,double?> Atr,Dictionary<(string,int),V2.Signal?> Signals,Dictionary<int,Row> Rows,Dictionary<int,(double? High,double? Low)> Ranges,Dictionary<int,V2.RthReview> RthReviews);
     Task<Analysis>? analysisTask;
     Analysis? analysis;
     readonly HashSet<int> analyzed=new();
@@ -84,6 +84,11 @@ internal sealed class ScannerManager : IDisposable
         var stock=stocks.Values.FirstOrDefault(s=>s.Symbol==symbol);
         return stock==null||analysis==null?(null,null):analysis.Ranges.GetValueOrDefault(stock.ConId);
     }
+    public V2.RthReview? RthReview(string symbol)
+    {
+        var stock=stocks.Values.FirstOrDefault(s=>s.Symbol==symbol);
+        return stock==null?null:analysis?.RthReviews.GetValueOrDefault(stock.ConId);
+    }
     void StartAnalysis(DateTimeOffset now,int[] ids)
     {
         var settings=Ini.Parse(config.ToString());
@@ -97,7 +102,13 @@ internal sealed class ScannerManager : IDisposable
         analysisTask=Task.Run(()=>{
             var atr=daily.ToDictionary(x=>x.Key,x=>V2.Atr(x.Value));
             var signals=new Dictionary<(string,int),V2.Signal?>();
-            foreach(var pair in targets)foreach(int id in pair.Value)signals[(pair.Key,id)]=historical?V2.EvaluateSession(pair.Key,minute[id],settings,cutoff):V2.EvaluateLatest(pair.Key,minute[id],settings,cutoff);
+            var reviews=new Dictionary<int,V2.RthReview>();
+            foreach(var pair in targets)foreach(int id in pair.Value){
+                if(pair.Key=="RTHBreakout"){
+                    var review=V2.ReviewPremarket(minute[id],settings,cutoff);reviews[id]=review;
+                    var sig=review.Confirmed;signals[(pair.Key,id)]=historical||sig!=null&&sig.At>cutoff.AddMinutes(-5)?sig:null;
+                }else signals[(pair.Key,id)]=historical?V2.EvaluateSession(pair.Key,minute[id],settings,cutoff):V2.EvaluateLatest(pair.Key,minute[id],settings,cutoff);
+            }
             var rows=new Dictionary<int,Row>();
             if(historical)foreach(int id in ids){
                 var st=new Stock{Symbol=symbols[id]};
@@ -112,7 +123,7 @@ internal sealed class ScannerManager : IDisposable
                 rows[id]=row with {Price=price,Gain=MarketMath.Pct(price,prev)??row.Gain,Gap=MarketMath.Pct(open,prev)??row.Gap,Change=price-open,State="BACKDATE"};
             }
             var ranges=minute.ToDictionary(p=>p.Key,p=>V2.PremarketRange(p.Value,cutoff));
-            return new Analysis(atr,signals,rows,ranges);
+            return new Analysis(atr,signals,rows,ranges,reviews);
         });
     }
     void PumpAnalysis(DateTimeOffset now)
@@ -121,11 +132,12 @@ internal sealed class ScannerManager : IDisposable
         if(analysisTask!=null){
             if(!analysisTask.IsCompleted)return;
             if(analysisTask.IsCompletedSuccessfully){
-                analysis??=new(new(),new(),new(),new());
+                analysis??=new(new(),new(),new(),new(),new());
                 foreach(var pair in analysisTask.Result.Atr)analysis.Atr[pair.Key]=pair.Value;
                 foreach(var pair in analysisTask.Result.Signals)analysis.Signals[pair.Key]=pair.Value;
                 foreach(var pair in analysisTask.Result.Rows)analysis.Rows[pair.Key]=pair.Value;
                 foreach(var pair in analysisTask.Result.Ranges)analysis.Ranges[pair.Key]=pair.Value;
+                foreach(var pair in analysisTask.Result.RthReviews)analysis.RthReviews[pair.Key]=pair.Value;
             }else log.Write("WARN","V2 analysis failed: "+analysisTask.Exception?.GetBaseException().Message);
             foreach(int id in analyzing)analyzed.Add(id);
             analyzing=[];analysisTask=null;Revision++;

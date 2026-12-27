@@ -86,6 +86,18 @@ internal static class SelfTest
         Check(V2.Evaluate("RTHBreakout",pre,source,session.AddMinutes(1))?.Side=="Long","premarket high cross with volume");
         Check(V2.Evaluate("RTHBreakout",pre,source,session)==null,"incomplete RTH minute excluded");
         Check(V2.Evaluate("RTHBreakout",pre.TakeLast(1),source,session.AddMinutes(1))==null,"missing premarket not fabricated");
+        var weak=pre.Take(20).Append(new V2.Candle(session,100,103,100,102,1000)).ToArray();
+        var weakReview=V2.ReviewPremarket(weak,source,session.AddMinutes(1));
+        Check(weakReview.Confirmed==null&&weakReview.Distance>0&&weakReview.VolumeSpike==1&&weakReview.Reason.Contains("volume"),"unqualified cross still shows price distance and volume");
+        var thresholdCross=pre.Take(20).Append(new V2.Candle(session,100,101.07,100,101.05,1000)).Append(new V2.Candle(session.AddMinutes(1),101.05,102,101,101.5,3000)).ToArray();
+        Check(V2.EvaluateSession("RTHBreakout",thresholdCross,source,session.AddMinutes(2))?.At==session.AddMinutes(2),"minimum breakout distance can be reached on following adjacent candle");
+        var missingBefore=pre.Take(20).Append(new V2.Candle(session,100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(2),100,103,100,102,3000)).ToArray();
+        Check(V2.ReviewPremarket(missingBefore,source,session.AddMinutes(3)).Confirmed==null,"cannot infer cross through missing adjacent minute");
+        var later=missingBefore.Take(21).Append(new V2.Candle(session.AddMinutes(2),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(3),100,103,100,102,3000)).ToArray();
+        Check(V2.EvaluateSession("RTHBreakout",later,source,session.AddMinutes(4))?.At==session.AddMinutes(4),"unrelated earlier gap does not veto adjacent confirmed cross");
+        var opened=pre.Take(20).Append(new V2.Candle(session,102,104,102,103,3000)).ToArray();
+        Check(V2.ReviewPremarket(opened,source,session.AddMinutes(1)).Confirmed==null&&V2.ReviewPremarket(opened,source,session.AddMinutes(1)).Distance>0,"opening already above trigger is not a post-open crossing");
+        Check(V2.EvaluateLatest("RTHBreakout",pre,source,session.AddMinutes(7))==null&&V2.EvaluateSession("RTHBreakout",pre,source,session.AddMinutes(7))!=null,"live recent signal versus full historical session");
         Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,24)))=="20251224-18:00:00","Christmas Eve scheduled close");
         Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,23)))=="20251223-21:00:00","selected date regular close");
         Check(!Backdate.Enabled(source)&&source.DiscoveryCode("GapUp")=="HIGH_OPEN_GAP"&&source.DiscoveryCode("GapDown")=="LOW_OPEN_GAP"&&source.DiscoveryCode("RTHBreakout")=="TOP_PERC_GAIN","gap and RTH discovery defaults");

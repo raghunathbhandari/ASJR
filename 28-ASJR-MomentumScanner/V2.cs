@@ -35,7 +35,7 @@ internal static class V2
     };
     public static string ColumnLabel(string k,string col)=>col switch{
         "News Sentiment"=>"News",
-        "Strength %"=>k=="RTHBreakout"?"PMH Breakout %":k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
+        "Strength %"=>k=="RTHBreakout"?"PMH Distance %":k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
         "Level"=>k=="RTHBreakout"?"PMH Break Level":k=="ORB"?"Opening Range Level":k=="VWAP"?"VWAP Level":k=="ExtremeReversal"?"Extreme Price":"Breakout Level",
         _=>col
     };
@@ -44,7 +44,7 @@ internal static class V2
         var all=columns.ToArray();
         var front=new[]{"Ticker"}.Concat(keys.Select(x=>x.Column));
         if(Advanced(k))front=front.Concat(new[]{"Side","Level","Price","Signal UK"});
-        if(k=="RTHBreakout")front=front.Concat(new[]{"PMH","PML"});
+        if(k=="RTHBreakout")front=front.Concat(new[]{"PMH","PML","Signal Break %"});
         return front.Concat(all).Where(x=>all.Contains(x)).Distinct().ToArray();
     }
     public static bool Upgrade(Ini c)
@@ -119,6 +119,7 @@ internal static class V2
     static double Pct(double a,double b)=>100*(a/b-1);
     public static Signal? EvaluateSession(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset cutoff)
     {
+        if(k=="RTHBreakout")return ReviewPremarket(input,c,cutoff).Confirmed;
         var bars=input.OrderBy(b=>b.At).ToArray();
         foreach(var b in bars.Where(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)&&b.At.AddMinutes(1)<=cutoff).Reverse()){
             var signal=Evaluate(k,bars,c,b.At.AddMinutes(1));if(signal!=null)return signal;
@@ -127,6 +128,7 @@ internal static class V2
     }
     public static Signal? EvaluateLatest(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
+        if(k=="RTHBreakout"){var s=ReviewPremarket(input,c,now).Confirmed;return s!=null&&s.At>now.AddMinutes(-5)?s:null;}
         var bars=input.OrderBy(b=>b.At).ToArray();
         foreach(var last in bars.Where(b=>b.At.AddMinutes(1)<=now && b.At.AddMinutes(1)>now.AddMinutes(-5)).Reverse()){
             var found=Evaluate(k,bars,c,last.At.AddMinutes(1));
@@ -134,19 +136,53 @@ internal static class V2
         }
         return null;
     }
-    public static Signal? PremarketBreak(IEnumerable<Candle> input,Ini c,DateTimeOffset now)
+    public sealed record RthReview(double? Distance,double? VolumeSpike,DateTimeOffset? AttemptAt,Signal? Confirmed,string Reason,DateTimeOffset? LastCloseAt);
+    public static RthReview ReviewPremarket(IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
         var date=MarketMath.ET(now).Date;
         var bars=input.Where(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==date&&V2History.Valid(b)).OrderBy(b=>b.At).ToArray();
         var pre=bars.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(4)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5)).ToArray();
         var rth=bars.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)).ToArray();
-        if(pre.Length<20||rth.Length==0||MarketMath.ET(rth[0].At).TimeOfDay!=TimeSpan.FromHours(9.5)||rth.Where((b,i)=>b.At!=rth[0].At.AddMinutes(i)).Any())return null;
-        var last=rth[^1];if(now-last.At.AddMinutes(1)>TimeSpan.FromMinutes(10))return null;
-        double high=pre.Max(b=>b.High),before=rth.Length==1?last.Open:rth[^2].Close;
-        var prior=bars.Where(b=>b.At<last.At).TakeLast(20).ToArray();double avg=prior.Length==20?prior.Average(b=>b.Volume):0;
-        double? spike=avg>0?last.Volume/avg:null;
-        if(before<=high&&last.Close>high&&Pct(last.Close,high)>=c.Num("RTHBreakout","MinMovePercent")&&spike>=c.Num("RTHBreakout","VolumeSpikeMultiple"))return new("Long",Pct(last.Close,high),high,spike,last.At.AddMinutes(1));
-        return null;
+        if(rth.Length==0)return new(null,null,null,null,"No completed RTH candles",null);
+        var last=rth[^1];var lastAt=last.At.AddMinutes(1);
+        if(pre.Length==0)return new(null,null,null,null,"Premarket candles unavailable",lastAt);
+        double high=pre.Max(b=>b.High),distance=Pct(last.Close,high);
+        double? Spike(Candle bar){
+            var prior=bars.Where(b=>b.At<bar.At).TakeLast(20).ToArray();
+            double avg=prior.Length==20?prior.Average(b=>b.Volume):0;
+            return avg>0?bar.Volume/avg:null;
+        }
+        if(pre.Length<20)return new(distance,Spike(last),null,null,$"Premarket bars {pre.Length}/20",lastAt);
+        double threshold=c.Num("RTHBreakout","MinMovePercent"), trigger=high*(1+threshold/100);
+        double minimumSpike=c.Num("RTHBreakout","VolumeSpikeMultiple");
+        Signal? confirmed=null;DateTimeOffset? attemptAt=null;double? attemptSpike=null;
+        bool openedAbove=MarketMath.ET(rth[0].At).TimeOfDay==TimeSpan.FromHours(9.5)&&rth[0].Open>trigger;
+        string reason=openedAbove?"Opened above trigger; no new cross":"No confirmed PMH cross";
+        for(int i=0;i<rth.Length;i++){
+            var bar=rth[i];
+            // A missing unrelated minute earlier in the session must not veto a
+            // later observed adjacent crossing. Never bridge a gap at the cross.
+            bool adjacent=i==0?MarketMath.ET(bar.At).TimeOfDay==TimeSpan.FromHours(9.5):bar.At==rth[i-1].At.AddMinutes(1);
+            double before=i==0?bar.Open:rth[i-1].Close;
+            bool crossesHigh=before<=high&&bar.Close>high;
+            bool crossesTrigger=before<=trigger&&bar.Close>=trigger&&bar.Close>high&&(before<trigger||bar.Close>trigger);
+            if(!crossesHigh&&!crossesTrigger)continue;
+            attemptAt=bar.At.AddMinutes(1);attemptSpike=Spike(bar);
+            if(!adjacent){reason="Missing adjacent minute at cross";continue;}
+            if(!crossesTrigger){reason="PMH crossed; minimum move not met";continue;}
+            if(attemptSpike==null){reason="Crossed PMH; volume baseline unavailable";continue;}
+            if(attemptSpike<minimumSpike){reason=$"Crossed PMH; volume {attemptSpike:0.00}x below {minimumSpike:0.##}x";continue;}
+            confirmed=new("Long",Pct(bar.Close,high),high,attemptSpike,attemptAt.Value);
+            reason="Confirmed PMH breakout";
+        }
+        if(confirmed==null&&attemptAt==null&&!openedAbove)reason=distance>0?"Above PMH; no observed cross":"At/below PMH; no breakout";
+        if(confirmed!=null)reason="Confirmed PMH breakout";
+        return new(distance,attemptAt.HasValue?attemptSpike:Spike(last),attemptAt,confirmed,reason,lastAt);
+    }
+    public static Signal? PremarketBreak(IEnumerable<Candle> input,Ini c,DateTimeOffset now)
+    {
+        var review=ReviewPremarket(input,c,now);
+        return review.Confirmed is { } s&&s.At==review.LastCloseAt&&now-s.At<=TimeSpan.FromMinutes(10)?s:null;
     }
     public static (double? High,double? Low) PremarketRange(IEnumerable<Candle> input,DateTimeOffset now){var a=input.Where(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(4)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5)&&V2History.Valid(b)).ToArray();return a.Length==0?(null,null):(a.Max(b=>b.High),a.Min(b=>b.Low));}
     public static Signal? Evaluate(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
