@@ -192,7 +192,7 @@ internal sealed partial class MainForm : Form
         else if(ev.ColumnIndex==3)OpenYahooEarnings(symbol);
         else CopyTicker(grid,false);
     }
-    void AddCopyMenu(DataGridView grid,bool raw)
+    void AddCopyMenu(DataGridView grid,bool raw,bool tickerOnly=false)
     {
         var menu=new ContextMenuStrip();
         void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
@@ -202,15 +202,16 @@ internal sealed partial class MainForm : Form
         menu.Items.Add("Open Yahoo news",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooNews(ticker);});
         menu.Items.Add("Open Yahoo financials",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooFinancials(ticker);});
         menu.Items.Add("Open Yahoo earnings estimates",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooEarnings(ticker);});
-        if(!raw)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
+        if(!raw&&!tickerOnly)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
         if(raw){grid.Columns[1].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";grid.Columns[2].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";}
+        else if(tickerOnly)grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView web chart";
         else{
             grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView web chart";
             grid.Columns[1].HeaderCell.ToolTipText="Double-click to open Yahoo Finance news";
             grid.Columns[2].HeaderCell.ToolTipText="Double-click to open Yahoo Finance income statement and fundamentals";
             grid.Columns[3].HeaderCell.ToolTipText="Double-click to open Yahoo Finance earnings and analyst estimates";
         }
-        grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
+        grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:tickerOnly?ev.ColumnIndex==0:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
         grid.CellMouseLeave+=(_,_)=>grid.Cursor=Cursors.Default;
         grid.ContextMenuStrip=menu;
         grid.CellMouseDown+=(_,e)=>{if(e.Button==MouseButtons.Right && e.RowIndex>=0 && e.ColumnIndex>=0)grid.CurrentCell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];};
@@ -322,7 +323,7 @@ internal sealed partial class MainForm : Form
         float size=(float)Math.Clamp(config.Num("UI","FontSize",10),9,13);
         if(Math.Abs(Font.SizeInPoints-size)>.01f)Font=new Font("Segoe UI",size);
         menu.Font=Font;footer.Font=Font;menu.Padding=new Padding(8,4,8,4);footer.Padding=new Padding(10,3,10,3);
-        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid}.Concat(v2Grids.Values))grid.Font=Font;
+        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid}.Concat(v2Grids.Values).Concat(v2RawGrids.Values))grid.Font=Font;
         foreach(var h in new[]{rawHeading,detailHeading,momentumHeading})if(Math.Abs(h.Font.SizeInPoints-size)>.01f||!h.Font.Bold)h.Font=new Font(Font,FontStyle.Bold);
         rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
         detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
