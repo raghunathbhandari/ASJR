@@ -228,7 +228,9 @@ def cached_history(symbol,as_of,history_dir):
     try:old=load_daily(path)
     except Exception as e:
         old={};issues.append(symbol+": history CSV invalid: "+str(e))
-    old={d:r for d,r in old.items() if d<as_of}
+    if any(d>=as_of for d in old):
+        # A historical as-of run is read-only. Never truncate the reusable CSV.
+        return {d:r for d,r in old.items() if d<as_of},issues
     start=as_of-dt.timedelta(days=3700)
     try:
         if not old or min(old)>start+dt.timedelta(days=30):
@@ -241,8 +243,9 @@ def cached_history(symbol,as_of,history_dir):
             new=download_daily(symbol,max(start,max(old)-dt.timedelta(days=10)),as_of)
             if not new:raise RuntimeError("no incremental daily OHLCV returned")
             if needs_rebase(old,new):
-                new=download_daily(symbol,start,as_of)
-                if not new or min(new)>start+dt.timedelta(days=30):
+                refresh_start=min(start,min(old))
+                new=download_daily(symbol,refresh_start,as_of)
+                if not new or min(new)>refresh_start+dt.timedelta(days=30):
                     raise RuntimeError("full adjusted history refresh incomplete")
                 combined=new
             else:combined={**old,**new}
@@ -342,6 +345,8 @@ def self_test():
         assert loaded==old and not needs_rebase(loaded,old)
         revised={d(2026,5,1):{**oldrow,"AdjClose":98}}
         assert needs_rebase(loaded,revised)
+        historic,issues=cached_history("SPY",d(2026,5,1),Path(temp))
+        assert historic=={} and load_daily(path)==old  # historical view never truncates cache
     print("Market calendar, streak and reusable history self-tests passed")
 
 if __name__=="__main__":
