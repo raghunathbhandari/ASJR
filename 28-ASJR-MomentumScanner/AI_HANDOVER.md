@@ -5,7 +5,7 @@ Last updated: 27 December 2026 (UK). This is the current handover for project 28
 ## Resume here
 
 - Repository: `raghunathbhandari/ASJR`; branch `feature/momentum-scanner-v2`; [draft PR #9](https://github.com/raghunathbhandari/ASJR/pull/9) into main.
-- Last tested application-source commit: `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`. [Windows CI](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed Release build (0 errors, 0 warnings), C# self-tests and offline Python calendar/streak/history tests. These are not live Gateway or UI tests.
+- Last tested application-source commit: `71ca0496b89ab2a7457b0bc09a7869cefe38ea25`. [Windows CI](https://github.com/raghunathbhandari/ASJR/actions/runs/52095921596) passed Release build (0 errors, 0 warnings), C# self-tests and offline Python calendar/streak/history tests. These are not live Gateway or UI tests.
 - Status: implementation ready for owner testing, **not production-approved**. No live orders were submitted. Keep PR draft until the owner validates Paper Gateway and UI.
 - Read [README](README.md), [Learning](LEARNING.md), [daily data contract](MarketHistory/Daily/README.md), and [repository Git safety handoff](../21-Documentation/GIT_SAFETY_HANDOFF.md) before changing code. Inspect current branch and source; this snapshot may become outdated.
 
