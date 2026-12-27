@@ -1,3 +1,36 @@
+# ASJR Momentum Scanner V2 — development branch
+
+This branch adds a new native Windows V2 workspace to the existing .NET 8 scanner. Use **View → V1 discovery / momentum boards** to access the original workflow. Start/Stop Auto Scan applies to the shared scanner, and each V2 tab has its own refresh and settings. Startup requests all eight lists once after a successful IBKR handshake. Automatic whole-scanner refresh targets 300 seconds from scan start; if a cycle exceeds that interval it waits another interval rather than overlapping. Manual refresh refreshes only the selected list and its selected candidates; it does not reset the global timer. Stop cancels outstanding scans/history where possible, releases scanner quote/history subscriptions, disables new automatic requests, and keeps the V2 last completed results displayed. The client is read-only by design; no order API is added.
+
+## V2 qualification rules (research heuristics, not tested trading signals)
+
+| Tab | Broker candidate code | Local qualification |
+| --- | --- | --- |
+| Top Gainers | TOP_PERC_GAIN | positive gain above configured minimum where known |
+| Top Losers | TOP_PERC_LOSE | negative gain magnitude above MinMovePercent where known |
+| Most Active | MOST_ACTIVE | broker-ranked activity candidates |
+| ORB | MOST_ACTIVE | latest completed 1-minute close crosses opening range high/low, default 5 minutes |
+| VWAP | MOST_ACTIVE | latest completed close crosses session VWAP (typical-price × bar volume proxy) |
+| HOD / LOD | MOST_ACTIVE | latest completed close breaks prior completed session extreme |
+| Extreme Reversal | MOST_ACTIVE | at least 30 prior minutes, ≥3% expansion from open, ≥0.5% pullback and close through previous bar's countertrend extreme |
+| Volume Breakout | MOST_ACTIVE | break of prior 20-minute high/low with last minute volume ≥2× prior 20-minute mean |
+
+Configure candidate code independently if supported by your Gateway scanner metadata. The five technical scanners are limited to IBKR candidate universe, not whole-market detection. A technical match requires today's contiguous, completed RTH minute history starting at 09:30 US/Eastern, and a final bar no older than ten minutes. No price or signal is invented when missing. Basic tabs may show broker candidates with N/A prices/metrics; these are discovery results, not confirmed entries. MinRVOL and MinATR default to disabled (0); positive thresholds require observed values. ATR is the simple mean of 14 true ranges using 15 completed daily bars. Existing V1 RVOL remains based on time-matched completed 5-minute bars. Gap and gain differ; the displayed Gap sort does not turn a candidate into a premarket gap trade.
+
+## Data and pacing
+
+V2 shares snapshots across tabs by contract ID in local CandleCacheV2, minute data retains up to five distinct Eastern session dates, daily up to 30 completed sessions. The initial requested broker duration is 5 D for 1-minute data and 45 D for daily data; weekends, holidays, entitlements and IBKR step-size limits can yield fewer bars. Incremental minute requests overlap the last two minutes; failed/empty data is not a signal. Daily data refreshes once per Eastern day, excluding current daily candle. Local aggregation helper supports 5/15/30/60-minute completed bars; the original 5-minute V1 subscription remains for legacy volume/RVOL and V1 stats. Consolidating this legacy feed with V2 minute history remains future work. History starts are capped at three initial history/snapshot requests in flight and at least 1.5 seconds between batches. IBKR session resources and live order responsiveness still require paper testing; the aggregate initial scan can take longer than five minutes. SDK callbacks are queued by the existing worker; the WinForms pump, math and cache writes are still on the UI thread, so this is not yet a fully background data engine. Yahoo worker remains separate and pauses new scheduling in manual idle mode.
+
+## UI / persistence
+
+Eight tabs, matching settings names, three summary lines, 38px rows, double-buffered tables, all existing themes and browser links, existing copy and context actions. The three sort priorities persist per scanner; header click, Shift-click, or right-click sets priorities without changing qualification. Ticker stays first, followed by chosen sort fields. Existing INI settings are backed up on V2 migration. V2 rows freeze at scan completion while separately cached Yahoo results can update display. Each completed scanner adds a V2ScannerCompleted record to the existing archive, including raw symbols, settings, result status and matched rows. Existing V1 archive records, logs, Yahoo cache, shortcuts and connection indicator remain. No real market data is bundled.
+
+## Verification status
+
+Source development branch only. Build on Windows with .NET 8 SDK and run `ASJR.Scanner.exe --self-test`. New deterministic tests cover ORB completion and gaps, aggregation, ATR and V2 configuration. Existing tests are retained. This environment has no .NET SDK or IB Gateway; compilation, WinForms layout, API DLL callback compatibility and simultaneous paper execution are NOT verified. Test with read-only IB Gateway 4002 and distinct client IDs; do not send live orders. Inspect scanner-parameters.xml for candidate/filter availability, check actual request durations and pacing, test stop/manual/global scheduling, all eight sorts and links, compare candles/ATR/qualified rows against chart data. Do not merge into main until those checks pass.
+
+---
+
 # ASJR Momentum Scanner — V1
 
 **Latest UI:** see the [discovery-first workflow](#v1-discovery-first-workflow-latest-ui-supersedes-the-three-group-boards-above) at the end of this guide. The older three-board instructions below are retained for reference.
