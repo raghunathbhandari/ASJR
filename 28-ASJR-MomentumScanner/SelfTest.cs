@@ -149,6 +149,24 @@ internal static class SelfTest
         Check(grouped.Length==1&&grouped[0].Day==chartDay&&grouped[0].Bars.Length==1,"timeline higher timeframe rejects incomplete buckets within each day");
         Check(CachedChartMath.ClampWindow(12,-5,6)==(0d,6d)&&CachedChartMath.ClampWindow(12,99,6)==(6d,12d)&&CachedChartMath.ClampWindow(12,9,100)==(0d,12d),"scroll bounded by oldest and newest cached bars");
         Check(CachedChartMath.Timeline(multi with {Minute=[]},true,1,5).Length==0,"empty timeline safe");
+        // Fixed volume profiles are deliberately approximate from raw minute OHLCV.
+        var vpMinute=new V2.Candle(session,100,102,100,101,100);
+        var vp=CachedVolumeProfile.Estimate(chartDay,[vpMinute,new V2.Candle(session.AddMinutes(1),101.5,101.5,101.5,101.5,100)],100,1,3);
+        Check(vp!=null&&Math.Abs(vp.TotalVolume-200)<1e-8&&vp.Bins[0].Volume==50&&vp.Bins[1].Volume==150&&vp.Bins[2].Volume==0,"profile allocates volume by range overlap and point candle; conserves volume");
+        Check(vp!=null&&vp.Poc==101.5&&vp.Val==101&&vp.Vah==102,"profile POC and contiguous 70% VA from bin boundaries");
+        var vpTie=CachedVolumeProfile.Estimate(chartDay,[vpMinute],100,1,3);
+        Check(vpTie!=null&&vpTie.PocIndex==0&&vpTie.Val==100&&vpTie.Vah==102,"profile deterministic lower tie and VA expansion");
+        Check(CachedVolumeProfile.Estimate(chartDay,[vpMinute with {Volume=0}],100,1,3)==null,"zero volume profile unavailable");
+        var missingPrior=new CachedVolumeProfile.Book(multi,true).ForDay(chartDay);
+        Check(missingPrior.PreviousDate==chartDay.AddDays(-1)&&missingPrior.Previous==null&&missingPrior.Current?.ObservedMinutes==6,"prior daily date known but minutes missing; never substitute older session");
+        var prevDate=chartDay.AddDays(-5);
+        var vpBook=new CachedVolumeProfile.Book(multi with {Daily=[]},true);
+        var pair=vpBook.ForDay(chartDay);
+        Check(pair.PreviousDate==prevDate&&pair.Previous?.ObservedMinutes==5&&pair.Current?.ObservedMinutes==6,"both profiles use exact observed completed session minutes");
+        Check(pair.Previous!=null&&pair.Current!=null&&Math.Abs(pair.Previous.TotalVolume-earlier.Sum(b=>b.Volume))<1e-6&&Math.Abs(pair.Current.TotalVolume-chartMinutes.Sum(b=>b.Volume))<1e-6&&pair.Previous.Bins.Select(b=>b.Low).SequenceEqual(pair.Current.Bins.Select(b=>b.Low)),"shared bin grid and volume conservation across sessions");
+        Check(vpBook.ForDay(prevDate).Current?.ObservedMinutes==5&&vpBook.ForDay(prevDate).Previous==null,"scrolling to older session changes profile pair without future data");
+        var withPm=chartSnapshot with {Minute=chartSnapshot.Minute.Append(new V2.Candle(session.AddMinutes(-1),99,100,99,100,500)).ToArray()};
+        Check(new CachedVolumeProfile.Book(withPm,false).ForDay(chartDay).Current?.ObservedMinutes==7&&new CachedVolumeProfile.Book(withPm,true).ForDay(chartDay).Current?.ObservedMinutes==6,"profile follows RTH toggle, not displayed timeframe");
         var refPalette=new[]{ChartReferencePalette.Prior,ChartReferencePalette.Premarket,ChartReferencePalette.Opening,ChartReferencePalette.Session,ChartReferencePalette.Vwap,ChartReferencePalette.Signal,ChartReferencePalette.Last};
         Check(refPalette.Distinct().Count()==refPalette.Length&&refPalette.All(color=>Contrast(color,CandlePlot.Bg)>=4.5),"reference lines and labels use distinct high-contrast colors");
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Color==ChartReferencePalette.Prior&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Color==ChartReferencePalette.Opening,"reference groups use their assigned colors");

@@ -104,7 +104,7 @@ internal sealed class CachedCandleChartForm : Form
     CachedChartSnapshot snapshot;
     readonly CandlePlot plot=new();
     readonly HScrollBar scroll=new(){Dock=DockStyle.Bottom,Height=20};
-    readonly CheckBox rth=new(){Text="RTH only",AutoSize=true},levels=new(){Text="Levels",AutoSize=true,Checked=true},labels=new(){Text="Labels",AutoSize=true,Checked=true},vwap=new(){Text="VWAP ~",AutoSize=true,Checked=true};
+    readonly CheckBox rth=new(){Text="RTH only",AutoSize=true},levels=new(){Text="Levels",AutoSize=true,Checked=true},labels=new(){Text="Labels",AutoSize=true,Checked=true},vwap=new(){Text="VWAP ~",AutoSize=true,Checked=true},profiles=new(){Text="Profiles ~",AutoSize=true,Checked=true};
     readonly Label info=new(){AutoSize=false,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft};
     readonly Label status=new(){AutoSize=false,Dock=DockStyle.Bottom,Height=34,TextAlign=ContentAlignment.MiddleLeft};
     readonly Dictionary<int,ThemeButton> buttons=new();
@@ -121,7 +121,7 @@ internal sealed class CachedCandleChartForm : Form
             int frame=n;var button=Button(n==60?"1H":n+"m",()=>{tf=frame;ShowHistory();});
             button.MinimumSize=new Size(42,28);buttons[n]=button;toolbar.Controls.Add(button);
         }
-        toolbar.Controls.AddRange([rth,levels,labels,vwap,Button("Fit all",()=>plot.Fit()),Button("Latest",()=>plot.SelectLatest()),Button("‹",()=>plot.Step(-1)),Button("›",()=>plot.Step(1)),Button("Reload cache",Reload)]);
+        toolbar.Controls.AddRange([rth,levels,labels,vwap,profiles,Button("Fit all",()=>plot.Fit()),Button("Latest",()=>plot.SelectLatest()),Button("‹",()=>plot.Step(-1)),Button("›",()=>plot.Step(1)),Button("Reload cache",Reload)]);
         var readout=new Panel{Dock=DockStyle.Top,Height=40,Padding=new Padding(10,0,10,0)};readout.Controls.Add(info);
         Controls.Add(plot);Controls.Add(scroll);Controls.Add(status);Controls.Add(readout);Controls.Add(toolbar);
         ScannerTheme.Get("Dark").Apply(this);
@@ -130,7 +130,7 @@ internal sealed class CachedCandleChartForm : Form
         plot.ViewChanged+=UpdateScroll;
         scroll.ValueChanged+=(_,_)=>{if(!syncingScroll)plot.ScrollTo(scroll.Value>=scroll.Maximum-scroll.LargeChange+1?plot.Total-plot.Span:scroll.Value);};
         rth.CheckedChanged+=(_,_)=>ShowHistory();
-        levels.CheckedChanged+=(_,_)=>ApplyOverlays();labels.CheckedChanged+=(_,_)=>ApplyOverlays();vwap.CheckedChanged+=(_,_)=>ApplyOverlays();
+        levels.CheckedChanged+=(_,_)=>ApplyOverlays();labels.CheckedChanged+=(_,_)=>ApplyOverlays();vwap.CheckedChanged+=(_,_)=>ApplyOverlays();profiles.CheckedChanged+=(_,_)=>ApplyOverlays();
         ShowHistory();
     }
     ThemeButton Button(string text,Action action){var b=new ThemeButton{Text=text,AutoSize=true,Height=30,Margin=new Padding(3,1,3,1)};b.Click+=(_,_)=>action();return b;}
@@ -145,9 +145,10 @@ internal sealed class CachedCandleChartForm : Form
     {
         var days=CachedChartMath.Timeline(snapshot,rth.Checked,tf,openingMinutes);
         foreach(var pair in buttons){pair.Value.BackColor=pair.Key==tf?Color.FromArgb(57,74,66):Color.FromArgb(48,52,58);pair.Value.ForeColor=pair.Key==tf?Color.FromArgb(137,230,177):CandlePlot.TextColor;}
+        plot.SetProfileBook(new CachedVolumeProfile.Book(snapshot,rth.Checked));
         plot.LoadBars(days,tf,signalDate,signal);
         ApplyOverlays();
-        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP ~ estimate";
+        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP / profiles ~ OHLCV estimates; prior known session";
         if(days.Length==0)status.Text+=" • No complete candles for this view";
         else if(days[^1].Day!=MarketMath.ET(snapshot.Cutoff).Date)status.Text+=$" • Latest cached session {days[^1].Day:dd MMM yyyy} ET";
     }
@@ -161,7 +162,7 @@ internal sealed class CachedCandleChartForm : Form
             scroll.Value=Math.Clamp((int)Math.Round(plot.LeftEdge),0,Math.Max(0,scroll.Maximum-scroll.LargeChange+1));
         }finally{syncingScroll=false;}
     }
-    void ApplyOverlays()=>plot.Overlays(levels.Checked,vwap.Checked,labels.Checked);
+    void ApplyOverlays()=>plot.Overlays(levels.Checked,vwap.Checked,labels.Checked,profiles.Checked);
     void Readout(V2.Candle? b){
         info.Text=b==null?"No cached candle available for this timeframe."
             :$"{CachedChartMath.UKTime(b.At):dd MMM HH:mm} UK   |   O {b.Open:N2}   H {b.High:N2}   L {b.Low:N2}   C {b.Close:N2}   |   Change $ {b.Close-b.Open:+0.00;-0.00;0.00}   ({100*(b.Close/b.Open-1):+0.00;-0.00;0.00}%)   |   Volume {b.Volume:N0}";
@@ -175,7 +176,8 @@ internal sealed class CandlePlot : Control
     static readonly Color Up=Color.FromArgb(56,185,120),Down=Color.FromArgb(169,123,233),Border=Color.FromArgb(52,59,66);
     V2.Candle[] bars=[];double[] positions=[];CachedChartMath.ChartDay[] days=[];
     V2.Signal? signal;DateTime signalDate;int tf=1,selected=-1;
-    bool showLabels=true,showLevels=true,showVwap=true,dragging;float dragX;double dragStart,left,right=1;
+    CachedVolumeProfile.Book? profileBook;
+    bool showLabels=true,showLevels=true,showVwap=true,showProfiles=true,dragging;float dragX;double dragStart,left,right=1;
     Point? cursor;
     RectangleF priceRect,volumeRect;
     internal event Action<V2.Candle?>? Selected;
@@ -199,7 +201,8 @@ internal sealed class CandlePlot : Control
         int idx=Array.FindLastIndex(bars,b=>b.At<=anchor);if(idx<0)idx=0;
         SetWindow(positions[idx]+tf-span,span);SelectIndex(idx,false);
     }
-    public void Overlays(bool levels,bool vwap,bool labels){showLevels=levels;showVwap=vwap;showLabels=labels;Invalidate();}
+    public void SetProfileBook(CachedVolumeProfile.Book book)=>profileBook=book;
+    public void Overlays(bool levels,bool vwap,bool labels,bool profiles){showLevels=levels;showVwap=vwap;showLabels=labels;showProfiles=profiles;Invalidate();}
     void SetWindow(double start,double span){
         (left,right)=CachedChartMath.ClampWindow(Total,start,span);
         if(bars.Length>0&&(selected<0||positions[selected]+tf<=left||positions[selected]>=right)){
@@ -228,7 +231,11 @@ internal sealed class CandlePlot : Control
         if(bars.Length==0){g.DrawString("No cached candles for this session or timeframe.",Font,text,20,24);return;}
         float w=ClientSize.Width,h=ClientSize.Height;if(w<250||h<180)return;
         float margin=Math.Max(112,Font.Height*8);
-        priceRect=new RectangleF(16,12,w-margin-16,h*.74f-18);
+        bool profilesVisible=showProfiles&&profileBook!=null&&w>=650&&h>=300;
+        float lane=profilesVisible?Math.Max(0,Math.Min(Math.Clamp(w*.15f,125,190),(w-margin-220)/2)):0;
+        if(lane<105){lane=0;profilesVisible=false;}
+        float chartTop=profilesVisible?Font.Height*5+12:12;
+        priceRect=new RectangleF(16+lane,chartTop,w-margin-16-2*lane,Math.Max(40,h*.74f-chartTop-6));
         volumeRect=new RectangleF(priceRect.Left,priceRect.Bottom+12,priceRect.Width,h-priceRect.Bottom-42);
         int firstIndex=Array.BinarySearch(positions,left-tf);
         firstIndex=firstIndex<0?~firstIndex:firstIndex+1;
@@ -238,7 +245,18 @@ internal sealed class CandlePlot : Control
         if(indices.Length==0){g.DrawString("No cached candles in this interval. Scroll to continue.",Font,text,20,24);return;}
         var visible=indices.Select(i=>bars[i]).ToArray();
         var visibleDays=days.Where(d=>d.End>left&&d.Start<right).ToArray();
-        double lo=visible.Min(b=>b.Low),hi=visible.Max(b=>b.High);double pad=Math.Max((hi-lo)*.1,Math.Max(.01,Math.Abs(hi)*.0005));lo-=pad;hi+=pad;
+        var pair=profilesVisible?profileBook?.ForDay(visibleDays[^1].Day):null;
+        double lo=visible.Min(b=>b.Low),hi=visible.Max(b=>b.High);
+        // Keep both full fixed ranges visible on the same price axis, including
+        // yesterday's price range on a gap day. Disable profiles for tight candle zoom.
+        if(pair!=null){
+            foreach(var profile in new[]{pair.Previous,pair.Current}){
+                if(profile==null)continue;
+                var occupied=profile.Bins.Where(b=>b.Volume>0).ToArray();
+                if(occupied.Length>0){lo=Math.Min(lo,occupied[0].Low);hi=Math.Max(hi,occupied[^1].High);}
+            }
+        }
+        double pad=Math.Max((hi-lo)*.1,Math.Max(.01,Math.Abs(hi)*.0005));lo-=pad;hi+=pad;
         float Y(double p)=>priceRect.Bottom-(float)((p-lo)/(hi-lo)*priceRect.Height);
         double peak=Math.Max(1,visible.Max(b=>b.Volume));
         float body=Math.Clamp(priceRect.Width/(float)(right-left)*tf*.65f,1,26);
@@ -251,11 +269,55 @@ internal sealed class CandlePlot : Control
             Shade(d,CachedChartMath.At(d.Day,4),CachedChartMath.At(d.Day,9,30));Shade(d,CachedChartMath.At(d.Day,16),CachedChartMath.At(d.Day,20));
             if(d.Start>left){using var boundary=new Pen(Color.FromArgb(130,140,155),1.3f){DashStyle=DashStyle.Dash};float x=X(d.Start);g.DrawLine(boundary,x,priceRect.Top,x,volumeRect.Bottom);}
         }
-        for(int i=0;i<=6;i++){double p=lo+(hi-lo)*i/6;float y=Y(p);g.DrawLine(border,priceRect.Left,y,priceRect.Right,y);g.DrawString(p.ToString("N2"),Font,text,priceRect.Right+6,y-Font.Height/2f);}
+        for(int i=0;i<=6;i++){double p=lo+(hi-lo)*i/6;float y=Y(p);g.DrawLine(border,priceRect.Left,y,priceRect.Right,y);g.DrawString(p.ToString("N2"),Font,text,priceRect.Right+lane+6,y-Font.Height/2f);}
         g.DrawLine(border,priceRect.Right,priceRect.Top,priceRect.Right,volumeRect.Bottom);g.DrawLine(border,volumeRect.Left,volumeRect.Top,volumeRect.Right,volumeRect.Top);
         g.DrawString("Volume",Font,text,volumeRect.Left+3,volumeRect.Top+3);
-        g.DrawString(peak.ToString("N0"),Font,text,volumeRect.Right+6,volumeRect.Top);
-        var state=g.Save();g.SetClip(RectangleF.FromLTRB(priceRect.Left,priceRect.Top,priceRect.Right,volumeRect.Bottom));
+        g.DrawString(peak.ToString("N0"),Font,text,volumeRect.Right+lane+6,volumeRect.Top);
+        if(pair!=null){
+            g.DrawString("Fixed profiles ~  |  70% value area",Font,text,new RectangleF(priceRect.Left+5,4,priceRect.Width-10,Font.Height*2+4));
+            g.DrawString("Shared price / volume scale",Font,text,new RectangleF(priceRect.Left+5,4+Font.Height*2+4,priceRect.Width-10,Font.Height*2));
+            double maxBin=Math.Max(pair.Previous?.Bins.Max(b=>b.Volume)??0,pair.Current?.Bins.Max(b=>b.Volume)??0);
+            if(maxBin>0)maxBin=Math.Max(1,maxBin);
+            DrawProfile(pair.Previous,pair.PreviousDate,"Prior",ChartReferencePalette.Opening,true);
+            DrawProfile(pair.Current,pair.CurrentDate,"Current",ChartReferencePalette.Premarket,false);
+            void DrawProfile(CachedVolumeProfile.Profile? profile,DateTime? date,string title,Color color,bool isLeft){
+                float x=isLeft?priceRect.Left-lane:priceRect.Right;
+                var panel=new RectangleF(x,priceRect.Top,lane,priceRect.Height);
+                using var shade=new SolidBrush(Color.FromArgb(15,color));
+                using var accent=new SolidBrush(color);using var heading=new Font(Font,FontStyle.Bold);
+                g.FillRectangle(shade,panel);g.DrawRectangle(border,panel.X,panel.Y,panel.Width,panel.Height);
+                g.DrawString(title+" "+(date.HasValue?date.Value.ToString("dd MMM"):"—")+" ~",heading,accent,x+3,4);
+                if(profile==null){
+                    g.DrawString("No cached volume",Font,text,x+3,4+Font.Height);
+                    return;
+                }
+                g.DrawString($"{profile.ObservedMinutes:N0} observed 1m",Font,text,x+3,4+Font.Height);
+                g.DrawString($"POC {profile.Poc:N2}",heading,accent,x+3,4+Font.Height*2);
+                g.DrawString($"VAH {profile.Vah:N2}",Font,text,x+3,4+Font.Height*3);
+                g.DrawString($"VAL {profile.Val:N2}",Font,text,x+3,4+Font.Height*4);
+                var clip=g.Save();g.SetClip(panel);
+                for(int i=0;i<profile.Bins.Length;i++){
+                    var b=profile.Bins[i];if(b.Volume<=0||b.High<lo||b.Low>hi)continue;
+                    float width=(float)(b.Volume/maxBin*Math.Max(1,lane-5)),top=Y(Math.Min(hi,b.High)),bottom=Y(Math.Max(lo,b.Low));
+                    int alpha=i==profile.PocIndex?210:i>=profile.ValIndex&&i<=profile.VahIndex?125:55;
+                    using var fill=new SolidBrush(Color.FromArgb(alpha,color));
+                    g.FillRectangle(fill,isLeft?x+1:x+lane-width-1,top,width,Math.Max(1,bottom-top-.5f));
+                }
+                g.Restore(clip);
+                void Reference(double p,bool poc){
+                    if(p<lo||p>hi)return;
+                    float y=Y(p);
+                    using var line=new Pen(color,poc?2f:1.2f){DashStyle=poc?DashStyle.Solid:DashStyle.Dash};
+                    g.DrawLine(line,panel.Left,y,panel.Right,y);
+                    if(showLevels){
+                        using var weak=new Pen(Color.FromArgb(poc?150:75,color),poc?1.3f:1f){DashStyle=poc?DashStyle.Dash:DashStyle.Dot};
+                        g.DrawLine(weak,priceRect.Left,y,priceRect.Right,y);
+                    }
+                }
+                Reference(profile.Poc,true);Reference(profile.Vah,false);Reference(profile.Val,false);
+            }
+        }
+                var state=g.Save();g.SetClip(RectangleF.FromLTRB(priceRect.Left,priceRect.Top,priceRect.Right,volumeRect.Bottom));
         foreach(int i in indices){
             var c=bars[i];float x=X(positions[i]+tf*.5),o=Y(c.Open),close=Y(c.Close);var color=c.Close>=c.Open?Up:Down;
             using var pen=new Pen(color,1f);using var fill=new SolidBrush(Color.FromArgb(100,color));
@@ -328,7 +390,7 @@ internal sealed class CandlePlot : Control
             string stamp=CachedChartMath.UKTime(d.Time(t)).ToString("dd MMM HH:mm");
             float x=X(t);var size=g.MeasureString(stamp,Font);g.DrawString(stamp,Font,text,Math.Clamp(x-size.Width/2,priceRect.Left,Math.Max(priceRect.Left,priceRect.Right-size.Width)),volumeRect.Bottom+7);
         }
-        g.DrawString("UK",Font,text,volumeRect.Right+6,volumeRect.Bottom+7);
+        g.DrawString("UK",Font,text,volumeRect.Right+lane+6,volumeRect.Bottom+7);
     }
     protected override void OnMouseWheel(MouseEventArgs e)
     {
