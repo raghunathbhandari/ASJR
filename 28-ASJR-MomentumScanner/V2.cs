@@ -52,7 +52,7 @@ internal static class V2
         }
     }
     public sealed record Candle(DateTimeOffset At,double Open,double High,double Low,double Close,double Volume);
-    public sealed record Signal(string Side,double Strength,double Level,double? VolumeSpike);
+    public sealed record Signal(string Side,double Strength,double Level,double? VolumeSpike,DateTimeOffset At);
     public static Candle[] Aggregate(IEnumerable<Candle> bars,int minutes)
     {
         if(minutes<1||60%minutes!=0)throw new ArgumentOutOfRangeException(nameof(minutes));
@@ -66,6 +66,15 @@ internal static class V2
         return a.Skip(1).Select((b,i)=>Math.Max(b.High-b.Low,Math.Max(Math.Abs(b.High-a[i].Close),Math.Abs(b.Low-a[i].Close)))).Average();
     }
     static double Pct(double a,double b)=>100*(a/b-1);
+    public static Signal? EvaluateLatest(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
+    {
+        var bars=input.OrderBy(b=>b.At).ToArray();
+        foreach(var last in bars.Where(b=>b.At.AddMinutes(1)<=now && b.At.AddMinutes(1)>now.AddMinutes(-5)).Reverse()){
+            var found=Evaluate(k,bars,c,last.At.AddMinutes(1));
+            if(found!=null)return found;
+        }
+        return null;
+    }
     public static Signal? Evaluate(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
         var date=MarketMath.ET(now).Date;
@@ -81,8 +90,8 @@ internal static class V2
         if(prior.Length>=20){double avg=prior.TakeLast(20).Average(b=>b.Volume);if(avg>0)spike=last.Volume/avg;}
         Signal? Cross(double high,double low)
         {
-            if(prev.Close<=high && last.Close>high && Pct(last.Close,high)>=threshold)return new("Long",Pct(last.Close,high),high,spike);
-            if(prev.Close>=low && last.Close<low && -Pct(last.Close,low)>=threshold)return new("Short",-Pct(last.Close,low),low,spike);
+            if(prev.Close<=high && last.Close>high && Pct(last.Close,high)>=threshold)return new("Long",Pct(last.Close,high),high,spike,last.At.AddMinutes(1));
+            if(prev.Close>=low && last.Close<low && -Pct(last.Close,low)>=threshold)return new("Short",-Pct(last.Close,low),low,spike,last.At.AddMinutes(1));
             return null;
         }
         switch(k){
@@ -95,17 +104,17 @@ internal static class V2
                 double? Vwap(Candle[] bars){double v=bars.Sum(b=>b.Volume);return v>0?bars.Sum(b=>(b.High+b.Low+b.Close)/3*b.Volume)/v:null;}
                 double? old=Vwap(prior),current=Vwap(a);
                 if(old is not double o||current is not double v)return null;
-                if(prev.Close<=o&&last.Close>v&&Pct(last.Close,v)>=threshold)return new("Long",Pct(last.Close,v),v,spike);
-                if(prev.Close>=o&&last.Close<v&&-Pct(last.Close,v)>=threshold)return new("Short",-Pct(last.Close,v),v,spike);
+                if(prev.Close<=o&&last.Close>v&&Pct(last.Close,v)>=threshold)return new("Long",Pct(last.Close,v),v,spike,last.At.AddMinutes(1));
+                if(prev.Close>=o&&last.Close<v&&-Pct(last.Close,v)>=threshold)return new("Short",-Pct(last.Close,v),v,spike,last.At.AddMinutes(1));
                 return null;
             case "ExtremeReversal":
                 if(prior.Length<30)return null;
                 double high=prior.Max(b=>b.High),low=prior.Min(b=>b.Low),open=a[0].Open;
                 double retrace=c.Num(k,"ReversalPullbackPercent");
                 if(Pct(high,open)>=threshold && -Pct(last.Close,high)>=retrace && last.Close<prev.Low)
-                    return new("Short",-Pct(last.Close,high),high,spike);
+                    return new("Short",-Pct(last.Close,high),high,spike,last.At.AddMinutes(1));
                 if(-Pct(low,open)>=threshold && Pct(last.Close,low)>=retrace && last.Close>prev.High)
-                    return new("Long",Pct(last.Close,low),low,spike);
+                    return new("Long",Pct(last.Close,low),low,spike,last.At.AddMinutes(1));
                 return null;
             case "VolumeBreakout":
                 if(spike is not double s||s<c.Num(k,"VolumeSpikeMultiple"))return null;
