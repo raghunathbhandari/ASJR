@@ -107,13 +107,15 @@ internal sealed partial class MainForm
             LoadV2Sorts();RefreshV2Status();log.Write("INFO",V2.Name(k)+" settings saved; refresh to apply filters.");
         }catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }
-    SortKey[] V2Defaults(string k)=>V2.Defaults(k);
+    SortKey[] V2Defaults(string k)=>V2.NeedsLegacyVolume(config,[k])?V2.Defaults(k):V2.FastDefaults(k);
     static bool V2Sortable(string field)=>field!="Ticker"&&Sortable(field);
     static bool V2Descending(string k,string field)=>V2.Defaults(k).FirstOrDefault(x=>x.Column==field)?.Descending??DefaultDescending(field);
     void LoadV2Sorts()
     {
         foreach(var (k,grid) in v2Grids){
-            v2Sort[k]=BoardSort.Parse(config.Get(k,"Sort"),V2Defaults(k),grid.Columns.Cast<DataGridViewColumn>().Where(c=>c.Visible&&V2Sortable(c.Name)).Select(c=>c.Name));
+            string saved=config.Get(k,"Sort");
+            if(!V2.NeedsLegacyVolume(config,[k])&&saved==BoardSort.Format(V2.Defaults(k)))saved=BoardSort.Format(V2.FastDefaults(k));
+            v2Sort[k]=BoardSort.Parse(saved,V2Defaults(k),grid.Columns.Cast<DataGridViewColumn>().Where(c=>c.Visible&&V2Sortable(c.Name)).Select(c=>c.Name));
             V2Headers(k);PaintV2Rows(k);
         }
     }
@@ -187,7 +189,7 @@ internal sealed partial class MainForm
             };
             string summary=$"{V2.Name(k)}  |  Price ${config.Get(k,"MinPrice")} – {max}  |  {strategy}  |  Candidates {config.ScanRows(k)}\n"+
                 $"Average volume {Vol(config.Num(k,"MinAverageVolume"))}  |  Today volume {Vol(config.Num(k,"MinTodayVolume"))}  |  RVOL ≥ {config.Get(k,"MinRVOL")}x  |  ATR ≥ ${config.Get(k,"MinATR")}\n"+
-                $"{config.DiscoveryCode(k)}  |  1m / 5m / daily  |  5 sessions + 30 daily  |  {(historical?"Backdate "+Backdate.Day(config)+" | Yahoo: latest available":"Auto 5m")}";
+                $"{config.DiscoveryCode(k)}  |  {(V2.NeedsLegacyVolume(config,[k])?"1m / 5m / daily + RVOL":"1m / daily • fast decision; RVOL optional")}  |  {(historical?"Backdate "+Backdate.Day(config)+" | Yahoo: latest available":"Auto 5m")}";
             if(h.Text!=summary)h.Text=summary;
             v2Refresh[k].Enabled=scanner?.ApiConnected==true&&!scanner.Cycling;
             string info=scanner?.Cycling==true&&scanner.CycleLists.Contains(k)?scanner.ScanProgress(k)+" • "+scanner.CycleProgress:v2ScanInfo[k];
@@ -312,3 +314,4 @@ internal sealed partial class MainForm
         }finally{grid.ResumeLayout();}
     }
 }
+

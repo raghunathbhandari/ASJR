@@ -18,6 +18,11 @@ internal static class V2
         "VolumeBreakout"=>[new("Volume Spike",true),new("RVOL",true),new("Strength %",true)],
         _=>[new("Strength %",true),new("RVOL",true),new("Volume Spike",true)]
     };
+    // Full same-time RVOL history is optional; an enabled filter always requires it.
+    public static bool NeedsLegacyVolume(Ini c,IEnumerable<string> lists)=>c.Bool("Volume","LegacyRvolHistory")||lists.Any(k=>c.Num(k,"MinRVOL")>0);
+    public static int[] DecisionKinds(bool legacy)=>legacy?[1,0,5]:[1,0];
+    public static readonly string[] DecisionOrder=["ORB","RTHBreakout","ExtremeReversal","VolumeBreakout","HODLOD","VWAP","Gainers","Losers","GapUp","GapDown","MostActive"];
+    public static SortKey[] FastDefaults(string k)=>k=="MostActive"?[new("Today Vol",true),new("ATR",true),new("Gain %",true)]:Defaults(k).Select(x=>x.Column=="RVOL"?new SortKey("Today Vol",true):x).ToArray();
     // Previous release defaults, used once to migrate untouched presets.
     static SortKey[] PreviousDefaults(string k)=>k switch {
         "Gainers"=>[new("Gap %",true),new("News Sentiment",true),new("Today Vol",true)],
@@ -120,18 +125,18 @@ internal static class V2
     public static Signal? EvaluateSession(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset cutoff)
     {
         if(k=="RTHBreakout")return ReviewPremarket(input,c,cutoff).Confirmed;
-        var bars=input.OrderBy(b=>b.At).ToArray();
-        foreach(var b in bars.Where(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)&&b.At.AddMinutes(1)<=cutoff).Reverse()){
-            var signal=Evaluate(k,bars,c,b.At.AddMinutes(1));if(signal!=null)return signal;
+        var bars=SessionMinutes(input,cutoff);
+        for(int n=bars.Length;n>=2;n--){
+            var signal=EvaluateCore(k,bars[..n],c,bars[n-1].At.AddMinutes(1));if(signal!=null)return signal;
         }
         return null;
     }
     public static Signal? EvaluateLatest(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
         if(k=="RTHBreakout"){var s=ReviewPremarket(input,c,now).Confirmed;return s!=null&&s.At>now.AddMinutes(-5)?s:null;}
-        var bars=input.OrderBy(b=>b.At).ToArray();
-        foreach(var last in bars.Where(b=>b.At.AddMinutes(1)<=now && b.At.AddMinutes(1)>now.AddMinutes(-5)).Reverse()){
-            var found=Evaluate(k,bars,c,last.At.AddMinutes(1));
+        var bars=SessionMinutes(input,now);
+        for(int n=bars.Length;n>=2&&bars[n-1].At.AddMinutes(1)>now.AddMinutes(-5);n--){
+            var found=EvaluateCore(k,bars[..n],c,bars[n-1].At.AddMinutes(1));
             if(found!=null)return found;
         }
         return null;
@@ -187,12 +192,18 @@ internal static class V2
     public static (double? High,double? Low) PremarketRange(IEnumerable<Candle> input,DateTimeOffset now){var a=input.Where(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(4)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5)&&V2History.Valid(b)).ToArray();return a.Length==0?(null,null):(a.Max(b=>b.High),a.Min(b=>b.Low));}
     public static Signal? Evaluate(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
-        var date=MarketMath.ET(now).Date;
         if(k=="RTHBreakout")return PremarketBreak(input,c,now);
-        // Only completed, contiguous RTH minutes of today's Eastern session.
-        var a=input.Where(b=>b.At.AddMinutes(1)<=now && MarketMath.ET(b.At).Date==date
+        return EvaluateCore(k,SessionMinutes(input,now),c,now);
+    }
+    static Candle[] SessionMinutes(IEnumerable<Candle> input,DateTimeOffset now)
+    {
+        var date=MarketMath.ET(now).Date;
+        return input.Where(b=>b.At.AddMinutes(1)<=now && MarketMath.ET(b.At).Date==date
             && MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5) && MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)
             && b.Low>0 && b.High>=b.Low && b.Volume>=0).OrderBy(b=>b.At).ToArray();
+    }
+    static Signal? EvaluateCore(string k,Candle[] a,Ini c,DateTimeOffset now)
+    {
         if(a.Length<2||now-a[^1].At.AddMinutes(1)>TimeSpan.FromMinutes(10)
             ||MarketMath.ET(a[0].At).TimeOfDay!=TimeSpan.FromHours(9.5)
             ||a.Where((b,i)=>b.At!=a[0].At.AddMinutes(i)).Any())return null;
@@ -235,3 +246,4 @@ internal static class V2
         }
     }
 }
+

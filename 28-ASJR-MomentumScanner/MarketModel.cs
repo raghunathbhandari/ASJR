@@ -52,6 +52,24 @@ internal static class MarketMath
         }
         return new(s.Symbol,Pct(price,prev),price,price-open,Pct(open,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,rvol,rank,state);
     }
+    // Fast V2 rows: do not derive same-time RVOL from daily volume.
+    // Require an observed contiguous opening prefix for cumulative volume,
+    // but permit exact timestamp momentum after an unrelated earlier gap.
+    public static Row ReadMinute(string symbol,IEnumerable<V2.Candle> minute,IEnumerable<V2.Candle> daily,Ini c,DateTimeOffset cutoff,bool historical)
+    {
+        var day=ET(cutoff).Date;
+        var a=minute.Where(b=>V2History.Valid(b)&&b.At.AddMinutes(1)<=cutoff&&ET(b.At).Date==day&&ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&ET(b.At).TimeOfDay<TimeSpan.FromHours(16)).OrderBy(b=>b.At).ToArray();
+        var previous=daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<day).OrderBy(b=>b.At).ToArray();
+        int days=c.Int("Volume","AverageVolumeDays",20);
+        double? avg=previous.Length>=days?previous.TakeLast(days).Average(b=>b.Volume):null;
+        double? price=a.LastOrDefault()?.Close;
+        double? open=a.Length>0&&ET(a[0].At).TimeOfDay==TimeSpan.FromHours(9.5)?a[0].Open:null;
+        bool contiguous=open.HasValue&&a.Select((b,i)=>b.At==a[0].At.AddMinutes(i)).All(x=>x);
+        double? vol=contiguous?a.Sum(b=>b.Volume):null;
+        double? Momentum(int n)=>a.Length>0?Pct(price,a.FirstOrDefault(b=>b.At==a[^1].At.AddMinutes(-n))?.Close):null;
+        double? prev=previous.LastOrDefault()?.Close;
+        return new(symbol,Pct(price,prev),price,price-open,Pct(open,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,null,0,historical?"BACKDATE":"HIST / 1m");
+    }
     // Score is a count of met checks, not a calibrated probability. Missing inputs remain unknown.
     public sealed record Strength(int Met,int Known,bool Moving);
     public static Strength MomentumStrength(Row r,double? news,double? revenue,Ini c,bool? newsPositive=null)
@@ -94,3 +112,4 @@ internal sealed class Enrichment
     public EnrichmentItem? Find(string symbol)=>entries.GetValueOrDefault(symbol);
     public static bool Fresh(DateTimeOffset? dt,DateTimeOffset now,TimeSpan age)=>dt.HasValue && dt<=now && now-dt<=age;
 }
+

@@ -24,11 +24,11 @@ internal static class SelfTest
         Check(source.ScannerTags("Gainers").Any(t=>t.Key=="changePercAbove"&&t.Value=="3")&&!source.ScannerTags("MostActive").Any(t=>t.Key=="changePercAbove"),"independent gain filters");
         Check(source.ScannerTags("MostActive").Any(t=>t.Key=="avgVolumeAbove"&&t.Value=="1000000")&&!source.ScannerTags("Gainers").Any(t=>t.Key=="usdMarketCapAbove"),"broker filters; disabled cap default");
         source.Sections["Gainers"]["MinMarketCap"]="1000000000";Check(source.ScannerTags("Gainers").Any(t=>t.Key=="usdMarketCapAbove"&&t.Value=="1000000000"),"optional cap tag");
-        Check(source.Int("General","HistoryBatchSize")==5&&source.Int("General","MaxInitialHistoryInFlight")==10,"bulk defaults");
+        Check(source.Int("General","HistoryBatchSize")==5&&source.Int("General","MaxInitialHistoryInFlight")==5,"bulk defaults");
         source.Sections["General"].Remove("HistoryBatchSize");Check(source.UpgradeBulk()&&!source.UpgradeBulk(),"bulk migration");
-        Check(source.Int("General","RequestIntervalMs")==1000,"new pacing default");
+        Check(source.Int("General","RequestIntervalMs")==500,"new pacing default");
         var oldPacing=Ini.Parse(source.ToString());oldPacing.Sections["General"].Remove("HistoryPacingVersion");oldPacing.Sections["General"]["RequestIntervalMs"]="1500";
-        Check(oldPacing.UpgradeBulk()&&oldPacing.Int("General","RequestIntervalMs")==1000,"migrate previous default pacing");
+        Check(oldPacing.UpgradeBulk()&&oldPacing.Int("General","RequestIntervalMs")==500,"migrate previous default pacing");
         oldPacing.Sections["General"]["RequestIntervalMs"]="2500";Check(!oldPacing.UpgradeBulk()&&oldPacing.Int("General","RequestIntervalMs")==2500,"keep custom pacing");
         Check(!source.UpgradeMomentumPreset(),"preset not reapplied");
         var old=Ini.Parse("[General]\nResultsPerGroup=10\n[GroupA]\nInstrument=STK\nLocationCode=STK.US.MAJOR");
@@ -114,6 +114,14 @@ internal static class SelfTest
         Check(V2.Aggregate(bars,5).Length==1&&V2.Aggregate(bars,5)[0].Volume==5000,"complete local aggregation");
         var daily=Enumerable.Range(0,15).Select(i=>new V2.Candle(session.AddDays(i),100,102,99,101,1000));
         Check(V2.Atr(daily)==3&&V2.Atr(daily.Take(14))==null,"ATR requires 15 daily candles");
+        Check(V2.DecisionOrder.Take(3).SequenceEqual(new[]{"ORB","RTHBreakout","ExtremeReversal"})&&V2.DecisionOrder.Order().SequenceEqual(V2.Lists.Order()),"breakout and reversal priority; all tabs retained");
+        Check(!V2.NeedsLegacyVolume(source,V2.Lists)&&V2.DecisionKinds(false).SequenceEqual(new[]{1,0}),"fast scan requires only minute and daily");
+        var withRvol=Ini.Parse(source.ToString());withRvol.Sections["ORB"]["MinRVOL"]="2";
+        Check(V2.NeedsLegacyVolume(withRvol,["ORB"])&&V2.DecisionKinds(true).Contains(5),"configured RVOL filter restores legacy history");
+        var minuteRow=MarketMath.ReadMinute("TEST",bars,daily.Select(b=>b with {At=b.At.AddDays(-30)}),source,session.AddMinutes(6),true);
+        Check(minuteRow.Price==bars[^1].Close&&minuteRow.TodayVol==bars.Sum(b=>b.Volume)&&minuteRow.Rvol==null&&minuteRow.M5.HasValue,"fast minute row and honest missing RVOL");
+        var gapped=MarketMath.ReadMinute("TEST",bars.Where((b,i)=>i!=2),[],source,session.AddMinutes(6),true);
+        Check(gapped.TodayVol==null&&gapped.M5.HasValue&&gapped.Gain==null,"missing volume prefix and missing daily baseline not fabricated");
         // Archive uses independent daily UK-labelled files and appends across instances.
         string root=Path.Combine(Path.GetTempPath(),"ASJR-history-test-"+Guid.NewGuid().ToString("N"));
         try{
@@ -132,6 +140,7 @@ internal static class SelfTest
             Check(V2History.TailDuration(session.AddMinutes(5),at,5,"2 M")=="600 S","small legacy gap request");
             using(var cache=new V2History(root)){
                 Check(cache.LegacyDuration(456,source,at)==source.Get("Volume","HistoryDuration"),"cold legacy full history");
+                Check(cache.Duration(456,false,at,true)=="1 D"&&cache.Duration(456,false,at)=="5 D","fast cold minute window; legacy preserved");
                 cache.SaveLegacy(456,five.Append(new V2.Candle(at,102,103,101,102,100)),at);
                 Check(cache.LegacyDuration(456,source,at)==null,"warm complete legacy cache skips request");
                 Check(cache.LegacyDuration(456,source,at.AddMinutes(5))=="600 S","warm legacy incremental request");
@@ -181,3 +190,4 @@ internal static class SelfTest
         }finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
 }
+

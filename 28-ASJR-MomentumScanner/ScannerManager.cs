@@ -38,6 +38,12 @@ internal sealed class ScannerManager : IDisposable
     readonly Dictionary<string,double> tabAnalysisSeconds=new();
     readonly HashSet<string> tabsReported=new();
     int discoveryRequests;
+    bool legacyVolume;
+    int[] RequiredKinds=>V2.DecisionKinds(legacyVolume);
+    public bool LegacyVolume=>legacyVolume;
+    int PacingMs=>Math.Max(legacyVolume||config.Int("Connection","Port")!=4002?1000:500,config.Int("General","RequestIntervalMs",500));
+    int InitialLimit=>Math.Min(legacyVolume?3:5,config.Int("General","MaxInitialHistoryInFlight",5));
+    DateTimeOffset historyBackoff=DateTimeOffset.MinValue;
     double sharedAnalysisSeconds;
     CandleTiming Timing(int id,int kind)
     {
@@ -50,13 +56,13 @@ internal sealed class ScannerManager : IDisposable
     sealed record ScanMetrics(int Unique,int FullyReused,int Cold,int ExistingNeedingRequests,int Unknown,int CacheHits,int StreamReuse,int Requests,int Failed,int EmptyResponses,double CachePlanSeconds,double? HistoryElapsedSeconds,double? AvgRequestSeconds);
     ScanMetrics Metrics(int[] ids)
     {
-        var entries=ids.SelectMany(id=>new[]{1,0,5}.Select(kind=>candleTiming.GetValueOrDefault((id,kind)))).ToArray();
+        var entries=ids.SelectMany(id=>RequiredKinds.Select(kind=>candleTiming.GetValueOrDefault((id,kind)))).ToArray();
         var requests=entries.Where(p=>p?.Sent.HasValue==true).Select(p=>p!).ToArray();
         var finished=requests.Where(p=>p.Ended.HasValue).ToArray();
         return new(ids.Length,
-            ids.Count(id=>new[]{1,0,5}.All(k=>candleTiming.GetValueOrDefault((id,k))?.Route is "cache" or "stream")),
-            ids.Count(id=>new[]{1,0,5}.All(k=>candleTiming.GetValueOrDefault((id,k)) is {HadBars:false})),
-            ids.Count(id=>new[]{1,0,5}.Any(k=>candleTiming.GetValueOrDefault((id,k))?.HadBars==true)&&new[]{1,0,5}.Any(k=>candleTiming.GetValueOrDefault((id,k))?.Route=="request")),
+            ids.Count(id=>RequiredKinds.All(k=>candleTiming.GetValueOrDefault((id,k))?.Route is "cache" or "stream")),
+            ids.Count(id=>RequiredKinds.All(k=>candleTiming.GetValueOrDefault((id,k)) is {HadBars:false})),
+            ids.Count(id=>RequiredKinds.Any(k=>candleTiming.GetValueOrDefault((id,k))?.HadBars==true)&&RequiredKinds.Any(k=>candleTiming.GetValueOrDefault((id,k))?.Route=="request")),
             entries.Count(p=>p==null||p.Route==""),
             entries.Count(p=>p?.Route=="cache"),entries.Count(p=>p?.Route=="stream"),requests.Length,finished.Count(p=>p.Success==false),finished.Count(p=>p.EmptyResponse),
             entries.Sum(p=>p?.PlanSeconds??0),
@@ -85,7 +91,7 @@ internal sealed class ScannerManager : IDisposable
         var ids=CycleMembers();var p=Metrics(ids);
         int appearances=cycleLists.Sum(k=>results.GetValueOrDefault(k)?.Count??0);
         int distinct=cycleLists.Where(results.ContainsKey).SelectMany(k=>results[k]).Select(x=>x.ConId).Distinct().Count();
-        log.Write("INFO",$"SCAN PERFORMANCE | FULL CYCLE | date {MarketMath.ET(effectiveTime):yyyy-MM-dd} | tabs {cycleLists.Length} | broker discovery requests {discoveryRequests} | appearances {appearances} | unique discovered {distinct} | shared ticker appearances {appearances-distinct} | {MetricsText(p)} | shared analysis {Seconds(sharedAnalysisSeconds)} | pacing {Math.Max(1000,config.Int("General","RequestIntervalMs",1000))}ms | total {Seconds((now-cycleStart).TotalSeconds)}");
+        log.Write("INFO",$"SCAN PERFORMANCE | FULL CYCLE | date {MarketMath.ET(effectiveTime):yyyy-MM-dd} | tabs {cycleLists.Length} | broker discovery requests {discoveryRequests} | appearances {appearances} | unique discovered {distinct} | shared ticker appearances {appearances-distinct} | {MetricsText(p)} | shared analysis {Seconds(sharedAnalysisSeconds)} | pacing {PacingMs}ms | legacy RVOL {legacyVolume} | total {Seconds((now-cycleStart).TotalSeconds)}");
         Archive("CyclePerformance",new{CycleId,AsOf=effectiveTime,Historical=HistoricalMode,Tabs=cycleLists.Length,BrokerDiscoveryRequests=discoveryRequests,Appearances=appearances,UniqueDiscovered=distinct,Metrics=p,SharedAnalysisSeconds=sharedAnalysisSeconds,TotalSeconds=(now-cycleStart).TotalSeconds});
     }
     public bool HasCurrentRaw(string list)=>currentRaw.Contains(list);
@@ -149,10 +155,10 @@ internal sealed class ScannerManager : IDisposable
     {
         var settings=Ini.Parse(config.ToString());
         analyzing=ids;
-        bool historical=HistoricalMode;var cutoff=historical?effectiveTime:now;
+        bool historical=HistoricalMode,legacy=legacyVolume;var cutoff=historical?effectiveTime:now;
         var minute=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,1):candles.LiveWindow(id,false));
         var daily=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,0):candles.LiveWindow(id,true));
-        var five=historical?ids.ToDictionary(id=>id,id=>candles.Historical(id,cutoff,5)):new Dictionary<int,V2.Candle[]>();
+        var five=historical&&legacy?ids.ToDictionary(id=>id,id=>candles.Historical(id,cutoff,5)):new Dictionary<int,V2.Candle[]>();
         var symbols=ids.ToDictionary(id=>id,id=>stocks[id].Symbol);
         var targets=cycleLists.Where(V2.Advanced).Where(results.ContainsKey).ToDictionary(k=>k,k=>results[k].Select(x=>x.ConId).Where(minute.ContainsKey).Distinct().ToArray());
         analysisTask=Task.Run(()=>{
@@ -167,7 +173,8 @@ internal sealed class ScannerManager : IDisposable
                 }else signals[(pair.Key,id)]=historical?V2.EvaluateSession(pair.Key,minute[id],settings,cutoff):V2.EvaluateLatest(pair.Key,minute[id],settings,cutoff);
             }
             var rows=new Dictionary<int,Row>();
-            if(historical)foreach(int id in ids){
+            if(!legacy)foreach(int id in ids)rows[id]=MarketMath.ReadMinute(symbols[id],minute[id],daily[id],settings,cutoff,historical);
+            else if(historical)foreach(int id in ids){
                 var st=new Stock{Symbol=symbols[id]};
                 foreach(var b in five[id])st.Bars[b.At]=new(b.At,b.Open,b.Close,b.Volume);
                 double mult=settings.Num("Volume","HistoricalVolumeMultiplier",1);
@@ -198,23 +205,28 @@ internal sealed class ScannerManager : IDisposable
                 foreach(var pair in analysisTask.Result.Ranges)analysis.Ranges[pair.Key]=pair.Value;
                 foreach(var pair in analysisTask.Result.RthReviews)analysis.RthReviews[pair.Key]=pair.Value;
             }else log.Write("WARN","V2 analysis failed: "+analysisTask.Exception?.GetBaseException().Message);
+            if(analyzed.Count==0&&analysisTask.IsCompletedSuccessfully&&analyzing.Length>0)
+                log.Write("INFO",$"SCAN PERFORMANCE | FIRST CALCULATED BATCH | {analyzing.Length} tickers | elapsed {Seconds((DateTimeOffset.UtcNow-cycleStart).TotalSeconds)}");
             foreach(int id in analyzing)analyzed.Add(id);
             analyzing=[];analysisTask=null;Revision++;
         }
         var ready=CycleMembers().Where(id=>!analyzed.Contains(id) &&
-            (HistoricalMode||((stocks[id].HistoryReady||historyErrors.ContainsKey(id)) && (stocks[id].HistoryId>0||legacyAttempted.Contains(id)))) &&
+            (!legacyVolume||HistoricalMode||((stocks[id].HistoryReady||historyErrors.ContainsKey(id)) && (stocks[id].HistoryId>0||legacyAttempted.Contains(id)))) &&
             !snapshots.Values.Any(s=>s.Stock.ConId==id) &&
-            !SnapshotNeeded(id,1,now)&&!SnapshotNeeded(id,0,now)&&(!HistoricalMode||!SnapshotNeeded(id,5,now))).ToArray();
+            !SnapshotNeeded(id,1,now)&&!SnapshotNeeded(id,0,now)&&(!legacyVolume||!HistoricalMode||!SnapshotNeeded(id,5,now))).ToArray();
         if(ready.Length>0)StartAnalysis(now,ready);
     }
-    int[] CycleMembers()=>cycleLists.Where(results.ContainsKey).SelectMany(k=>results[k]).Select(x=>x.ConId).Distinct().Where(stocks.ContainsKey).ToArray();
+    int[] CycleMembers(){
+        var ordered=legacyVolume?cycleLists:V2.DecisionOrder.Where(cycleLists.Contains).ToArray();
+        return ordered.Where(results.ContainsKey).SelectMany(k=>results[k]).Select(x=>x.ConId).Distinct().Where(stocks.ContainsKey).ToArray();
+    }
     bool SnapshotNeeded(int id,int kind,DateTimeOffset now)
     {
         if(analyzed.Contains(id)||analyzing.Contains(id)||attempted.Contains((id,kind)))return false;
         var key=(id,kind);
         if(!snapshotPlans.TryGetValue(key,out var duration)){
             long started=System.Diagnostics.Stopwatch.GetTimestamp();var timing=Timing(id,kind);
-            duration=HistoricalMode?(candles.HistoricalNeeds(id,effectiveTime,kind,config)?(kind==0?"45 D":kind==5?config.Get("Volume","HistoryDuration"):"1 D"):null):candles.Needs(id,kind==0,now)?candles.Duration(id,kind==0,now):null;
+            duration=HistoricalMode?(candles.HistoricalNeeds(id,effectiveTime,kind,config)?(kind==0?"45 D":kind==5?config.Get("Volume","HistoryDuration"):"1 D"):null):candles.Needs(id,kind==0,now)?candles.Duration(id,kind==0,now,!legacyVolume):null;
             snapshotPlans[key]=duration;timing.PlanSeconds+=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;if(duration==null)timing.Route="cache";
             if(duration==null)log.Write("INFO",$"V2 {(kind==0?"daily":kind==5?"5m":"minute")} cache hit: {stocks[id].Symbol}");
         }
@@ -222,10 +234,10 @@ internal sealed class ScannerManager : IDisposable
     }
     void PumpSnapshots(DateTimeOffset now)
     {
-        if(scans.Count!=0||now<nextRequest)return;
-        int free=Math.Max(0,Math.Min(3,config.Int("General","MaxInitialHistoryInFlight",10))-historyStarted.Count-snapshots.Count);
+        if(scans.Count!=0||now<nextRequest||now<historyBackoff)return;
+        int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
         foreach(int cid in CycleMembers()){
-            foreach(int kind in HistoricalMode?new[]{1,0,5}:new[]{1,0}){
+            foreach(int kind in HistoricalMode?RequiredKinds:new[]{1,0}){
                 if(free==0)return;
                 if(!SnapshotNeeded(cid,kind,now))continue;
                 attempted.Add((cid,kind));
@@ -233,7 +245,7 @@ internal sealed class ScannerManager : IDisposable
                 snapshots[id]=(stock,kind,new(),now);RecordRequest(cid,kind,DateTimeOffset.UtcNow);
                 try{string duration=snapshotPlans[(cid,kind)]!;if(HistoricalMode)ib.HistoricalSnapshot(id,stock.Contract,duration,kind,effectiveTime);else ib.SnapshotHistory(id,stock.Contract,duration,kind==0);free--;log.Write("INFO",$"V2 {(kind==0?"daily":kind==5?"5m":"minute")} history: {stock.Symbol} | {duration}");}
                 catch(Exception ex){snapshots.Remove(id);RecordEnd(cid,kind,false);log.Write("WARN","V2 history request failed: "+ex.GetBaseException().Message);}
-                nextRequest=now.AddMilliseconds(Math.Max(1000,config.Int("General","RequestIntervalMs",1000)));
+                nextRequest=now.AddMilliseconds(PacingMs);
                 return; // one snapshot per pacing interval
             }
         }
@@ -274,7 +286,7 @@ internal sealed class ScannerManager : IDisposable
     {
         if(!ApiConnected || Cycling)return false;
         if(only!=null&&!V2.Lists.Contains(only))return false;
-        effectiveTime=Backdate.Now(config);cycleLists=only==null?V2.Lists:[only];analysisTask=null;analysis=null;analyzed.Clear();analyzing=[];currentRaw.Clear();attempted.Clear();legacyAttempted.Clear();snapshotPlans.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;candleTiming.Clear();tabDiscoveryDone.Clear();tabAnalysisSeconds.Clear();tabsReported.Clear();discoveryRequests=0;sharedAnalysisSeconds=0;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
+        effectiveTime=Backdate.Now(config);cycleLists=only==null?V2.Lists:[only];legacyVolume=V2.NeedsLegacyVolume(config,cycleLists);if(!legacyVolume)ReleaseStreams();analysisTask=null;analysis=null;analyzed.Clear();analyzing=[];currentRaw.Clear();attempted.Clear();legacyAttempted.Clear();snapshotPlans.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;candleTiming.Clear();tabDiscoveryDone.Clear();tabAnalysisSeconds.Clear();tabsReported.Clear();discoveryRequests=0;sharedAnalysisSeconds=0;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
         Archive("ScanStarted",new{CycleId,StartedAt=cycleStart,MarketDataType=config.Int("Connection","MarketDataType",1),
             HistoricalCutoff=HistoricalMode?(DateTimeOffset?)effectiveTime:null, Settings=config.Sections.Where(s=>V2.Lists.Contains(s.Key)||s.Key is "V2" or "Discovery" or "Momentum" or "Volume").ToDictionary(s=>s.Key,s=>s.Value)});
         foreach(var stock in stocks.Values.Where(x=>historyErrors.ContainsKey(x.ConId)).ToArray()){
@@ -296,6 +308,7 @@ internal sealed class ScannerManager : IDisposable
             try{discoveryRequests++;ib.Scan(id,list,config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id}) | rows {config.ScanRows(list)} | min price {config.Get(list,"MinPrice")} | max price {config.Get(list,"MaxPrice")} | today vol {config.Get(list,"MinTodayVolume")} | {string.Join(", ",config.ScannerTags(list).Select(t=>t.Key+"="+t.Value))}");}
             catch(Exception ex){CompleteScan(id,"Failed: "+ex.GetBaseException().Message,false);}
         }
+        log.Write("INFO",$"Decision history mode: {(legacyVolume?"legacy RVOL / 1m / daily":"fast 1m / daily; no RVOL history")} | pacing {PacingMs}ms | initial cap {InitialLimit}");
         Status="Discovery cycle running";Revision++;return true;
     }
     void CompleteScan(int id,string? failure=null,bool accept=true)
@@ -325,8 +338,8 @@ internal sealed class ScannerManager : IDisposable
             if(!ApiConnected || !ib.Ready)return;
             if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
                 foreach(var id in scans.Keys.ToArray())CompleteScan(id,"Scan timed out",false);
-            if(Cycling && !HistoricalMode && now>=nextRequest){
-                int free=Math.Max(0,Math.Min(3,config.Int("General","MaxInitialHistoryInFlight",10))-historyStarted.Count-snapshots.Count);
+            if(Cycling && legacyVolume && !HistoricalMode && now>=nextRequest && now>=historyBackoff){
+                int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
                 int count=Math.Min(config.Int("General","HistoryBatchSize",5),free);
                 var batch=(scans.Count==0?CycleMembers():Array.Empty<int>()).Where(id=>stocks.TryGetValue(id,out var stock)&&stock.HistoryId==0&&!historyErrors.ContainsKey(id)&&!legacyAttempted.Contains(id))
                     .Take(count).Select(id=>stocks[id]).ToArray();
@@ -351,7 +364,7 @@ internal sealed class ScannerManager : IDisposable
                     catch(Exception ex){FailHistory(stock,ex.GetBaseException().Message);}
                 }
                 if(batch.Length>0){
-                    nextRequest=now.AddMilliseconds(Math.Max(1000,config.Int("General","RequestIntervalMs",1000)));Revision++;
+                    nextRequest=now.AddMilliseconds(PacingMs);Revision++;
                     log.Write("INFO",$"History batch: {batch.Length} dispatched | {historyStarted.Count} initial requests in flight");
                 }
             }
@@ -362,7 +375,7 @@ internal sealed class ScannerManager : IDisposable
             }
             if(Cycling){
                 // Existing completed streaming histories need no new broker request.
-                if(!HistoricalMode&&scans.Count==0)foreach(int cid in CycleMembers())if(stocks[cid].HistoryId>0&&stocks[cid].HistoryReady&&!candleTiming.ContainsKey((cid,5)))Timing(cid,5).Route="stream";
+                if(legacyVolume&&!HistoricalMode&&scans.Count==0)foreach(int cid in CycleMembers())if(stocks[cid].HistoryId>0&&stocks[cid].HistoryReady&&!candleTiming.ContainsKey((cid,5)))Timing(cid,5).Route="stream";
                 PumpAnalysis(now);LogReadyTabs(DateTimeOffset.UtcNow);
             }
             if(Cycling && scans.Count==0 && CycleMembers().All(id=>analyzed.Contains(id)) && snapshots.Count==0 && analysisTask==null){
@@ -408,6 +421,7 @@ internal sealed class ScannerManager : IDisposable
     {
         get {
             if(!ApiConnected)return ConnectionState;
+            if(!legacyVolume)return $"{CycleMembers().Length} unique • minute/daily {analyzed.Count}/{CycleMembers().Length} calculated • {snapshots.Count} fetching";
             var now=DateTimeOffset.UtcNow;int ready=stocks.Values.Count(s=>s.HistoryReady), failed=historyErrors.Count;
             int loading=stocks.Values.Count(s=>!s.HistoryReady && !historyErrors.ContainsKey(s.ConId) && s.HistoryId>0), queued=stocks.Values.Count(s=>s.HistoryId==0 && !s.HistoryReady && !historyErrors.ContainsKey(s.ConId));
             var line=$"{members.Length} unique • History {ready}/{stocks.Count} ready • {loading} fetching • {queued} queued";
@@ -428,6 +442,12 @@ internal sealed class ScannerManager : IDisposable
             var st=stocks.GetValueOrDefault(id);
             var symbol=results.Values.SelectMany(x=>x).First(x=>x.ConId==id).Symbol;
             if(HistoricalMode){var historical=analysis?.Rows.GetValueOrDefault(id);return new Detailed(historical??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"BACKDATE"),sources[id],st==null?"Subscription limit":historical?.Price.HasValue==true?"Historical "+MarketMath.ET(effectiveTime).ToString("yyyy-MM-dd"):analyzed.Contains(id)?"No selected-session candles":"Fetching historical candles",false);}
+            if(!legacyVolume){
+                var fast=analysis?.Rows.GetValueOrDefault(id);
+                var latest=st==null||fast?.Price.HasValue!=true?null:candles.Get(id,false).Values.LastOrDefault(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16));
+                bool minuteFresh=fast?.Price.HasValue==true&&latest!=null&&now-latest.At.AddMinutes(1)<=TimeSpan.FromMinutes(2);
+                return new Detailed(fast??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A"),sources[id],st==null?"Subscription limit":fast?.Price.HasValue==true?(minuteFresh?"1m snapshot":"1m / stale"):analyzed.Contains(id)?"No current-session candles":"Fetching minute / daily",minuteFresh);
+            }
             var row=st!=null && HasTodayCandle(st,now)?MarketMath.Read(st,i,config,now):new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A");
             string progress=st==null?"Subscription limit":historyErrors.ContainsKey(id)?"History unavailable":st.HistoryReady?(HasTodayCandle(st,now)?row.State:"No current-session candles"):st.HistoryId==0?"Queued":"Fetching";
             if(quoteErrors.ContainsKey(id) && st?.HistoryReady==true && HasTodayCandle(st,now))progress+=" / Quote unavailable";
@@ -511,6 +531,10 @@ internal sealed class ScannerManager : IDisposable
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
                     int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
                     if(expectedCancel.Contains(failedId) && (errorCode is 162 or 365 or 366 or 300)){expectedCancel.Remove(failedId);break;}
+                    if(errorCode==420||errorCode==162&&msg.Contains("pacing",StringComparison.OrdinalIgnoreCase)){
+                        historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);
+                        log.Write("WARN","History pacing response: paused new history requests for 15 seconds; no immediate retries.");
+                    }
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
                         if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
                         else if(snapshots.ContainsKey(failedId))EndSnapshot(failedId,false);
@@ -570,3 +594,4 @@ internal sealed class ScannerManager : IDisposable
         log.Write("INFO","Closing IBKR connection.");ib.Dispose();candles.Dispose();
     }
 }
+

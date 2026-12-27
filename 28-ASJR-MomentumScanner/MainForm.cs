@@ -502,7 +502,7 @@ internal sealed partial class MainForm : Form
     {
         renderedRevision=scanner?.Revision??-1;renderedYahooRevision=yahoo.Revision;
         var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
-        var union=V2.Lists.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var union=V2.DecisionOrder.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
             lastWatchlist=union;try{File.WriteAllLines(WatchlistPath,lastWatchlist);log.Write("INFO",$"Saved {lastWatchlist.Length} discovered tickers for offline Yahoo enrichment.");}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         }
@@ -550,3 +550,4 @@ internal sealed partial class MainForm : Form
         if(scanner?.DataProgress.Contains("No current-session candles found")==true)momentumHeading.Text+=" • No current-session candles found";
     }
 }
+

@@ -99,10 +99,10 @@ internal sealed class V2History : IDisposable
         if(!extended)return missing.HasValue&&MarketMath.ET(stamp).Date!=et.Date;
         return missing.HasValue||bars.Last().Key.AddMinutes(2)<=now;
     }
-    public string Duration(int id,bool daily,DateTimeOffset now)
+    public string Duration(int id,bool daily,DateTimeOffset now,bool fast=false)
     {
         var bars=Get(id,daily);
-        if(bars.Count==0)return daily?"45 D":"5 D";
+        if(bars.Count==0)return daily?"45 D":fast?"1 D":"5 D";
         if(daily){
             if(bars.Count<15)return "45 D";
             int days=Math.Max(2,(MarketMath.ET(now).Date-bars.Last().Key.UtcDateTime.Date).Days+2);
@@ -110,7 +110,7 @@ internal sealed class V2History : IDisposable
         }
         var from=bars.Last().Key;
         if(MissingRth(bars.Keys,now,1) is { } gap&&gap<from)from=gap;
-        return TailDuration(from,now,2,"5 D");
+        return TailDuration(from,now,2,fast?"1 D":"5 D");
     }
     string LegacyPath(int id)=>Path.Combine(folder,id+"-5minute-rth.json");
     public SortedDictionary<DateTimeOffset,V2.Candle> GetLegacy(int id)
@@ -283,3 +283,4 @@ internal sealed class V2History : IDisposable
         return new V2.Candle(time,Convert.ToDouble((object)b.Open),Convert.ToDouble((object)b.High),Convert.ToDouble((object)b.Low),Convert.ToDouble((object)b.Close),Convert.ToDouble((object)b.Volume,CultureInfo.InvariantCulture)*multiplier);
     }
 }
+
