@@ -201,6 +201,7 @@ internal sealed partial class MainForm : Form
         if(ev.RowIndex<0 || ev.ColumnIndex<0)return;
         string? symbol=Convert.ToString(grid.Rows[ev.RowIndex].Cells[0].Value);
         if(string.IsNullOrWhiteSpace(symbol))return;
+        if(grid.Columns[ev.ColumnIndex].Name=="Cached Chart")return;
         if(ev.ColumnIndex==0)OpenChart(symbol);
         else if(ev.ColumnIndex==1)OpenYahooNews(symbol);
         else if(ev.ColumnIndex==2)OpenYahooFinancials(symbol);
@@ -210,7 +211,7 @@ internal sealed partial class MainForm : Form
     void AddCopyMenu(DataGridView grid,bool raw,bool tickerOnly=false)
     {
         var menu=new ContextMenuStrip();
-        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
+        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible&&c.OwningColumn.Name!="Cached Chart").OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
         menu.Items.Add("Copy ticker",null,(_,_)=>CopyTicker(grid,raw));menu.Items.Add("Copy row",null,(_,_)=>CopyRow());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Open TradingView chart",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenChart(ticker);});

@@ -396,6 +396,17 @@ internal sealed class ScannerManager : IDisposable
         ExpectCancel(stock.HistoryId);try{ib.CancelHistory(stock.HistoryId);}catch{}
         log.Write("WARN",$"History {stock.Symbol}: {message}");Revision++;
     }
+    // UI-thread cache-only snapshot. Never calls IBKR, starts a scan or
+    // mutates the selected date. Resolve the contract using the row's tab.
+    public CachedChartSnapshot? ReadCachedChart(string list,string symbol,DateTimeOffset cutoff)
+    {
+        if(!results.TryGetValue(list,out var raw))return null;
+        var matches=raw.Where(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase)).Select(x=>x.ConId).Distinct().ToArray();
+        if(matches.Length!=1)return null;
+        int id=matches[0];
+        return new(cutoff,candles.Get(id,false).Values.Where(b=>b.At.AddMinutes(1)<=cutoff).ToArray(),
+            candles.Get(id,true).Values.Where(b=>b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date).ToArray());
+    }
     public string ChartSymbol(string symbol)
     {
         var normalized=symbol.Trim().Replace(' ','.');

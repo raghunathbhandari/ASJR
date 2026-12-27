@@ -40,14 +40,15 @@ internal static class V2
     };
     public static string ColumnLabel(string k,string col)=>col switch{
         "News Sentiment"=>"News",
-        "Strength %"=>k=="RTHBreakout"?"PMH Distance %":k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
+        "Volume Spike"=>"Volume Spike (x)",
+        "Strength %"=>k=="RTHBreakout"?"PMH Distance %":k=="VWAP"?"Crossover %":k=="ExtremeReversal"?"Reversal %":"Breakout %",
         "Level"=>k=="RTHBreakout"?"PMH Break Level":k=="ORB"?"Opening Range Level":k=="VWAP"?"VWAP Level":k=="ExtremeReversal"?"Extreme Price":"Breakout Level",
         _=>col
     };
     public static string[] DisplayColumns(string k,IEnumerable<SortKey> keys,IEnumerable<string> columns)
     {
         var all=columns.ToArray();
-        var front=new[]{"Ticker"}.Concat(keys.Select(x=>x.Column));
+        var front=new[]{"Cached Chart","Ticker"}.Concat(keys.Select(x=>x.Column));
         if(Advanced(k))front=front.Concat(new[]{"Side","Level","Price","Signal UK"});
         if(k=="RTHBreakout")front=front.Concat(new[]{"PMH","PML","Signal Break %"});
         return front.Concat(all).Where(x=>all.Contains(x)).Distinct().ToArray();

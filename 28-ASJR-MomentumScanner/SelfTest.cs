@@ -122,6 +122,23 @@ internal static class SelfTest
         Check(minuteRow.Price==bars[^1].Close&&minuteRow.TodayVol==bars.Sum(b=>b.Volume)&&minuteRow.Rvol==null&&minuteRow.M5.HasValue,"fast minute row and honest missing RVOL");
         var gapped=MarketMath.ReadMinute("TEST",bars.Where((b,i)=>i!=2),[],source,session.AddMinutes(6),true);
         Check(gapped.TodayVol==null&&gapped.M5.HasValue&&gapped.Gain==null,"missing volume prefix and missing daily baseline not fabricated");
+        // Cache viewer uses the same cutoff, only observed minutes, and complete
+        // session-aligned aggregates. No broker dependency.
+        var chartDay=MarketMath.ET(session).Date;
+        var chartSnapshot=new CachedChartSnapshot(session.AddMinutes(6),bars.Append(new V2.Candle(session.AddMinutes(6),102,104,101,103,1000)).ToArray(),
+            new[]{new V2.Candle(session.AddDays(-1),98,104,97,100,1000),new V2.Candle(session,100,999,1,102,1000)});
+        var chartMinutes=CachedChartMath.Session(chartSnapshot,chartDay,true);
+        Check(chartMinutes.Length==6&&chartMinutes[^1].At==session.AddMinutes(5),"chart cutoff excludes incomplete minute");
+        var chartFive=CachedChartMath.Aggregate(chartMinutes,chartDay,5);
+        Check(chartFive.Length==1&&chartFive[0].Volume==5000&&chartFive[0].At==session,"chart 5m aligned to opening; incomplete group excluded");
+        Check(CachedChartMath.Aggregate(chartMinutes.Where((b,i)=>i!=2).ToArray(),chartDay,5).Length==0,"chart never fills missing minutes");
+        var chartLevels=CachedChartMath.Levels(chartSnapshot,chartDay,5);
+        Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Price==104&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Price==101,"chart levels use prior daily and completed opening range");
+        Check(!CachedChartMath.Levels(chartSnapshot with {Minute=chartMinutes.Skip(1).ToArray()},chartDay,5).Any(l=>l.Name.StartsWith("ORH")),"missing first minute makes OR unavailable");
+        Check(CachedChartMath.Vwap(chartSnapshot,chartDay).Length==6,"VWAP estimate from completed observed minutes");
+        var chartLayout=V2.DisplayColumns("ORB",V2.FastDefaults("ORB"),layoutFields.Append("Cached Chart"));
+        Check(chartLayout.Take(2).SequenceEqual(new[]{"Cached Chart","Ticker"})&&chartLayout.Skip(2).Take(3).SequenceEqual(V2.FastDefaults("ORB").Select(x=>x.Column)),"eye precedes ticker; priority fields retained");
+        Check(V2.ColumnLabel("VolumeBreakout","Volume Spike")=="Volume Spike (x)"&&V2.ColumnLabel("VolumeBreakout","Strength %")=="Breakout %","readable volume header labels");
         // Archive uses independent daily UK-labelled files and appends across instances.
         string root=Path.Combine(Path.GetTempPath(),"ASJR-history-test-"+Guid.NewGuid().ToString("N"));
         try{
