@@ -3,7 +3,9 @@ namespace ASJR.Scanner;
 internal sealed partial class MainForm
 {
     readonly TabControl v2Tabs=new(){Dock=DockStyle.Fill,Padding=new Point(16,9),SizeMode=TabSizeMode.Normal,DrawMode=TabDrawMode.OwnerDrawFixed};
-    readonly Dictionary<string,DataGridView> v2Grids=new();
+    readonly Dictionary<string,DataGridView> v2Grids=new(),v2RawGrids=new();
+    readonly Dictionary<string,Label> v2RawHeadings=new(),v2DetailHeadings=new();
+    readonly Dictionary<string,string[]> v2RawSymbols=new();
     readonly Dictionary<string,Label> v2Headers=new(),v2Status=new();
     readonly Dictionary<string,Button> v2Refresh=new();
     readonly Dictionary<string,SortKey[]> v2Sort=new();
@@ -14,9 +16,9 @@ internal sealed partial class MainForm
     Control? legacyBody,v2Body;
     Guid v2Completed;
     int v2YahooRevision=-1;
-    sealed record V2Item(BoardItem Item,double? Atr,V2.Signal? Signal);
+    sealed record V2Item(BoardItem Item,double? Atr,V2.Signal? Signal,string Qualification);
     static IComparable? V2Value(V2Item x,string col)=>col switch {
-        "ATR"=>x.Atr,"Strength %"=>x.Signal?.Strength,"Level"=>x.Signal?.Level,"Side"=>x.Signal?.Side,"Volume Spike"=>x.Signal?.VolumeSpike,"Signal UK"=>x.Signal?.At.UtcDateTime,
+        "Qualification"=>x.Qualification,"ATR"=>x.Atr,"Strength %"=>x.Signal?.Strength,"Level"=>x.Signal?.Level,"Side"=>x.Signal?.Side,"Volume Spike"=>x.Signal?.VolumeSpike,"Signal UK"=>x.Signal?.At.UtcDateTime,
         _=>BoardValue(x.Item,col)
     };
     void BuildV2(Control legacy)
@@ -39,6 +41,7 @@ internal sealed partial class MainForm
             grid.RowTemplate.Height=38;
             typeof(DataGridView).GetProperty("DoubleBuffered",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)?.SetValue(grid,true);
             AddColumns(grid,[("Ticker",82),("News Sentiment",112),("Rev YoY %",90),("Earnings",155),("Gain %",84),("Price",85),("Gap %",82),("Today Vol",90),("Avg Vol",90),("RVOL",72),("ATR",72),("5m %",76),("15m %",76),("30m %",76),("Data / Progress",155)]);
+            AddColumns(grid,[("Qualification",160)]);
             if(V2.Advanced(k))AddColumns(grid,[("Side",80),("Strength %",100),("Level",85),("Volume Spike",100),("Signal UK",100)]);
             // Keep Ticker/News/Financial/Earnings internal indices identical to V1;
             // only display order changes when sorting.
@@ -51,7 +54,21 @@ internal sealed partial class MainForm
             settings.Click+=(_,_)=>EditV2Settings(k);
             var info=new Label{AutoSize=true,Padding=new Padding(8,10,0,0)};v2Status[k]=info;
             actions.Controls.AddRange([refresh,settings,info]);
-            page.Controls.Add(grid);page.Controls.Add(header);page.Controls.Add(actions);v2Tabs.TabPages.Add(page);
+            var raw=NewGrid();v2RawGrids[k]=raw;raw.RowTemplate.Height=32;
+            AddColumns(raw,[("Ticker",150),("Rank",70)]);
+            raw.Columns["Rank"]!.AutoSizeMode=DataGridViewAutoSizeColumnMode.None;raw.Columns["Rank"]!.Width=90;
+            raw.Columns["Rank"]!.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleCenter;
+            raw.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0&&e.ColumnIndex==0&&raw.Rows[e.RowIndex].Cells[0].Value is string symbol)OpenChart(symbol);};
+            AddCopyMenu(raw,false,true);
+            var rawTitle=new Label{Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};v2RawHeadings[k]=rawTitle;
+            var detailTitle=new Label{Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft,Font=new Font(Font,FontStyle.Bold)};v2DetailHeadings[k]=detailTitle;
+            var rawPanel=new Panel{Dock=DockStyle.Fill};rawPanel.Controls.Add(raw);rawPanel.Controls.Add(rawTitle);
+            var detailPanel=new Panel{Dock=DockStyle.Fill};detailPanel.Controls.Add(grid);detailPanel.Controls.Add(detailTitle);
+            var tables=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
+            tables.RowStyles.Add(new RowStyle(SizeType.Percent,30));tables.RowStyles.Add(new RowStyle(SizeType.Percent,70));
+            tables.Controls.Add(rawPanel,0,0);tables.Controls.Add(detailPanel,0,1);
+            page.Controls.Add(tables);page.Controls.Add(header);page.Controls.Add(actions);v2Tabs.TabPages.Add(page);
+            v2RawSymbols[k]=[];rawTitle.Text="IBKR raw discovery • waiting";detailTitle.Text="Ticker details • waiting";
             v2Rows[k]=[];v2ScanInfo[k]="Not scanned";
             ConfigureV2Sort(k);
         }
@@ -135,6 +152,8 @@ internal sealed partial class MainForm
         v2Tabs.Invalidate();
         foreach(string k in v2Grids.Keys){
             var grid=v2Grids[k];grid.RowTemplate.Height=Math.Max(38,grid.Font.Height+14);
+            v2RawGrids[k].RowTemplate.Height=Math.Max(32,grid.Font.Height+12);
+            v2RawHeadings[k].ForeColor=theme.Accent;v2DetailHeadings[k].ForeColor=theme.Accent;
             V2Headers(k);PaintV2Rows(k);
         }
     }
@@ -163,32 +182,84 @@ internal sealed partial class MainForm
             if(v2Status[k].Text!=info)v2Status[k].Text=info;
         }
     }
+    string Qualification(string k,ScannerManager manager,BoardItem item,double? atr,V2.Signal? signal,bool completed)
+    {
+        var r=item.Detail.Data;
+        if(item.Detail.Progress=="Subscription limit")return "Unavailable: limit";
+        if(!completed&&!manager.IsAnalyzed(r.Symbol))return "Loading";
+        if(config.Num(k,"MinRVOL")>0){
+            if(r.Rvol==null)return "RVOL unavailable";
+            if(r.Rvol<config.Num(k,"MinRVOL"))return "RVOL below filter";
+        }
+        if(config.Num(k,"MinATR")>0){
+            if(atr==null)return "ATR unavailable";
+            if(atr<config.Num(k,"MinATR"))return "ATR below filter";
+        }
+        if(V2.Advanced(k))return signal!=null?"Matched":"No confirmed match";
+        if(k=="Losers"||k=="Gainers"){
+            if(!r.Gain.HasValue)return "Gain unavailable";
+            if(k=="Losers"&&r.Gain>-config.Num(k,"MinMovePercent"))return "Decline below filter";
+            if(k=="Gainers"&&r.Gain<config.Num(k,"MinGainPercent"))return "Gain below filter";
+        }
+        return "Candidate";
+    }
+    void PaintV2Raw(string k,string[] symbols)
+    {
+        if(v2RawSymbols[k].SequenceEqual(symbols,StringComparer.OrdinalIgnoreCase))return;
+        var grid=v2RawGrids[k];string? selected=grid.CurrentRow?.Cells[0].Value as string;
+        int scroll=grid.FirstDisplayedScrollingRowIndex;
+        v2RawSymbols[k]=symbols;
+        grid.SuspendLayout();
+        try{
+            grid.Rows.Clear();
+            for(int i=0;i<symbols.Length;i++){
+                int ri=grid.Rows.Add(symbols[i],i+1);
+                if(symbols[i]==selected)grid.CurrentCell=grid.Rows[ri].Cells[0];
+            }
+            if(scroll>=0&&scroll<grid.Rows.Count)grid.FirstDisplayedScrollingRowIndex=scroll;
+        }finally{grid.ResumeLayout();}
+    }
     void RenderV2(List<BoardItem> items,DateTimeOffset now)
     {
         if(v2YahooRevision!=yahoo.Revision){
             v2YahooRevision=yahoo.Revision;
-            foreach(string key in v2Grids.Keys){v2Rows[key]=v2Rows[key].Select(x=>x with {Item=x.Item with {Yahoo=Display(x.Item.Detail.Data.Symbol,now)}}).ToArray();PaintV2Rows(key);}
+            foreach(string key in v2Grids.Keys){
+                var updated=v2Rows[key].Select(x=>x with {Item=x.Item with {Yahoo=Display(x.Item.Detail.Data.Symbol,now)}}).ToArray();
+                if(!v2Rows[key].SequenceEqual(updated)){v2Rows[key]=updated;PaintV2Rows(key);}
+            }
         }
         var manager=scanner;
-        if(manager==null||!manager.ApiConnected||manager.Cycling||manager.CompletedCycleId==Guid.Empty||manager.CompletedCycleId==v2Completed)return;
-        v2Completed=manager.CompletedCycleId;
+        if(manager==null||!manager.ApiConnected)return;
+        bool completed=!manager.Cycling&&manager.CompletedCycleId!=Guid.Empty&&manager.CompletedCycleId==manager.CycleId&&manager.CompletedCycleId!=v2Completed;
+        if(!manager.Cycling&&!completed)return;
+        if(completed)v2Completed=manager.CompletedCycleId;
         foreach(string k in manager.CycleLists){
-            var raw=manager.Raw(k).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if(!manager.HasCurrentRaw(k)){
+                v2RawHeadings[k].Text="IBKR raw discovery • waiting for scan response (previous list retained)";
+                continue;
+            }
+            var symbols=manager.Raw(k);
+            PaintV2Raw(k,symbols);
+            v2RawHeadings[k].Text=$"IBKR raw discovery • {symbols.Length} returned • {config.DiscoveryCode(k)}";
+            var raw=symbols.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var rows=new List<V2Item>();
             foreach(var item in items.Where(i=>raw.Contains(i.Detail.Data.Symbol))){
-                var d=item.Detail;var r=d.Data;var atr=manager.Atr(r.Symbol);
-                if(config.Num(k,"MinRVOL")>0&&(r.Rvol==null||r.Rvol<config.Num(k,"MinRVOL")))continue;
-                if(config.Num(k,"MinATR")>0&&(atr==null||atr<config.Num(k,"MinATR")))continue;
+                var r=item.Detail.Data;var atr=manager.Atr(r.Symbol);
                 V2.Signal? signal=V2.Advanced(k)?manager.Signal(k,r.Symbol,now):null;
-                if(V2.Advanced(k)&&signal==null)continue;
-                if(k=="Losers"&&r.Gain.HasValue&&r.Gain>-config.Num(k,"MinMovePercent"))continue;
-                if(k=="Gainers"&&r.Gain.HasValue&&r.Gain<config.Num(k,"MinGainPercent"))continue;
-                rows.Add(new(item,atr,signal));
+                rows.Add(new(item,atr,signal,Qualification(k,manager,item,atr,signal,completed)));
             }
-            v2Rows[k]=rows.ToArray();PaintV2Rows(k);
+            var updated=rows.ToArray();
+            if(!v2Rows[k].SequenceEqual(updated)){v2Rows[k]=updated;PaintV2Rows(k);}
+            int matched=rows.Count(r=>r.Qualification is "Matched" or "Candidate");
+            int loading=rows.Count(r=>r.Qualification=="Loading");
+            v2DetailHeadings[k].Text=$"Ticker details • {rows.Count}/{symbols.Length} shown • {loading} loading • {matched} {(V2.Advanced(k)?"matched":"candidates")}";
+            if(!completed){
+                v2ScanInfo[k]=$"Partial results • {rows.Count}/{raw.Count} • {manager.ScanProgress(k)}";
+                continue;
+            }
             string stamp=TimeZoneInfo.ConvertTime(now,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm:ss");
-            v2ScanInfo[k]=$"{rows.Count} {(V2.Advanced(k)?"qualified":"candidates")} / {raw.Count} discovered • {stamp} UK • {manager.ScanProgress(k)}";
-            try{scanHistory.Write("V2ScannerCompleted",new{CycleId=v2Completed,Scanner=k,Raw=raw,Settings=config.Sections[k],Status=manager.ScanProgress(k),Rows=rows.Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,News=r.Item.Yahoo.NewsText,Revenue=r.Item.Yahoo.Revenue,Earnings=r.Item.Yahoo.EarningsText}).ToArray()},now);}
+            v2ScanInfo[k]=$"{matched} {(V2.Advanced(k)?"qualified":"candidates")} / {raw.Count} discovered • {stamp} UK • {manager.ScanProgress(k)}";
+            try{scanHistory.Write("V2ScannerCompleted",new{CycleId=v2Completed,Scanner=k,Raw=raw,Settings=config.Sections[k],Status=manager.ScanProgress(k),Rows=rows.Where(r=>r.Qualification is "Matched" or "Candidate").Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,News=r.Item.Yahoo.NewsText,Revenue=r.Item.Yahoo.Revenue,Earnings=r.Item.Yahoo.EarningsText}).ToArray(),CandidateDetails=rows.Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,r.Qualification}).ToArray()},now);}
             catch(Exception ex){log.Write("WARN","V2 archive: "+ex.Message);}
         }
     }
@@ -203,7 +274,9 @@ internal sealed partial class MainForm
                 var r=item.Item.Detail.Data;var y=item.Item.Yahoo;var sig=item.Signal;
                 int index=grid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),Number(item.Atr,"0.00"),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),item.Item.Detail.Progress);
                 var row=grid.Rows[index];row.Height=grid.RowTemplate.Height;StyleYahoo(row,y);
-                if(grid.Columns.Contains("Side")){row.Cells["Side"].Value=sig?.Side;row.Cells["Strength %"].Value=Number(sig?.Strength,"0.00");row.Cells["Level"].Value=Number(sig?.Level,"0.00");row.Cells["Volume Spike"].Value=Number(sig?.VolumeSpike,"0.00");row.Cells["Signal UK"].Value=sig==null?"N/A":TimeZoneInfo.ConvertTime(sig.At,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm");row.Cells["Side"].Style.ForeColor=sig?.Side=="Long"?theme.Positive:theme.Negative;}
+                row.Cells["Qualification"].Value=item.Qualification;
+                row.Cells["Qualification"].Style.ForeColor=item.Qualification is "Matched" or "Candidate"?theme.Positive:item.Qualification=="Loading"?theme.Warning:theme.Text;
+                if(grid.Columns.Contains("Side")){row.Cells["Side"].Value=sig?.Side;row.Cells["Strength %"].Value=Number(sig?.Strength,"0.00");row.Cells["Level"].Value=Number(sig?.Level,"0.00");row.Cells["Volume Spike"].Value=Number(sig?.VolumeSpike,"0.00");row.Cells["Signal UK"].Value=sig==null?"N/A":TimeZoneInfo.ConvertTime(sig.At,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm");row.Cells["Side"].Style.ForeColor=sig==null?theme.Text:sig.Side=="Long"?theme.Positive:theme.Negative;}
                 foreach(string col in new[]{"Gain %","Gap %","5m %","15m %","30m %"})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var d))row.Cells[col].Style.ForeColor=d>0?theme.Positive:d<0?theme.Negative:theme.Text;
                 if(r.Symbol==selected)grid.CurrentCell=row.Cells[0];
             }
