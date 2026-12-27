@@ -48,7 +48,7 @@ internal static class SelfTest
         Check(BoardSort.Promote(keys,new("Revenue",true)).Select(k=>k.Column).SequenceEqual(new[]{"Revenue","Gap","News"}),"promote retains three priorities");
         Check(BoardSort.Parse(BoardSort.Format(keys),keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"sort setting round trip");
         Check(BoardSort.Parse("Gap:desc,Gap:asc,Vol:desc",keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"invalid duplicate resets to default");
-        Check(V2.Lists.Length==8&&V2.Lists.Distinct().Count()==8,"V2 scanner names");
+        Check(V2.Lists.Length==11&&V2.Lists.Distinct().Count()==11,"V2 scanner names");
         Check(source.Int("V2","RefreshSeconds")==300&&!V2.Upgrade(source),"V2 migration and 5 minute timer");
         var previousSort=Ini.Parse(source.ToString());
         previousSort.Sections["V2"].Remove("SortDefaultsVersion");
@@ -81,6 +81,14 @@ internal static class SelfTest
         Check(V2.Evaluate("ORB",bars.Where((b,i)=>i!=2),source,session.AddMinutes(6))==null,"gap in bars rejects signal");
         Check(V2.Evaluate("HODLOD",bars,source,session.AddMinutes(6))?.Side=="Long","HOD breakout");
         Check(V2.Evaluate("VWAP",bars,source,session.AddMinutes(6))?.Side=="Long","VWAP reclaim");
+        Check(V2.EvaluateSession("ORB",bars,source,session.AddHours(5))?.At==session.AddMinutes(6),"backdate session finds earlier signal");
+        var pre=Enumerable.Range(0,20).Select(i=>new V2.Candle(session.AddMinutes(-20+i),100,101,99,100,1000)).Append(new V2.Candle(session,100,103,100,102,3000)).ToArray();
+        Check(V2.Evaluate("RTHBreakout",pre,source,session.AddMinutes(1))?.Side=="Long","premarket high cross with volume");
+        Check(V2.Evaluate("RTHBreakout",pre,source,session)==null,"incomplete RTH minute excluded");
+        Check(V2.Evaluate("RTHBreakout",pre.TakeLast(1),source,session.AddMinutes(1))==null,"missing premarket not fabricated");
+        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,24)))=="20251224-18:00:00","Christmas Eve scheduled close");
+        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,23)))=="20251223-21:00:00","selected date regular close");
+        Check(!Backdate.Enabled(source)&&source.DiscoveryCode("GapUp")=="HIGH_OPEN_GAP"&&source.DiscoveryCode("GapDown")=="LOW_OPEN_GAP"&&source.DiscoveryCode("RTHBreakout")=="TOP_PERC_GAIN","gap and RTH discovery defaults");
         var lowBreak=bars.Take(5).Append(new V2.Candle(session.AddMinutes(5),100,100,97,98,3000)).ToArray();
         Check(V2.Evaluate("ORB",lowBreak,source,session.AddMinutes(6))?.Side=="Short","short ORB");
         var volume=Enumerable.Range(0,20).Select(i=>new V2.Candle(session.AddMinutes(i),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(20),100,103,100,102,3000)).ToArray();

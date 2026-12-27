@@ -4,12 +4,16 @@ namespace ASJR.Scanner;
 // rules decide qualification. No order methods, recommendation or probability score.
 internal static class V2
 {
-    public static readonly string[] Lists=["Gainers","Losers","MostActive","ORB","VWAP","HODLOD","ExtremeReversal","VolumeBreakout"];
-    public static string Name(string k)=>k switch {"Gainers"=>"Top Gainers","Losers"=>"Top Losers","MostActive"=>"Most Active","HODLOD"=>"HOD / LOD","ExtremeReversal"=>"Extreme Reversal","VolumeBreakout"=>"Volume Breakout",_=>k};
-    public static bool Advanced(string k)=>k is not ("Gainers" or "Losers" or "MostActive");
+    public static readonly string[] Lists=["Gainers","Losers","GapUp","GapDown","MostActive","RTHBreakout","ORB","VWAP","HODLOD","ExtremeReversal","VolumeBreakout"];
+    public static string Name(string k)=>k switch {"Gainers"=>"Top Gainers","Losers"=>"Top Losers","GapUp"=>"Gap Up","GapDown"=>"Gap Down","RTHBreakout"=>"RTH Session Breakout","MostActive"=>"Most Active","HODLOD"=>"HOD / LOD","ExtremeReversal"=>"Extreme Reversal","VolumeBreakout"=>"Volume Breakout",_=>k};
+    public static bool Gap(string k)=>k is "GapUp" or "GapDown";
+    public static bool Advanced(string k)=>k is not ("Gainers" or "Losers" or "MostActive" or "GapUp" or "GapDown");
     public static SortKey[] Defaults(string k)=>k switch {
         "Gainers"=>[new("Gain %",true),new("News Sentiment",true),new("Today Vol",true)],
         "Losers"=>[new("Gain %",false),new("News Sentiment",false),new("Today Vol",true)],
+        "GapUp"=>[new("Gap %",true),new("News Sentiment",true),new("RVOL",true)],
+        "GapDown"=>[new("Gap %",false),new("News Sentiment",false),new("RVOL",true)],
+        "RTHBreakout"=>[new("Strength %",true),new("Volume Spike",true),new("RVOL",true)],
         "MostActive"=>[new("Today Vol",true),new("RVOL",true),new("ATR",true)],
         "VolumeBreakout"=>[new("Volume Spike",true),new("RVOL",true),new("Strength %",true)],
         _=>[new("Strength %",true),new("RVOL",true),new("Volume Spike",true)]
@@ -31,8 +35,8 @@ internal static class V2
     };
     public static string ColumnLabel(string k,string col)=>col switch{
         "News Sentiment"=>"News",
-        "Strength %"=>k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
-        "Level"=>k=="ORB"?"Opening Range Level":k=="VWAP"?"VWAP Level":k=="ExtremeReversal"?"Extreme Price":"Breakout Level",
+        "Strength %"=>k=="RTHBreakout"?"PMH Breakout %":k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
+        "Level"=>k=="RTHBreakout"?"PMH Break Level":k=="ORB"?"Opening Range Level":k=="VWAP"?"VWAP Level":k=="ExtremeReversal"?"Extreme Price":"Breakout Level",
         _=>col
     };
     public static string[] DisplayColumns(string k,IEnumerable<SortKey> keys,IEnumerable<string> columns)
@@ -50,14 +54,14 @@ internal static class V2
         foreach(var k in Lists){
             if(!c.Sections.TryGetValue(k,out var s)){
                 c.Sections[k]=s=new(StringComparer.OrdinalIgnoreCase){
-                    ["ScanCode"]=k=="Losers"?"TOP_PERC_LOSE":"MOST_ACTIVE",
-                    ["Instrument"]="STK",["LocationCode"]="STK.US.MAJOR",["ResultsPerScan"]="10",
+                    ["ScanCode"]=k switch{"Losers"=>"TOP_PERC_LOSE","GapUp"=>"HIGH_OPEN_GAP","GapDown"=>"LOW_OPEN_GAP","RTHBreakout"=>"TOP_PERC_GAIN",_=>"MOST_ACTIVE"},
+                    ["Instrument"]="STK",["LocationCode"]="STK.US.MAJOR",["ResultsPerScan"]=k=="RTHBreakout"?"20":"10",
                     ["MinPrice"]="20",["MaxPrice"]="0",["MinAverageVolume"]="1000000",
-                    ["MinTodayVolume"]="0",["MinGainPercent"]="0",["MinMarketCap"]="0"};
+                    ["MinTodayVolume"]="0",["MinGainPercent"]=k=="RTHBreakout"?"3":"0",["MinMarketCap"]="0"};
                 changed=true;
             }
             foreach(var p in new Dictionary<string,string>{
-                ["MinRVOL"]="0",["MinATR"]="0",["MinMovePercent"]=k is "ExtremeReversal" or "Losers"?"3":"0.1",
+                ["MinRVOL"]="0",["MinATR"]="0",["MinMovePercent"]=k is "ExtremeReversal" or "Losers"?"3":Gap(k)?"2":"0.1",
                 ["OpeningRangeMinutes"]="5",["VolumeSpikeMultiple"]="2",
                 ["ReversalPullbackPercent"]="0.5",["Sort"]=BoardSort.Format(Defaults(k))})
                 changed=s.TryAdd(p.Key,p.Value)||changed;
@@ -68,6 +72,8 @@ internal static class V2
         }
         changed=cfg.TryAdd("AutoScan","True")||changed;
         changed=cfg.TryAdd("RefreshSeconds","300")||changed;
+        changed=cfg.TryAdd("BackdateEnabled","False")||changed;
+        changed=cfg.TryAdd("Backdate","")||changed;
         if(!cfg.TryGetValue("SortDefaultsVersion",out var migration)||migration!="2"){
             foreach(var k in Lists){
                 var section=c.Sections[k];
@@ -87,6 +93,7 @@ internal static class V2
     public static void Validate(Ini c)
     {
         _ = BrowserExecutable(c.Get("UI","Browser","System Default"));
+        if(Backdate.Enabled(c))_ = Backdate.Cutoff(c);
         if(c.Int("V2","RefreshSeconds")!=300)throw new ArgumentException("V2 refresh is fixed at 300 seconds.");
         foreach(var k in Lists){
             foreach(var f in new[]{"MinRVOL","MinATR","MinMovePercent","VolumeSpikeMultiple","ReversalPullbackPercent"})
@@ -109,6 +116,14 @@ internal static class V2
         return a.Skip(1).Select((b,i)=>Math.Max(b.High-b.Low,Math.Max(Math.Abs(b.High-a[i].Close),Math.Abs(b.Low-a[i].Close)))).Average();
     }
     static double Pct(double a,double b)=>100*(a/b-1);
+    public static Signal? EvaluateSession(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset cutoff)
+    {
+        var bars=input.OrderBy(b=>b.At).ToArray();
+        foreach(var b in bars.Where(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)&&b.At.AddMinutes(1)<=cutoff).Reverse()){
+            var signal=Evaluate(k,bars,c,b.At.AddMinutes(1));if(signal!=null)return signal;
+        }
+        return null;
+    }
     public static Signal? EvaluateLatest(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
         var bars=input.OrderBy(b=>b.At).ToArray();
@@ -118,9 +133,25 @@ internal static class V2
         }
         return null;
     }
+    public static Signal? PremarketBreak(IEnumerable<Candle> input,Ini c,DateTimeOffset now)
+    {
+        var date=MarketMath.ET(now).Date;
+        var bars=input.Where(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==date&&V2History.Valid(b)).OrderBy(b=>b.At).ToArray();
+        var pre=bars.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(4)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5)).ToArray();
+        var rth=bars.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)).ToArray();
+        if(pre.Length<20||rth.Length==0||MarketMath.ET(rth[0].At).TimeOfDay!=TimeSpan.FromHours(9.5)||rth.Where((b,i)=>b.At!=rth[0].At.AddMinutes(i)).Any())return null;
+        var last=rth[^1];if(now-last.At.AddMinutes(1)>TimeSpan.FromMinutes(10))return null;
+        double high=pre.Max(b=>b.High),before=rth.Length==1?last.Open:rth[^2].Close;
+        var prior=bars.Where(b=>b.At<last.At).TakeLast(20).ToArray();double avg=prior.Length==20?prior.Average(b=>b.Volume):0;
+        double? spike=avg>0?last.Volume/avg:null;
+        if(before<=high&&last.Close>high&&Pct(last.Close,high)>=c.Num("RTHBreakout","MinMovePercent")&&spike>=c.Num("RTHBreakout","VolumeSpikeMultiple"))return new("Long",Pct(last.Close,high),high,spike,last.At.AddMinutes(1));
+        return null;
+    }
+    public static (double? High,double? Low) PremarketRange(IEnumerable<Candle> input,DateTimeOffset now){var a=input.Where(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(4)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5)&&V2History.Valid(b)).ToArray();return a.Length==0?(null,null):(a.Max(b=>b.High),a.Min(b=>b.Low));}
     public static Signal? Evaluate(string k,IEnumerable<Candle> input,Ini c,DateTimeOffset now)
     {
         var date=MarketMath.ET(now).Date;
+        if(k=="RTHBreakout")return PremarketBreak(input,c,now);
         // Only completed, contiguous RTH minutes of today's Eastern session.
         var a=input.Where(b=>b.At.AddMinutes(1)<=now && MarketMath.ET(b.At).Date==date
             && MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5) && MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)

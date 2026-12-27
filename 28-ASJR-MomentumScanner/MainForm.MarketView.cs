@@ -81,8 +81,8 @@ internal sealed partial class MainForm
         if(marketView==null)return;
         marketRefresh.Enabled=!marketView.Busy;
         marketStatus.Text=marketView.Status;
-        var data=marketView.Snapshot;
-        string today=MarketMath.ET(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+        string today=Backdate.Day(config);
+        var data=marketView.Snapshot?.AsOf==today?marketView.Snapshot:null;
         marketDate.Text=data==null?"Previous US session: unavailable • no market data yet":
             $"Previous US session: {data.Session??"Unavailable"} | Calendar date (US): {data.AsOf} | {data.Source}"+
             (data.AsOf!=today?" | STALE CACHE":"");

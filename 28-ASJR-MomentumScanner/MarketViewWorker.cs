@@ -50,7 +50,8 @@ internal sealed class MarketViewWorker : IDisposable
             if(Status!="Yahoo disabled"){Status="Yahoo disabled";Revision++;}
             return;
         }
-        string date=MarketMath.ET(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
+        string date=Backdate.Day(config);
+        if(Snapshot?.AsOf!=date){Snapshot=null;Revision++;}
         if(!force&&attemptedDate==date)return;
         attemptedDate=date;
         if(!force&&Snapshot?.AsOf==date&&Snapshot.Session!=null&&Snapshot.Streaks!=null&&Snapshot.CurrentStreaks!=null){Status="Cached for current US date";Revision++;return;}
@@ -80,7 +81,7 @@ internal sealed class MarketViewWorker : IDisposable
             var snapshot=JsonSerializer.Deserialize<MarketSnapshot>(raw,Json)??throw new InvalidOperationException("Market response empty");
             if(snapshot.AsOf!=date||snapshot.Rows==null||snapshot.Calendar==null||snapshot.Errors==null||snapshot.Streaks==null||snapshot.CurrentStreaks==null)
                 throw new InvalidOperationException("Market response missing required fields");
-            if(snapshot.Session!=null){
+            if(snapshot.Session!=null&&date==MarketMath.ET(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)){
                 string tmp=cachePath+".tmp";
                 File.WriteAllText(tmp,JsonSerializer.Serialize(snapshot));File.Move(tmp,cachePath,true);
             }

@@ -87,6 +87,8 @@ internal sealed class IBConnection : IDisposable
     public void History(int id,object contract,Ini c,string duration)=>client!.reqHistoricalData(id,(dynamic)contract,"",duration,c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
     public void SnapshotHistory(int id,object contract,string duration,bool daily)
         =>client!.reqHistoricalData(id,(dynamic)contract,"",duration,daily?"1 day":"1 min","TRADES",daily?1:0,2,false,(dynamic)Tags());
+    public void HistoricalSnapshot(int id,object contract,string duration,int kind,DateTimeOffset cutoff)
+        =>client!.reqHistoricalData(id,(dynamic)contract,Backdate.End(cutoff),duration,kind==0?"1 day":kind==5?"5 mins":"1 min","TRADES",kind==1?0:1,2,false,(dynamic)Tags());
     public void CancelStock(Stock s){if(!Ready)return; if(s.QuoteId>0)client!.cancelMktData(s.QuoteId);if(s.HistoryId>0)client!.cancelHistoricalData(s.HistoryId);}
     public void Dispose()
     {

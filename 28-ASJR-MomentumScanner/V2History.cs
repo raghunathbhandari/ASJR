@@ -179,6 +179,40 @@ internal sealed class V2History : IDisposable
         if(responseComplete)checkedAt[(id,daily)]=now;
         Save(PathFor(id,daily),bars.Values.ToArray());
     }
+    readonly Dictionary<(int,string,int),V2.Candle[]> historical=new();
+    string HistoricalKey(DateTimeOffset cutoff)=>MarketMath.ET(cutoff).Date.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+(MarketMath.ET(cutoff).Date==MarketMath.ET(DateTimeOffset.UtcNow).Date?"-"+cutoff.UtcDateTime.ToString("HHmm",CultureInfo.InvariantCulture):"");
+    string HistoricalPath(int id,DateTimeOffset cutoff,int kind)=>Path.Combine(folder,"back-"+HistoricalKey(cutoff)+"-"+id+"-"+kind+".json");
+    public V2.Candle[] Historical(int id,DateTimeOffset cutoff,int kind)
+    {
+        var key=(id,HistoricalKey(cutoff),kind);
+        if(historical.TryGetValue(key,out var bars))return bars;
+        string path=HistoricalPath(id,cutoff,kind);
+        try{if(File.Exists(path)){bars=JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(path))??[];return historical[key]=HistoricalFilter(bars,cutoff,kind);}}catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue(ex.Message);}
+        bars=HistoricalFilter(kind==5?GetLegacy(id).Values:Get(id,kind==0).Values,cutoff,kind);
+        return historical[key]=bars;
+    }
+    static V2.Candle[] HistoricalFilter(IEnumerable<V2.Candle> bars,DateTimeOffset cutoff,int kind)
+        =>bars.Where(b=>Valid(b)&&(kind==0?b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date:b.At.AddMinutes(kind)<=cutoff)).OrderBy(b=>b.At).ToArray();
+    public bool HistoricalNeeds(int id,DateTimeOffset cutoff,int kind,Ini config)
+    {
+        var bars=Historical(id,cutoff,kind);var day=MarketMath.ET(cutoff).Date;
+        if(kind==0)return bars.Length<Math.Max(15,config.Int("Volume","AverageVolumeDays",20))||bars[^1].At.UtcDateTime.Date<PreviousWeekday(day).AddDays(-3);
+        var current=bars.Where(b=>MarketMath.ET(b.At).Date==day).ToArray();
+        if(current.Length==0)return true;
+        if(kind==1){
+            // An explicit successful snapshot is reusable, including sparse premarket.
+            if(File.Exists(HistoricalPath(id,cutoff,kind)))return false;
+            return !current.Any(b=>MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5))||current[^1].At.AddMinutes(1)<cutoff.AddMinutes(-1);
+        }
+        int full=bars.Where(b=>MarketMath.ET(b.At).Date<day).GroupBy(b=>MarketMath.ET(b.At).Date).Count(g=>g.Count()==78);
+        return full<config.Int("Volume","AverageVolumeDays",20)||current[^1].At.AddMinutes(5)<cutoff.AddMinutes(-5);
+    }
+    public void CompleteHistorical(int id,DateTimeOffset cutoff,int kind,IEnumerable<V2.Candle> received,bool success)
+    {
+        var bars=HistoricalFilter(Historical(id,cutoff,kind).Concat(received).GroupBy(b=>b.At).Select(g=>g.Last()),cutoff,kind);
+        historical[(id,HistoricalKey(cutoff),kind)]=bars;
+        if(success&&bars.Length>0)Save(HistoricalPath(id,cutoff,kind),bars);
+    }
     void Save(string path,V2.Candle[] copy)
     {
         // Snapshot immutable arrays on the pump thread; serialize and save on

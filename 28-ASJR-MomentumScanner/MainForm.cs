@@ -32,6 +32,7 @@ internal sealed partial class MainForm : Form
     readonly StatusStrip footer=new(){Dock=DockStyle.Bottom,SizingGrip=false,ShowItemToolTips=true};
     readonly ToolStripStatusLabel status=new(){Spring=true,TextAlign=ContentAlignment.MiddleLeft};
     readonly ToolStripStatusLabel logsLink=new(){Text="View Logs",IsLink=true};
+    readonly ToolStripMenuItem backdateIndicator=new(){Alignment=ToolStripItemAlignment.Right};
     readonly ToolStripMenuItem ibIndicator=new(){Alignment=ToolStripItemAlignment.Right,ToolTipText="Click to view IBKR connection logs"};
     readonly System.Windows.Forms.Timer timer=new(){Interval=100};
     DateTimeOffset nextRender=DateTimeOffset.MinValue;
@@ -68,7 +69,8 @@ internal sealed partial class MainForm : Form
         var themes=new ToolStripMenuItem("Theme");
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
-        menu.Items.AddRange([file,connection,settings,logs,themes,heatmap,sectors,help,ibIndicator]);MainMenuStrip=menu;
+        var dateMenu=new ToolStripMenuItem("Date",null,(_,_)=>EditBackdate());
+        menu.Items.AddRange([file,connection,settings,dateMenu,logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
@@ -102,7 +104,7 @@ internal sealed partial class MainForm : Form
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            PumpMarketView();scanner?.Pump();if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true)yahoo.Pump(config,yahooSymbols);
+            PumpMarketView();scanner?.Pump();if(!Backdate.Enabled(config)&&((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true))yahoo.Pump(config,yahooSymbols);
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
             RefreshStatus();RefreshV2Status();
         };
@@ -343,6 +345,7 @@ internal sealed partial class MainForm : Form
     }
     void RefreshStatus()
     {
+        backdateIndicator.Text=Backdate.Enabled(config)?"BACKDATE ENABLED | "+Backdate.Day(config):"Default Date";backdateIndicator.ForeColor=Backdate.Enabled(config)?theme.Warning:theme.Text;
         string state=scanner?.ConnectionState??"DISCONNECTED";
         string display=state=="FAILED" && scanner?.PortReachable==true?"PORT OPEN / API FAILED":state;
         ibIndicator.Text=$"● IBKR :{config.Int("Connection","Port")}  {display}";
@@ -365,6 +368,26 @@ internal sealed partial class MainForm : Form
         try{Directory.CreateDirectory(scanHistory.DirectoryPath);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(scanHistory.DirectoryPath){UseShellExecute=true});}
         catch(Exception ex){log.Write("ERROR","Open scan history failed: "+ex.Message);MessageBox.Show(this,ex.Message,"Scan history");}
     }
+    void EditBackdate()
+    {
+        using var dialog=new Form{Text="Date Setup",Width=440,Height=230,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var enabled=new CheckBox{Text="Enable Backdate",Checked=Backdate.Enabled(config),AutoSize=true};
+        var picker=new DateTimePicker{Format=DateTimePickerFormat.Short,Width=230,MaxDate=MarketMath.ET(DateTimeOffset.UtcNow).Date.AddDays(-1)};
+        if(DateTime.TryParse(config.Get("V2","Backdate"),out var saved)&&saved<=picker.MaxDate&&saved>=picker.MinDate)picker.Value=saved;else{var d=picker.MaxDate;while(d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)d=d.AddDays(-1);picker.Value=d;}
+        picker.Enabled=enabled.Checked;enabled.CheckedChanged+=(_,_)=>picker.Enabled=enabled.Checked;
+        var note=new Label{Text="US session date • premarket and RTH • automatic session close",AutoSize=true,MaximumSize=new Size(380,0)};
+        var apply=new ThemeButton{Text="Apply",AutoSize=true};var cancel=new ThemeButton{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
+        var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(14)};
+        var buttons=new FlowLayoutPanel{AutoSize=true};buttons.Controls.AddRange([apply,cancel]);flow.Controls.AddRange([enabled,picker,note,buttons]);dialog.Controls.Add(flow);dialog.CancelButton=cancel;theme.Apply(dialog);
+        apply.Click+=(_,_)=>{try{if(enabled.Checked)_=Backdate.Cutoff(picker.Value);dialog.DialogResult=DialogResult.OK;dialog.Close();}catch(Exception ex){MessageBox.Show(dialog,ex.Message);}};
+        if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+        string day=picker.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);if(enabled.Checked==Backdate.Enabled(config)&&(!enabled.Checked||day==config.Get("V2","Backdate")))return;
+        void Change(){config.Sections["V2"]["BackdateEnabled"]=enabled.Checked.ToString();config.Sections["V2"]["Backdate"]=enabled.Checked?day:"";}
+        if(scanner!=null)scanner.ChangeDate(Change);else Change();
+        try{config.Save(ConfigPath);}catch(Exception ex){log.Write("WARN","Date setting save: "+ex.Message);}
+        foreach(var k in v2Grids.Keys){v2Rows[k]=[];v2ScanInfo[k]="Date changed — waiting for calculation";PaintV2Rows(k);v2DetailHeadings[k].Text="Ticker details • waiting for selected date";}
+        marketView.Pump(config,true);PaintMarketView();Render();RefreshStatus();RefreshV2Status();
+    }
     void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
@@ -376,6 +399,7 @@ internal sealed partial class MainForm : Form
     static readonly string Signed="+0.00;-0.00;0.00";
     void ShowNews(DataGridView grid,int index)
     {
+        if(Backdate.Enabled(config)){MessageBox.Show(this,"Historical scored headlines are unavailable. Web links open current provider pages.");return;}
         var ticker=Convert.ToString(grid.Rows[index].Cells[0].Value)??"";
         var result=yahoo.Find(ticker);
         using var form=new Form{Text=ticker+" — Yahoo Finance news",Width=850,Height=550,StartPosition=FormStartPosition.CenterParent};
@@ -405,6 +429,7 @@ internal sealed partial class MainForm : Form
     }
     DisplayEnrichment Display(string symbol,DateTimeOffset now)
     {
+        if(Backdate.Enabled(config))return new("N/A","N/A","N/A",null,null,null,"Historical news unavailable","Historical fundamentals unavailable","Historical earnings unavailable",null,null,null,null);
         var y=yahoo.Find(symbol);var e=enrichment.Find(symbol);
         bool freshNews=y?.Sentiment.HasValue==true && Enrichment.Fresh(y.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24))) && y.Label is "+" or "-" or "N";
         var legacy=e?.NewsScore is >=0 and <=10 && !string.IsNullOrWhiteSpace(e.NewsSource) && Enrichment.Fresh(e.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)))?e.NewsScore:null;
@@ -442,6 +467,7 @@ internal sealed partial class MainForm : Form
     void ArchiveCompletedScan(DateTimeOffset now,List<BoardItem> items,int brokerDetailCount,BoardItem[] top,string[] gainers,string[] active)
     {
         var manager=scanner;
+        if(Backdate.Enabled(config))return; // separate V2 backdate archive, no live snapshot
         if(manager==null||!manager.ApiConnected||manager.Cycling||manager.CompletedCycleId==Guid.Empty||manager.CompletedCycleId==lastArchivedCycle||now<nextArchiveRetry)return;
         var id=manager.CompletedCycleId;
         try{
@@ -469,7 +495,7 @@ internal sealed partial class MainForm : Form
         renderedRevision=scanner?.Revision??-1;renderedYahooRevision=yahoo.Revision;
         var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
         var union=V2.Lists.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if(union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
+        if(!Backdate.Enabled(config)&&union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
             lastWatchlist=union;try{File.WriteAllLines(WatchlistPath,lastWatchlist);log.Write("INFO",$"Saved {lastWatchlist.Length} discovered tickers for offline Yahoo enrichment.");}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         }
         var manual=config.Get("Enrichment","FallbackTickers").Split(new[]{',',' ',';'},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);

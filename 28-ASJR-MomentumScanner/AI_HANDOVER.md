@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+## Release 2.0.3
+- Single folder, title version 2.0.3. Market View plus eleven scanners: added Gap Up/Down (IBKR HIGH_OPEN_GAP / LOW_OPEN_GAP; opening gap from RTH open vs previous completed close, defaults ±2%) and RTH Session Breakout (TOP_PERC_GAIN, 3% gain filter, premarket 04:00–09:30 Eastern, RTH completed 1m close crossing premarket high by 0.1%, volume ≥2x previous 20 observed minutes; at least 20 premarket bars and contiguous RTH prefix). PMH/PML columns; Gap % only visible on gap tabs. All existing 5/15/30m momentum columns retained. Verify codes with actual Gateway scanner parameters; provider permission/coverage can prevent results.
+- Date menu: Enable Backdate + past US weekday, session cutoff automatic 16:00 Eastern (scheduled common early closes 13:00; holiday/unexpected closure data may be unavailable). Date 23 Dec uses 23 Dec premarket/RTH, never current quotes. Current IBKR raw discovery retained when available, otherwise current scan; not a historical universe/backtest. Backdate scans manual only; historical technical tables show latest qualified signal from entire selected session (live remains latest 5 minutes). Historical candles separate date-keyed files under CandleCacheV2, reuse compatible live cache before fetching; date-specific minute/daily/5m snapshots with IBKR explicit UTC end. Daily prior dates only; historical volume baseline uses completed 5m, price from 1m where available. Missing evidence N/A; historical news, earnings and fundamentals intentionally N/A, current links remain current. Market View uses selected as-of date with completed prior periods, and adjusted history is retrospective, not point-in-time vendor data. Backdate archive separate *.backdate.jsonl; no live archive contamination. No live orders.
+- Logs wrap long lines; Follow latest can be disabled to inspect older text without auto-scroll. Current daily raw log file unchanged.
+- Windows CI tests deterministic opening-range/premarket/date rules plus existing checks; real Gateway availability, historical candles, and UI need local validation.
+
+
 Last updated: 27 December 2026 (UK). This is the current handover for project 28 only; the VPS, OrderFlow, Analyst and other strategies are out of scope.
 
 ## Resume here
