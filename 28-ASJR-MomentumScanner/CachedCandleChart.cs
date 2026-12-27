@@ -145,10 +145,10 @@ internal sealed class CachedCandleChartForm : Form
     {
         var days=CachedChartMath.Timeline(snapshot,rth.Checked,tf,openingMinutes);
         foreach(var pair in buttons){pair.Value.BackColor=pair.Key==tf?Color.FromArgb(57,74,66):Color.FromArgb(48,52,58);pair.Value.ForeColor=pair.Key==tf?Color.FromArgb(137,230,177):CandlePlot.TextColor;}
-        plot.SetProfileBook(new CachedVolumeProfile.Book(snapshot,rth.Checked));
+        plot.SetProfiles(CachedVolumeProfile.ForCutoff(snapshot));
         plot.LoadBars(days,tf,signalDate,signal);
         ApplyOverlays();
-        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP / profiles ~ OHLCV estimates; prior known session";
+        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP / profiles ~ OHLCV estimates; Yesterday / Today 04:00–20:00 ET";
         if(days.Length==0)status.Text+=" • No complete candles for this view";
         else if(days[^1].Day!=MarketMath.ET(snapshot.Cutoff).Date)status.Text+=$" • Latest cached session {days[^1].Day:dd MMM yyyy} ET";
     }
@@ -176,7 +176,7 @@ internal sealed class CandlePlot : Control
     static readonly Color Up=Color.FromArgb(56,185,120),Down=Color.FromArgb(169,123,233),Border=Color.FromArgb(52,59,66);
     V2.Candle[] bars=[];double[] positions=[];CachedChartMath.ChartDay[] days=[];
     V2.Signal? signal;DateTime signalDate;int tf=1,selected=-1;
-    CachedVolumeProfile.Book? profileBook;
+    CachedVolumeProfile.Pair? fixedProfiles;
     bool showLabels=true,showLevels=true,showVwap=true,showProfiles=true,dragging;float dragX;double dragStart,left,right=1;
     Point? cursor;
     RectangleF priceRect,volumeRect;
@@ -201,7 +201,7 @@ internal sealed class CandlePlot : Control
         int idx=Array.FindLastIndex(bars,b=>b.At<=anchor);if(idx<0)idx=0;
         SetWindow(positions[idx]+tf-span,span);SelectIndex(idx,false);
     }
-    public void SetProfileBook(CachedVolumeProfile.Book book)=>profileBook=book;
+    public void SetProfiles(CachedVolumeProfile.Pair pair)=>fixedProfiles=pair;
     public void Overlays(bool levels,bool vwap,bool labels,bool profiles){showLevels=levels;showVwap=vwap;showLabels=labels;showProfiles=profiles;Invalidate();}
     void SetWindow(double start,double span){
         (left,right)=CachedChartMath.ClampWindow(Total,start,span);
@@ -231,7 +231,7 @@ internal sealed class CandlePlot : Control
         if(bars.Length==0){g.DrawString("No cached candles for this session or timeframe.",Font,text,20,24);return;}
         float w=ClientSize.Width,h=ClientSize.Height;if(w<250||h<180)return;
         float margin=Math.Max(112,Font.Height*8);
-        bool profilesVisible=showProfiles&&profileBook!=null&&w>=650&&h>=300;
+        bool profilesVisible=showProfiles&&fixedProfiles!=null&&w>=650&&h>=300;
         float lane=profilesVisible?Math.Max(0,Math.Min(Math.Clamp(w*.15f,125,190),(w-margin-220)/2)):0;
         if(lane<105){lane=0;profilesVisible=false;}
         float chartTop=profilesVisible?Font.Height*5+12:12;
@@ -245,7 +245,7 @@ internal sealed class CandlePlot : Control
         if(indices.Length==0){g.DrawString("No cached candles in this interval. Scroll to continue.",Font,text,20,24);return;}
         var visible=indices.Select(i=>bars[i]).ToArray();
         var visibleDays=days.Where(d=>d.End>left&&d.Start<right).ToArray();
-        var pair=profilesVisible?profileBook?.ForDay(visibleDays[^1].Day):null;
+        var pair=profilesVisible?fixedProfiles:null;
         double lo=visible.Min(b=>b.Low),hi=visible.Max(b=>b.High);
         // Keep both full fixed ranges visible on the same price axis, including
         // yesterday's price range on a gap day. Disable profiles for tight candle zoom.
@@ -274,12 +274,12 @@ internal sealed class CandlePlot : Control
         g.DrawString("Volume",Font,text,volumeRect.Left+3,volumeRect.Top+3);
         g.DrawString(peak.ToString("N0"),Font,text,volumeRect.Right+lane+6,volumeRect.Top);
         if(pair!=null){
-            g.DrawString("Fixed profiles ~  |  70% value area",Font,text,new RectangleF(priceRect.Left+5,4,priceRect.Width-10,Font.Height*2+4));
-            g.DrawString("Shared price / volume scale",Font,text,new RectangleF(priceRect.Left+5,4+Font.Height*2+4,priceRect.Width-10,Font.Height*2));
+            g.DrawString("Fixed full-session profiles ~  |  70% VA",Font,text,new RectangleF(priceRect.Left+5,4,priceRect.Width-10,Font.Height*2+4));
+            g.DrawString("04:00–20:00 ET  |  shared scale",Font,text,new RectangleF(priceRect.Left+5,4+Font.Height*2+4,priceRect.Width-10,Font.Height*2));
             double maxBin=Math.Max(pair.Previous?.Bins.Max(b=>b.Volume)??0,pair.Current?.Bins.Max(b=>b.Volume)??0);
             if(maxBin>0)maxBin=Math.Max(1,maxBin);
-            DrawProfile(pair.Previous,pair.PreviousDate,"Prior",ChartReferencePalette.Opening,true);
-            DrawProfile(pair.Current,pair.CurrentDate,"Current",ChartReferencePalette.Premarket,false);
+            DrawProfile(pair.Previous,pair.PreviousDate,"Yesterday",ChartReferencePalette.Opening,true);
+            DrawProfile(pair.Current,pair.CurrentDate,"Today",ChartReferencePalette.Premarket,false);
             void DrawProfile(CachedVolumeProfile.Profile? profile,DateTime? date,string title,Color color,bool isLeft){
                 float x=isLeft?priceRect.Left-lane:priceRect.Right;
                 var panel=new RectangleF(x,priceRect.Top,lane,priceRect.Height);

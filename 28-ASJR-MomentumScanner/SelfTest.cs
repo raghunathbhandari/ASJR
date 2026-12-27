@@ -157,16 +157,21 @@ internal static class SelfTest
         var vpTie=CachedVolumeProfile.Estimate(chartDay,[vpMinute],100,1,3);
         Check(vpTie!=null&&vpTie.PocIndex==0&&vpTie.Val==100&&vpTie.Vah==102,"profile deterministic lower tie and VA expansion");
         Check(CachedVolumeProfile.Estimate(chartDay,[vpMinute with {Volume=0}],100,1,3)==null,"zero volume profile unavailable");
-        var missingPrior=new CachedVolumeProfile.Book(multi,true).ForDay(chartDay);
-        Check(missingPrior.PreviousDate==chartDay.AddDays(-1)&&missingPrior.Previous==null&&missingPrior.Current?.ObservedMinutes==6,"prior daily date known but minutes missing; never substitute older session");
-        var prevDate=chartDay.AddDays(-5);
-        var vpBook=new CachedVolumeProfile.Book(multi with {Daily=[]},true);
-        var pair=vpBook.ForDay(chartDay);
-        Check(pair.PreviousDate==prevDate&&pair.Previous?.ObservedMinutes==5&&pair.Current?.ObservedMinutes==6,"both profiles use exact observed completed session minutes");
-        Check(pair.Previous!=null&&pair.Current!=null&&Math.Abs(pair.Previous.TotalVolume-earlier.Sum(b=>b.Volume))<1e-6&&Math.Abs(pair.Current.TotalVolume-chartMinutes.Sum(b=>b.Volume))<1e-6&&pair.Previous.Bins.Select(b=>b.Low).SequenceEqual(pair.Current.Bins.Select(b=>b.Low)),"shared bin grid and volume conservation across sessions");
-        Check(vpBook.ForDay(prevDate).Current?.ObservedMinutes==5&&vpBook.ForDay(prevDate).Previous==null,"scrolling to older session changes profile pair without future data");
-        var withPm=chartSnapshot with {Minute=chartSnapshot.Minute.Append(new V2.Candle(session.AddMinutes(-1),99,100,99,100,500)).ToArray()};
-        Check(new CachedVolumeProfile.Book(withPm,false).ForDay(chartDay).Current?.ObservedMinutes==7&&new CachedVolumeProfile.Book(withPm,true).ForDay(chartDay).Current?.ObservedMinutes==6,"profile follows RTH toggle, not displayed timeframe");
+        var missingYesterday=CachedVolumeProfile.ForCutoff(multi);
+        Check(missingYesterday.PreviousDate==chartDay.AddDays(-1)&&missingYesterday.Previous==null&&missingYesterday.Current?.ObservedMinutes==6,"exact yesterday missing: never substitute previous cached session");
+        var yesterday=earlier.Select(b=>b with {At=b.At.AddDays(4)}).ToArray();
+        var twoDays=multi with {Minute=multi.Minute.Concat(yesterday).ToArray()};
+        var pair=CachedVolumeProfile.ForCutoff(twoDays);
+        Check(pair.PreviousDate==chartDay.AddDays(-1)&&pair.CurrentDate==chartDay&&pair.Previous?.ObservedMinutes==5&&pair.Current?.ObservedMinutes==6,"fixed yesterday and today from scanner cutoff");
+        Check(pair.Previous!=null&&pair.Current!=null&&Math.Abs(pair.Previous.TotalVolume-yesterday.Sum(b=>b.Volume))<1e-6&&Math.Abs(pair.Current.TotalVolume-chartMinutes.Sum(b=>b.Volume))<1e-6&&pair.Previous.Bins.Select(b=>b.Low).SequenceEqual(pair.Current.Bins.Select(b=>b.Low)),"shared bin grid and volume conservation across exact dates");
+        var withPm=twoDays with {Minute=twoDays.Minute
+            .Append(new V2.Candle(session.AddMinutes(-1),99,100,99,100,500))
+            .Append(new V2.Candle(session.AddDays(-1).AddHours(7),100,101,100,101,600))
+            .Append(new V2.Candle(session.AddHours(7),100,101,100,101,600)).ToArray()};
+        var full=CachedVolumeProfile.ForCutoff(withPm);
+        Check(full.Current?.ObservedMinutes==7&&full.Previous?.ObservedMinutes==6,"full extended-session profiles include premarket and prior after-hours, exclude candles after cutoff");
+        var weekend=CachedVolumeProfile.ForCutoff(twoDays with {Cutoff=CachedChartMath.At(chartDay.AddDays(4),20)});
+        Check(weekend.PreviousDate==chartDay.AddDays(3)&&weekend.CurrentDate==chartDay.AddDays(4)&&weekend.Previous==null&&weekend.Current==null,"weekends or uncached exact dates do not roll back to an earlier session");
         var refPalette=new[]{ChartReferencePalette.Prior,ChartReferencePalette.Premarket,ChartReferencePalette.Opening,ChartReferencePalette.Session,ChartReferencePalette.Vwap,ChartReferencePalette.Signal,ChartReferencePalette.Last};
         Check(refPalette.Distinct().Count()==refPalette.Length&&refPalette.All(color=>Contrast(color,CandlePlot.Bg)>=4.5),"reference lines and labels use distinct high-contrast colors");
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Color==ChartReferencePalette.Prior&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Color==ChartReferencePalette.Opening,"reference groups use their assigned colors");

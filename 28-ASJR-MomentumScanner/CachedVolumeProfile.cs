@@ -15,42 +15,28 @@ internal static class CachedVolumeProfile
         public double Val=>Bins[ValIndex].Low;
         public double Vah=>Bins[VahIndex].High;
     }
-    internal sealed record Pair(DateTime CurrentDate,DateTime? PreviousDate,Profile? Previous,Profile? Current);
-    // Build from actual known session dates (daily or minute); if the preceding
-    // known session lacks minutes, do not substitute an older profile.
-    internal sealed class Book
+    internal sealed record Pair(DateTime CurrentDate,DateTime PreviousDate,Profile? Previous,Profile? Current);
+    // Fixed exchange-calendar Yesterday and Today relative to the scanner cutoff.
+    // Do not jump over weekends/holidays or substitute another cached session.
+    internal static Pair ForCutoff(CachedChartSnapshot snapshot)
     {
-        readonly Dictionary<DateTime,V2.Candle[]> minutes;
-        readonly DateTime[] knownDates;
-        readonly Dictionary<DateTime,Pair> pairs=new();
-        public Book(CachedChartSnapshot snapshot,bool rthOnly)
-        {
-            var groups=snapshot.Minute.Where(b=>V2History.Valid(b)&&b.At.AddMinutes(1)<=snapshot.Cutoff)
-                .GroupBy(b=>MarketMath.ET(b.At).Date).ToArray();
-            minutes=groups.ToDictionary(g=>g.Key,g=>CachedChartMath.Session(snapshot with {Minute=g.ToArray()},g.Key,rthOnly));
-            knownDates=groups.Where(g=>CachedChartMath.Session(snapshot with {Minute=g.ToArray()},g.Key,false).Length>0).Select(g=>g.Key)
-                .Concat(snapshot.Daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<MarketMath.ET(snapshot.Cutoff).Date).Select(b=>b.At.UtcDateTime.Date))
-                .Distinct().OrderBy(d=>d).ToArray();
+        var date=MarketMath.ET(snapshot.Cutoff).Date;
+        var prior=date.AddDays(-1);
+        // Always use the full extended session, regardless of the chart's RTH toggle.
+        var a=CachedChartMath.Session(snapshot,prior,false);
+        var b=CachedChartMath.Session(snapshot,date,false);
+        var positive=a.Concat(b).Where(c=>c.Volume>0).ToArray();
+        Profile? previous=null,current=null;
+        if(positive.Length>0){
+            double min=positive.Min(c=>c.Low),max=positive.Max(c=>c.High);
+            // Stock price grid: at least one cent; choose a wider grid for wide ranges.
+            double step=Math.Max(.01,Math.Ceiling((max-min)/48/.01)*.01);
+            double origin=Math.Floor(min/step)*step;
+            int count=Math.Clamp((int)Math.Floor((max-origin)/step)+1,1,64);
+            previous=Estimate(prior,a,origin,step,count);
+            current=Estimate(date,b,origin,step,count);
         }
-        public Pair ForDay(DateTime date)
-        {
-            date=date.Date;
-            if(pairs.TryGetValue(date,out var cached))return cached;
-            var prior=knownDates.Where(d=>d<date).Select(d=>(DateTime?)d).LastOrDefault();
-            V2.Candle[] a=prior.HasValue&&minutes.TryGetValue(prior.Value,out var p)?p:[],b=minutes.GetValueOrDefault(date)??[];
-            var positive=a.Concat(b).Where(c=>c.Volume>0).ToArray();
-            Profile? previous=null,current=null;
-            if(positive.Length>0){
-                double min=positive.Min(c=>c.Low),max=positive.Max(c=>c.High);
-                // Stock price grid: at least one cent; choose a wider grid for wide ranges.
-                double step=Math.Max(.01,Math.Ceiling((max-min)/48/.01)*.01);
-                double origin=Math.Floor(min/step)*step;
-                int count=Math.Clamp((int)Math.Floor((max-origin)/step)+1,1,64);
-                if(prior.HasValue)previous=Estimate(prior.Value,a,origin,step,count);
-                current=Estimate(date,b,origin,step,count);
-            }
-            return pairs[date]=new(date,prior,previous,current);
-        }
+        return new(date,prior,previous,current);
     }
     // Uniformly distribute each minute's volume across its observed high-low
     // interval, proportional to overlap. A zero-range minute goes in one bin.
