@@ -1,6 +1,6 @@
 # Shared daily market history
 
-The Market View worker creates one reusable UTF-8 CSV per ticker in the local ASJR settings directory:
+The Market View worker creates one reusable UTF-8 CSV per ticker in the local ASJR settings directory (SPY, QQQ, DIA, IWM, 11 SPDR sector ETFs and SMH/IGV):
 
 `%LOCALAPPDATA%/ASJR/MomentumScanner/MarketHistory/Daily/SPY.csv`
 `%LOCALAPPDATA%/ASJR/MomentumScanner/MarketHistory/Daily/QQQ.csv`
@@ -29,6 +29,8 @@ $env:ASJR_MARKET_HISTORY_DIR = "D:\\ASJR-Data\\MarketHistory\\Daily"
 
 This setting applies to the scanner's Market View worker. Other ASJR applications may read the same CSV schema, but must explicitly use that directory; there is no automatic integration with ASJR_SharedData or the VPS. For analysis from Python, import the local `market_overview.py` loader/functions, or read CSV using a standard reader. The CLI can refresh and emit JSON for a specified US as-of date: `python market_overview.py --as-of YYYY-MM-DD --history-dir <directory>`. It may make Yahoo requests; use `--self-test` for offline checks. Earlier as-of dates with later cached rows are served without truncating the CSV. Use one writer at a time and keep immutable authorized snapshots for repeatable studies.
 
-Use Close for raw close-to-close price changes and AdjClose for the existing total-return-like historical seasonality/streak calculations; do not assume unadjusted OHLC is on the same basis as AdjClose. The dataset does not guarantee ten complete years or every market session, and the provider may revise adjustments. Record the source, retrieval date, covered interval and missing sessions in derived results; do not infer intraday trades or order flow from daily candles. Only SPY and QQQ are maintained as reusable long-history CSVs currently.
+Use Close for raw close-to-close price changes and AdjClose for the existing total-return-like historical seasonality/streak calculations; do not assume unadjusted OHLC is on the same basis as AdjClose. The dataset does not guarantee ten complete years or every market session, and the provider may revise adjustments. Record the source, retrieval date, covered interval and missing sessions in derived results; do not infer intraday trades or order flow from daily candles. SPY and QQQ are maintained as long-history CSVs; all other Market View tickers also persist daily OHLCV in the same schema (initially about 20 calendar days, then accumulated).
 
 See [AI handover](../../AI_HANDOVER.md) and [Learning](../../LEARNING.md) for implementation status and statistical limitations. Windows/live retrieval is pending owner validation; [offline CI](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed at the last tested application-source commit.
+
+A covered recent cache can skip provider retrieval. Missing recent dates are fetched with overlap; known internal session gaps are checked against available SPY/QQQ dates and repaired in a bounded window when the adjustment basis agrees. The first fetch of other market/sector ETFs is approximately 20 calendar days; accumulated rows remain available. Corporate-action or adjustment changes may still require a full refresh. No actual vendor candles are bundled.

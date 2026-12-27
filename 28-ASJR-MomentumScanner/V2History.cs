@@ -2,8 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 namespace ASJR.Scanner;
 
-// One disk cache per contract, shared by all scanner tabs. Broker snapshots,
-// not subscriptions. Incomplete bars never persist. File IO is per snapshot.
+// One disk cache per contract and timeframe, shared by all scanner tabs.
+// Minute/daily snapshots and legacy RTH five-minute bars persist completed data.
 internal sealed class V2History : IDisposable
 {
     readonly string folder;
@@ -13,6 +13,8 @@ internal sealed class V2History : IDisposable
     public bool TryError(out string? error)=>writeErrors.TryDequeue(out error);
     readonly Dictionary<(int Id,bool Daily),SortedDictionary<DateTimeOffset,V2.Candle>> data=new();
     readonly Dictionary<(int Id,bool Daily),DateTimeOffset> checkedAt=new();
+    readonly Dictionary<int,SortedDictionary<DateTimeOffset,V2.Candle>> legacy=new();
+    readonly Dictionary<int,DateTimeOffset> legacyChecked=new();
     public V2History(string home){folder=Path.Combine(home,"CandleCacheV2");Directory.CreateDirectory(folder);}
     string PathFor(int id,bool daily)=>Path.Combine(folder,id+(daily?"-daily.json":"-minute.json"));
     public SortedDictionary<DateTimeOffset,V2.Candle> Get(int id,bool daily)
@@ -23,35 +25,149 @@ internal sealed class V2History : IDisposable
         try{
             string path=PathFor(id,daily);
             if(File.Exists(path)){
-                foreach(var b in JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(path))??[])bars[b.At]=b;
+                foreach(var b in JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(path))??[])if(Valid(b))bars[b.At]=b;
                 checkedAt[key]=File.GetLastWriteTimeUtc(path);
             }
         }catch(IOException){}catch(JsonException){}catch(UnauthorizedAccessException){}
         return bars;
     }
+    // RTH is the part required for signals/legacy metrics. Weekdays are a
+    // conservative approximation; holidays, early closes and no-print minutes
+    // may be absent and must never be fabricated.
+    static readonly TimeZoneInfo Eastern=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+    static DateTimeOffset RthStart(DateTime date)
+    {
+        var local=DateTime.SpecifyKind(date.AddHours(9.5),DateTimeKind.Unspecified);
+        return new DateTimeOffset(local,Eastern.GetUtcOffset(local));
+    }
+    static DateTime PreviousWeekday(DateTime day)
+    {
+        do{day=day.AddDays(-1);}while(day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday);
+        return day;
+    }
+    static bool Weekday(DateTime day)=>day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
+    internal static DateTimeOffset LatestRthBar(DateTimeOffset now,int minutes)
+    {
+        var et=MarketMath.ET(now);var day=et.Date;var start=RthStart(day);
+        if(!Weekday(day)||now<start.AddMinutes(minutes)){
+            start=RthStart(PreviousWeekday(day));
+            return start.AddMinutes(390-minutes);
+        }
+        int elapsed=Math.Min(390,(int)(now-start).TotalMinutes);
+        return start.AddMinutes((elapsed/minutes-1)*minutes);
+    }
+    // Repair holes in the latest required regular session, including its
+    // opening prefix. Prior observed sessions are retained, not re-downloaded
+    // simply because today's timestamp changed.
+    internal static DateTimeOffset? MissingRth(IEnumerable<DateTimeOffset> keys,DateTimeOffset now,int minutes)
+    {
+        var last=LatestRthBar(now,minutes);var start=RthStart(MarketMath.ET(last).Date);
+        var have=keys.ToHashSet();
+        for(var t=start;t<=last;t=t.AddMinutes(minutes))
+            if(!have.Contains(t))return t;
+        return null;
+    }
+    internal static string TailDuration(DateTimeOffset start,DateTimeOffset now,int overlapMinutes,string cold)
+    {
+        double seconds=Math.Max(180,(now-start).TotalSeconds+overlapMinutes*60);
+        // Do not request more than the original configured window.
+        var bits=cold.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        if(bits.Length==2&&double.TryParse(bits[0],NumberStyles.Float,CultureInfo.InvariantCulture,out var n)){
+            double limit=n*(bits[1] switch{"S"=>1d,"D"=>86400d,"W"=>604800d,"M"=>2592000d,"Y"=>31536000d,_=>double.PositiveInfinity});
+            if(seconds>=limit)return cold;
+        }
+        return seconds<=86400?Math.Ceiling(seconds).ToString(CultureInfo.InvariantCulture)+" S":
+            Math.Ceiling(seconds/86400).ToString(CultureInfo.InvariantCulture)+" D";
+    }
     public bool Needs(int id,bool daily,DateTimeOffset now)
     {
-        Get(id,daily);
-        if(!checkedAt.TryGetValue((id,daily),out var stamp))return true;
-        // Daily bars refreshed after Eastern calendar date changes; minute snapshots
-        // refreshed no more often than once per minute, with a short overlap.
-        return daily?MarketMath.ET(stamp).Date!=MarketMath.ET(now).Date:now-stamp>=TimeSpan.FromMinutes(1);
+        var bars=Get(id,daily);
+        if(bars.Count==0)return true;
+        checkedAt.TryGetValue((id,daily),out var stamp);
+        if(daily){
+            var target=PreviousWeekday(MarketMath.ET(now).Date);
+            if(bars.Count>=15&&bars.Last().Key.UtcDateTime.Date>=target)return false;
+            return MarketMath.ET(stamp).Date!=MarketMath.ET(now).Date;
+        }
+        if(now-stamp<TimeSpan.FromMinutes(1))return false;
+        var et=MarketMath.ET(now);
+        // Extended trades are requested during the usual US extended session,
+        // but no overnight/weekend polling for nonexistent minute bars.
+        bool extended=Weekday(et.Date)&&et.TimeOfDay>=TimeSpan.FromHours(4)&&et.TimeOfDay<TimeSpan.FromHours(20);
+        var missing=MissingRth(bars.Keys,now,1);
+        if(!extended)return missing.HasValue&&MarketMath.ET(stamp).Date!=et.Date;
+        return missing.HasValue||bars.Last().Key.AddMinutes(2)<=now;
     }
     public string Duration(int id,bool daily,DateTimeOffset now)
     {
         var bars=Get(id,daily);
-        if(daily)return "45 D"; // retain 30 completed sessions
-        if(bars.Count==0||now-bars.Last().Key>TimeSpan.FromDays(4))return "5 D";
-        var seconds=(int)Math.Clamp((now-bars.Last().Key).TotalSeconds+120,180,432000);
-        return seconds<=86400?seconds.ToString(CultureInfo.InvariantCulture)+" S":((int)Math.Ceiling(seconds/86400d)).ToString(CultureInfo.InvariantCulture)+" D";
+        if(bars.Count==0)return daily?"45 D":"5 D";
+        if(daily){
+            if(bars.Count<15)return "45 D";
+            int days=Math.Max(2,(MarketMath.ET(now).Date-bars.Last().Key.UtcDateTime.Date).Days+2);
+            return Math.Min(45,days).ToString(CultureInfo.InvariantCulture)+" D";
+        }
+        var from=bars.Last().Key;
+        if(MissingRth(bars.Keys,now,1) is { } gap&&gap<from)from=gap;
+        return TailDuration(from,now,2,"5 D");
     }
-    public void Complete(int id,bool daily,IEnumerable<V2.Candle> received,DateTimeOffset now)
+    string LegacyPath(int id)=>Path.Combine(folder,id+"-5minute-rth.json");
+    public SortedDictionary<DateTimeOffset,V2.Candle> GetLegacy(int id)
+    {
+        if(legacy.TryGetValue(id,out var bars))return bars;
+        legacy[id]=bars=new();
+        try{
+            string path=LegacyPath(id);
+            if(File.Exists(path)){
+                foreach(var b in JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(path))??[])
+                    if(Valid(b))bars[b.At]=b;
+                legacyChecked[id]=File.GetLastWriteTimeUtc(path);
+            }
+        }catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue("5m cache read: "+ex.Message);}
+        return bars;
+    }
+    public string? LegacyDuration(int id,Ini config,DateTimeOffset now)
+    {
+        var bars=GetLegacy(id);
+        string cold=config.Get("Volume","HistoryDuration");
+        if(bars.Count==0)return cold;
+        legacyChecked.TryGetValue(id,out var stamp);
+        int baselineDays=config.Int("Volume","AverageVolumeDays",20);
+        var today=MarketMath.ET(now).Date;
+        // If the initial response didn't cover enough full sessions, retry
+        // the configured history at most once per Eastern date.
+        int full=bars.Values.Where(b=>MarketMath.ET(b.At).Date<today).GroupBy(b=>MarketMath.ET(b.At).Date)
+            .Count(g=>g.Count()==78&&g.First().At==RthStart(g.Key)&&g.Last().At==RthStart(g.Key).AddMinutes(385));
+        if(full<baselineDays&&MarketMath.ET(stamp).Date!=today)return cold;
+        var missing=MissingRth(bars.Keys,now,5);
+        if(missing==null)return null;
+        var et=MarketMath.ET(now);
+        bool active=Weekday(today)&&et.TimeOfDay>=TimeSpan.FromHours(9.5)&&et.TimeOfDay<TimeSpan.FromHours(16);
+        if(!active&&MarketMath.ET(stamp).Date==today)return null;
+        if(now-stamp<TimeSpan.FromMinutes(1))return null;
+        var afterLast=bars.Last().Key.AddMinutes(5);
+        var from=afterLast<missing.Value?afterLast:missing.Value;
+        return TailDuration(from,now,5,cold);
+    }
+    public void SaveLegacy(int id,IEnumerable<V2.Candle> received,DateTimeOffset now)
+    {
+        var bars=GetLegacy(id);
+        foreach(var b in received)if(Valid(b)&&b.At.AddMinutes(5)<=now)bars[b.At]=b;
+        while(bars.Count>0&&bars.First().Key<now.AddDays(-75))bars.Remove(bars.First().Key);
+        if(bars.Count==0)return;
+        legacyChecked[id]=now;
+        Save(LegacyPath(id),bars.Values.ToArray());
+    }
+    internal static bool Valid(V2.Candle b)=>double.IsFinite(b.Open)&&double.IsFinite(b.High)&&double.IsFinite(b.Low)&&double.IsFinite(b.Close)&&double.IsFinite(b.Volume)
+        &&b.Open>0&&b.Low>0&&b.High>=b.Low&&b.Close>0&&b.Volume>=0;
+    public void Complete(int id,bool daily,IEnumerable<V2.Candle> received,DateTimeOffset now,bool responseComplete=true)
     {
         var bars=Get(id,daily);
+        bool observed=false;
         foreach(var b in received){
-            if(b.Open<=0||b.Low<=0||b.High<b.Low||b.Close<=0||b.Volume<0)continue;
+            if(!Valid(b))continue;
             if(daily?b.At.UtcDateTime.Date>=MarketMath.ET(now).Date:b.At.AddMinutes(1)>now)continue;
-            bars[b.At]=b;
+            bars[b.At]=b;observed=true;
         }
         if(daily){while(bars.Count>30)bars.Remove(bars.First().Key);}
         else{
@@ -59,8 +175,12 @@ internal sealed class V2History : IDisposable
             foreach(var stamp in bars.Keys.Where(t=>!days.Contains(MarketMath.ET(t).Date)).ToArray())bars.Remove(stamp);
         }
         // An empty successful response is not evidence of a current session.
-        checkedAt[(id,daily)]=now;
-        string path=PathFor(id,daily);var copy=bars.Values.ToArray();
+        if(!observed)return;
+        if(responseComplete)checkedAt[(id,daily)]=now;
+        Save(PathFor(id,daily),bars.Values.ToArray());
+    }
+    void Save(string path,V2.Candle[] copy)
+    {
         // Snapshot immutable arrays on the pump thread; serialize and save on
         // a single ordered worker so an older write cannot replace a newer one.
         lock(writeGate)writes=writes.ContinueWith(_=>{

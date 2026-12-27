@@ -223,7 +223,7 @@ def needs_rebase(old,new):
     return (not overlap or any(abs(new[d]["AdjClose"]/old[d]["AdjClose"]-1)>0.0001 for d in overlap)
             or any(d not in old and ((r.get("Dividends") or 0)>0 or (r.get("StockSplits") or 0)>0) for d,r in new.items()))
 
-def cached_history(symbol,as_of,history_dir):
+def cached_history(symbol,as_of,history_dir,lookback=3700):
     path=history_dir/(symbol+".csv");issues=[]
     try:old=load_daily(path)
     except Exception as e:
@@ -231,16 +231,22 @@ def cached_history(symbol,as_of,history_dir):
     if any(d>=as_of for d in old):
         # A historical as-of run is read-only. Never truncate the reusable CSV.
         return {d:r for d,r in old.items() if d<as_of},issues
-    start=as_of-dt.timedelta(days=3700)
+    start=as_of-dt.timedelta(days=lookback)
+    target=as_of-dt.timedelta(days=1)
+    while target.weekday()>=5:target-=dt.timedelta(days=1)
+    # Existing complete coverage: use disk only. A recent observed session
+    # does not prove older missing dates are holidays; gap checks are separate.
+    if old and min(old)<=start+dt.timedelta(days=min(30,lookback//2)) and target in old:
+        return old,issues
     try:
-        if not old or min(old)>start+dt.timedelta(days=30):
+        if not old or min(old)>start+dt.timedelta(days=min(30,lookback//2)):
             new=download_daily(symbol,start,as_of)
             if not new:raise RuntimeError("no daily OHLCV returned")
             combined=new
         else:
             # Keep overlap for corrections; refresh the whole analysis window
             # if Yahoo restates adjusted prices or a corporate action arrives.
-            new=download_daily(symbol,max(start,max(old)-dt.timedelta(days=10)),as_of)
+            new=download_daily(symbol,max(min(old),max(old)-dt.timedelta(days=10)),as_of)
             if not new:raise RuntimeError("no incremental daily OHLCV returned")
             if needs_rebase(old,new):
                 refresh_start=min(start,min(old))
@@ -271,23 +277,47 @@ def run(as_of,history_dir):
     from concurrent.futures import ThreadPoolExecutor
     bars,adjusted,errors={},{},[]
     def get(symbol):
-        result,calendar,issues={}, {}, []
-        if symbol in ("SPY","QQQ"):
-            history,issues=cached_history(symbol,as_of,history_dir)
-            result={d:r["Close"] for d,r in history.items() if d>=as_of-dt.timedelta(days=20)}
-            calendar={d:r["AdjClose"] for d,r in history.items()}
-            if not calendar:issues.append(symbol+": no adjusted calendar history")
-        else:
-            try:
-                result=fetch(symbol,as_of-dt.timedelta(days=20),as_of,False)
-                if not result: issues.append(symbol+": no price history")
-            except Exception as e:
-                issues.append(symbol+": "+str(e))
-        return symbol,result,calendar,issues
+        history,issues=cached_history(symbol,as_of,history_dir,3700 if symbol in ("SPY","QQQ") else 20)
+        if not history:issues.append(symbol+": no price history")
+        return symbol,history,issues
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for symbol,price,cal,issues in pool.map(get,ALL):
-            bars[symbol]=price
-            if symbol in ("SPY","QQQ"):adjusted[symbol]=cal
+        histories={}
+        for symbol,history,issues in pool.map(get,ALL):
+            histories[symbol]=history
+            errors.extend(issues)
+    # All market-view instruments trade US sessions. Use known SPY/QQQ
+    # dates to identify internal holes, never assume weekdays are sessions.
+    expected=set(histories.get("SPY",{}))|set(histories.get("QQQ",{}))
+    def repair(symbol):
+        history=histories[symbol]
+        if not history:return symbol,history,[]
+        try:
+            if any(d>=as_of for d in load_daily(history_dir/(symbol+".csv"))):return symbol,history,[]
+        except Exception:return symbol,history,[]
+        first_day,last_day=min(history),max(history)
+        missing=sorted(d for d in expected if first_day<=d<=last_day and d not in history)
+        if not missing:return symbol,history,[]
+        # Bound repairs to one hole/window per symbol per run. An overlap
+        # protects the adjustment basis; unexplained adjustment changes
+        # stay visible rather than mixing price bases.
+        first=missing[0]
+        stop=min(as_of,first+dt.timedelta(days=7))
+        start=max(first_day,first-dt.timedelta(days=3))
+        try:
+            fill=download_daily(symbol,start,stop)
+            if not fill or needs_rebase(history,fill):
+                return symbol,history,[symbol+": gap repair unavailable or adjustment mismatch"]
+            merged={**history,**fill}
+            if len(merged)>len(history) and not any(d>=as_of for d in load_daily(history_dir/(symbol+".csv"))):
+                save_daily(history_dir/(symbol+".csv"),merged)
+            left=sum(d not in merged for d in missing)
+            return symbol,merged,([symbol+f": {left} known session gaps remain"] if left else [])
+        except Exception as e:
+            return symbol,history,[symbol+": gap repair failed: "+str(e)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for symbol,history,issues in pool.map(repair,ALL):
+            bars[symbol]={d:r["Close"] for d,r in history.items() if d>=as_of-dt.timedelta(days=20)}
+            if symbol in ("SPY","QQQ"):adjusted[symbol]={d:r["AdjClose"] for d,r in history.items()}
             errors.extend(issues)
     session,rows=previous_rows(bars,as_of)
     calendar=[r for s in ("SPY","QQQ") for r in seasonal(s,adjusted.get(s,{}),as_of)]
@@ -347,6 +377,25 @@ def self_test():
         assert needs_rebase(loaded,revised)
         historic,issues=cached_history("SPY",d(2026,5,1),Path(temp))
         assert historic=={} and load_daily(path)==old  # historical view never truncates cache
+        # No vendor request if an already downloaded short-window instrument
+        # has its latest expected completed session; missing tail is merged.
+        short={d(2026,4,13):{**oldrow,"Date":"2026-04-13"},
+               d(2026,5,1):oldrow}
+        sector=Path(temp)/"XLK.csv";save_daily(sector,short)
+        calls=[]
+        def fake(symbol,start,end):
+            calls.append((symbol,start,end))
+            return {**short,d(2026,5,4):{**oldrow,"Date":"2026-05-04"}}
+        global download_daily
+        original=download_daily
+        download_daily=fake
+        try:
+            warm,issues=cached_history("XLK",d(2026,5,4),Path(temp),20)
+            assert warm==short and not calls and not issues
+            updated,issues=cached_history("XLK",d(2026,5,5),Path(temp),20)
+            assert len(calls)==1 and calls[0][1]>min(short) and not issues and d(2026,5,4) in updated
+            assert load_daily(sector)==updated
+        finally:download_daily=original
     print("Market calendar, streak and reusable history self-tests passed")
 
 if __name__=="__main__":

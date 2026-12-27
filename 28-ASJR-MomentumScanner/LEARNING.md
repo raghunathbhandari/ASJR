@@ -63,3 +63,7 @@ Example (illustrative only, **not actual SPY/QQQ data**): if a four-day strong-u
 ## Evidence ledger
 
 As of source commit `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`, [CI run](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed Windows .NET 8 Release build (0 errors/warnings), C# deterministic tests and Python offline tests. This verifies software/arithmetic using fixtures, not actual prices, predictive value, Windows interaction, real IBKR permissions or timing. Real sample counts and frequencies are populated on the owner's PC when verified data is fetched. No live orders placed. Keep this evidence ledger current after actual paper and visual tests.
+
+## Cache-first update
+
+All source candle series are persistent, including legacy 5-minute raw OHLCV and all Yahoo Market View ETFs. Prefer complete cached data, small overlapping tail/gap requests, timestamp deduplication and atomic writes. Cache age alone does not prove coverage; inspect completed timestamps and reject incomplete or missing technical data. IBKR requests cover contiguous duration windows (some overlap is necessary); session holiday/early-close/no-trade gaps cannot always be distinguished from missing data. Test actual first-run vs repeated-run latency and request counts on paper Gateway 4002 before asserting a speed improvement.

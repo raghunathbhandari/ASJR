@@ -64,6 +64,32 @@ internal static class SelfTest
             using(var reopened=new V2History(root))Check(reopened.Get(123,false).Count==6,"persistent minute snapshot");
             using(var cache=new V2History(root))cache.Complete(123,true,daily,session.AddDays(16));
             using(var reopened=new V2History(root))Check(reopened.Get(123,true).Count==15,"persistent daily snapshot");
+            // Cache planner uses observed completed timestamps, not just file age.
+            var at=session.AddMinutes(10);
+            var five=new[]{new V2.Candle(session,100,102,99,101,5000),new V2.Candle(session.AddMinutes(5),101,103,100,102,6000)};
+            Check(V2History.MissingRth(five.Select(b=>b.At),at,5)==null,"5m complete cache needs no backfill");
+            Check(V2History.MissingRth(five.Take(1).Select(b=>b.At),at,5)==session.AddMinutes(5),"5m missing tail detected");
+            Check(V2History.MissingRth(bars.Where((b,i)=>i!=2).Select(b=>b.At),session.AddMinutes(6),1)==session.AddMinutes(2),"1m interior gap detected");
+            Check(V2History.TailDuration(session.AddMinutes(5),at,5,"2 M")=="600 S","small legacy gap request");
+            using(var cache=new V2History(root)){
+                Check(cache.LegacyDuration(456,source,at)==source.Get("Volume","HistoryDuration"),"cold legacy full history");
+                cache.SaveLegacy(456,five.Append(new V2.Candle(at,102,103,101,102,100)),at);
+                Check(cache.LegacyDuration(456,source,at)==null,"warm complete legacy cache skips request");
+                Check(cache.LegacyDuration(456,source,at.AddMinutes(5))=="600 S","warm legacy incremental request");
+                cache.Complete(456,false,bars,session.AddMinutes(6));
+                Check(!cache.Needs(456,false,session.AddMinutes(6)),"warm minute skip");
+                Check(cache.Needs(456,false,session.AddMinutes(8))&&cache.Duration(456,false,session.AddMinutes(8))=="300 S","warm minute tail");
+                var prior=Enumerable.Range(0,30).Select(i=>new V2.Candle(new DateTimeOffset(2026,5,20,0,0,0,TimeSpan.Zero).AddDays(i),100,102,99,101,1000)).ToArray();
+                cache.Complete(456,true,prior,new DateTimeOffset(2026,6,19,14,0,0,TimeSpan.Zero));
+                Check(!cache.Needs(456,true,new DateTimeOffset(2026,6,19,15,0,0,TimeSpan.Zero)),"daily cache has prior weekday");
+                Check(cache.Duration(456,true,new DateTimeOffset(2026,6,22,15,0,0,TimeSpan.Zero))=="6 D","daily tail not 45 days");
+            }
+            using(var cache=new V2History(root)){
+                Check(cache.GetLegacy(456).Count==2,"legacy cache survives restart and excludes incomplete bar");
+                Check(cache.Get(456,false).Count==6&&cache.Get(456,true).Count==30,"all IBKR timeframes survive restart");
+                cache.SaveLegacy(456,new[]{five[1] with {Volume=6100}},at);
+                Check(cache.GetLegacy(456).Count==2&&cache.GetLegacy(456)[five[1].At].Volume==6100,"overlap merges by timestamp");
+            }
             archive.Write("ScanStarted",new{CycleId="cycle-test"},stamp);
             new ScanHistory(root).Write("ScanCompleted",new{CycleId="cycle-test",Gap=(double?)null},stamp);
             archive.Write("YahooResponse",new{Symbol="TEST"},stamp,true);

@@ -9,6 +9,8 @@ internal sealed class Stock
     public double? Last,PreviousClose,Open;
     public DateTimeOffset LastAt;
     public SortedDictionary<DateTimeOffset,Bar> Bars=new();
+    public SortedDictionary<DateTimeOffset,V2.Candle> RawFive=new();
+    public DateTimeOffset LegacySaved=DateTimeOffset.MinValue;
     public bool HistoryReady;
 }
 internal sealed record Row(string Symbol,double? Gain,double? Price,double? Change,double? Gap,double? M5,double? M15,double? M30,double? TodayVol,double? AvgVol,double? Rvol,int Rank,string State);
