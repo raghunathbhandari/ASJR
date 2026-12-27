@@ -29,6 +29,7 @@ internal sealed class V2History : IDisposable
                 checkedAt[key]=File.GetLastWriteTimeUtc(path);
             }
         }catch(IOException){}catch(JsonException){}catch(UnauthorizedAccessException){}
+        MergeOldSnapshots(id,daily?0:1,bars,PathFor(id,daily));
         return bars;
     }
     // RTH is the part required for signals/legacy metrics. Weekdays are a
@@ -124,11 +125,12 @@ internal sealed class V2History : IDisposable
                 legacyChecked[id]=File.GetLastWriteTimeUtc(path);
             }
         }catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue("5m cache read: "+ex.Message);}
+        MergeOldSnapshots(id,5,bars,LegacyPath(id));
         return bars;
     }
     public string? LegacyDuration(int id,Ini config,DateTimeOffset now)
     {
-        var bars=GetLegacy(id);
+        var bars=new SortedDictionary<DateTimeOffset,V2.Candle>(GetLegacy(id).Where(p=>p.Key>=now.AddDays(-75)).ToDictionary(p=>p.Key,p=>p.Value));
         string cold=config.Get("Volume","HistoryDuration");
         if(bars.Count==0)return cold;
         legacyChecked.TryGetValue(id,out var stamp);
@@ -153,7 +155,6 @@ internal sealed class V2History : IDisposable
     {
         var bars=GetLegacy(id);
         foreach(var b in received)if(Valid(b)&&b.At.AddMinutes(5)<=now)bars[b.At]=b;
-        while(bars.Count>0&&bars.First().Key<now.AddDays(-75))bars.Remove(bars.First().Key);
         if(bars.Count==0)return;
         legacyChecked[id]=now;
         Save(LegacyPath(id),bars.Values.ToArray());
@@ -169,28 +170,47 @@ internal sealed class V2History : IDisposable
             if(daily?b.At.UtcDateTime.Date>=MarketMath.ET(now).Date:b.At.AddMinutes(1)>now)continue;
             bars[b.At]=b;observed=true;
         }
-        if(daily){while(bars.Count>30)bars.Remove(bars.First().Key);}
-        else{
-            var days=bars.Values.Select(b=>MarketMath.ET(b.At).Date).Distinct().OrderByDescending(d=>d).Take(5).ToHashSet();
-            foreach(var stamp in bars.Keys.Where(t=>!days.Contains(MarketMath.ET(t).Date)).ToArray())bars.Remove(stamp);
-        }
         // An empty successful response is not evidence of a current session.
         if(!observed)return;
         if(responseComplete)checkedAt[(id,daily)]=now;
         Save(PathFor(id,daily),bars.Values.ToArray());
     }
-    readonly Dictionary<(int,string,int),V2.Candle[]> historical=new();
-    string HistoricalKey(DateTimeOffset cutoff)=>MarketMath.ET(cutoff).Date.ToString("yyyyMMdd",CultureInfo.InvariantCulture)+(MarketMath.ET(cutoff).Date==MarketMath.ET(DateTimeOffset.UtcNow).Date?"-"+cutoff.UtcDateTime.ToString("HHmm",CultureInfo.InvariantCulture):"");
-    string HistoricalPath(int id,DateTimeOffset cutoff,int kind)=>Path.Combine(folder,"back-"+HistoricalKey(cutoff)+"-"+id+"-"+kind+".json");
-    public V2.Candle[] Historical(int id,DateTimeOffset cutoff,int kind)
+    // Date is a calculation cutoff, never a candle identity. Persist every
+    // observed completed bar once by contract, timeframe and timestamp.
+    readonly Dictionary<int,HashSet<DateTimeOffset>> minuteCoverage=new();
+    HashSet<DateTimeOffset> Coverage(int id)
     {
-        var key=(id,HistoricalKey(cutoff),kind);
-        if(historical.TryGetValue(key,out var bars))return bars;
-        string path=HistoricalPath(id,cutoff,kind);
-        try{if(File.Exists(path)){bars=JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(path))??[];return historical[key]=HistoricalFilter(bars,cutoff,kind);}}catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue(ex.Message);}
-        bars=HistoricalFilter(kind==5?GetLegacy(id).Values:Get(id,kind==0).Values,cutoff,kind);
-        return historical[key]=bars;
+        if(minuteCoverage.TryGetValue(id,out var values))return values;
+        values=new();minuteCoverage[id]=values;
+        try{string path=PathFor(id,false)+".coverage";if(File.Exists(path))values.UnionWith(JsonSerializer.Deserialize<DateTimeOffset[]>(File.ReadAllText(path))??[]);}
+        catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue("Coverage read: "+ex.Message);}
+        return values;
     }
+    void MergeOldSnapshots(int id,int kind,SortedDictionary<DateTimeOffset,V2.Candle> bars,string path)
+    {
+        // Migrate 2.0.3 date-specific files without dropping any candle. A
+        // source is removed only after the merged shared file is saved.
+        var retired=new List<string>();
+        foreach(string old in Directory.EnumerateFiles(folder,$"back-*-{id}-{kind}.json")){
+            try{
+                var values=JsonSerializer.Deserialize<V2.Candle[]>(File.ReadAllText(old));
+                if(values==null||values.Any(b=>!Valid(b)))continue;
+                foreach(var b in values)bars.TryAdd(b.At,b);
+                retired.Add(old);
+            }catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){writeErrors.Enqueue("Old candle cache migration: "+ex.Message);}
+        }
+        if(retired.Count>0)Save(path,bars.Values.ToArray(),File.Exists(path)?File.GetLastWriteTimeUtc(path):DateTime.UnixEpoch,retired.ToArray());
+    }
+    public V2.Candle[] LiveWindow(int id,bool daily)
+    {
+        var bars=Get(id,daily).Values.ToArray();
+        if(daily)return bars.TakeLast(30).ToArray();
+        var days=bars.Select(b=>MarketMath.ET(b.At).Date).Distinct().TakeLast(5).ToHashSet();
+        return bars.Where(b=>days.Contains(MarketMath.ET(b.At).Date)).ToArray();
+    }
+    public V2.Candle[] Historical(int id,DateTimeOffset cutoff,int kind)
+        =>HistoricalFilter(kind==5?GetLegacy(id).Values:Get(id,kind==0).Values,cutoff,kind)
+            .Where(b=>kind==1?MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date:kind==0?b.At.UtcDateTime.Date>=MarketMath.ET(cutoff).Date.AddDays(-45):b.At>=cutoff.AddDays(-75)).ToArray();
     static V2.Candle[] HistoricalFilter(IEnumerable<V2.Candle> bars,DateTimeOffset cutoff,int kind)
         =>bars.Where(b=>Valid(b)&&(kind==0?b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date:b.At.AddMinutes(kind)<=cutoff)).OrderBy(b=>b.At).ToArray();
     public bool HistoricalNeeds(int id,DateTimeOffset cutoff,int kind,Ini config)
@@ -201,7 +221,7 @@ internal sealed class V2History : IDisposable
         if(current.Length==0)return true;
         if(kind==1){
             // An explicit successful snapshot is reusable, including sparse premarket.
-            if(File.Exists(HistoricalPath(id,cutoff,kind)))return false;
+            if(Coverage(id).Any(at=>MarketMath.ET(at).Date==day&&at>=cutoff))return false;
             var rth=current.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)).ToArray();
             return !current.Any(b=>MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5))||rth.Length==0||rth[0].At!=RthStart(day)||rth.Where((b,i)=>b.At!=rth[0].At.AddMinutes(i)).Any()||rth[^1].At.AddMinutes(1)<cutoff.AddMinutes(-1);
         }
@@ -210,18 +230,37 @@ internal sealed class V2History : IDisposable
     }
     public void CompleteHistorical(int id,DateTimeOffset cutoff,int kind,IEnumerable<V2.Candle> received,bool success)
     {
-        var bars=HistoricalFilter(Historical(id,cutoff,kind).Concat(received).GroupBy(b=>b.At).Select(g=>g.Last()),cutoff,kind);
-        historical[(id,HistoricalKey(cutoff),kind)]=bars;
-        if(success&&bars.Length>0)Save(HistoricalPath(id,cutoff,kind),bars);
+        var bars=kind==5?GetLegacy(id):Get(id,kind==0);
+        string path=kind==5?LegacyPath(id):PathFor(id,kind==0);
+        var incoming=HistoricalFilter(received,cutoff,kind);
+        foreach(var b in incoming)bars[b.At]=b;
+        DateTimeOffset[]? coverage=null;
+        if(kind==1&&success&&bars.Values.Any(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&b.At.AddMinutes(1)<=cutoff)){
+            Coverage(id).Add(cutoff);coverage=Coverage(id).OrderBy(x=>x).ToArray();
+        }
+        // Historical writes must not advertise a fresh LIVE history request.
+        // The arrays retain the existing on-disk format and existing live mtime.
+        if(incoming.Length>0||coverage!=null){
+            DateTime liveStamp=kind==5?legacyChecked.GetValueOrDefault(id).UtcDateTime:checkedAt.GetValueOrDefault((id,kind==0)).UtcDateTime;
+            if(liveStamp.Year<1970)liveStamp=DateTime.UnixEpoch;
+            Save(path,bars.Values.ToArray(),liveStamp,coverage:coverage);
+        }
     }
-    void Save(string path,V2.Candle[] copy)
+    void Save(string path,V2.Candle[] copy,DateTime? liveStamp=null,string[]? retire=null,DateTimeOffset[]? coverage=null)
     {
         // Snapshot immutable arrays on the pump thread; serialize and save on
         // a single ordered worker so an older write cannot replace a newer one.
         lock(writeGate)writes=writes.ContinueWith(_=>{
             string tmp=path+".tmp";
-            try{File.WriteAllText(tmp,JsonSerializer.Serialize(copy));File.Move(tmp,path,true);}
-            catch(Exception ex){writeErrors.Enqueue("V2 cache write: "+ex.Message);}
+            try{
+                File.WriteAllText(tmp,JsonSerializer.Serialize(copy));
+                if(liveStamp.HasValue)File.SetLastWriteTimeUtc(tmp,liveStamp.Value);
+                File.Move(tmp,path,true);
+                if(coverage!=null){
+                    string meta=path+".coverage";File.WriteAllText(meta+".tmp",JsonSerializer.Serialize(coverage));File.Move(meta+".tmp",meta,true);
+                }
+                if(retire!=null)foreach(string old in retire)File.Delete(old);
+            }catch(Exception ex){writeErrors.Enqueue("V2 cache write: "+ex.Message);}
         },CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
     }
     public void Dispose()

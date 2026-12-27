@@ -89,8 +89,8 @@ internal sealed class ScannerManager : IDisposable
         var settings=Ini.Parse(config.ToString());
         analyzing=ids;
         bool historical=HistoricalMode;var cutoff=historical?effectiveTime:now;
-        var minute=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,1):candles.Get(id,false).Values.ToArray());
-        var daily=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,0):candles.Get(id,true).Values.ToArray());
+        var minute=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,1):candles.LiveWindow(id,false));
+        var daily=ids.ToDictionary(id=>id,id=>historical?candles.Historical(id,cutoff,0):candles.LiveWindow(id,true));
         var five=historical?ids.ToDictionary(id=>id,id=>candles.Historical(id,cutoff,5)):new Dictionary<int,V2.Candle[]>();
         var symbols=ids.ToDictionary(id=>id,id=>stocks[id].Symbol);
         var targets=cycleLists.Where(V2.Advanced).Where(results.ContainsKey).ToDictionary(k=>k,k=>results[k].Select(x=>x.ConId).Where(minute.ContainsKey).Distinct().ToArray());
@@ -463,7 +463,7 @@ internal sealed class ScannerManager : IDisposable
     }
     void LoadLegacy(Stock s)
     {
-        foreach(var bar in candles.GetLegacy(s.ConId).Values){
+        foreach(var bar in candles.GetLegacy(s.ConId).Values.Where(b=>b.At>=DateTimeOffset.UtcNow.AddDays(-75))){
             s.RawFive.TryAdd(bar.At,bar);
             s.Bars.TryAdd(bar.At,new(bar.At,bar.Open,bar.Close,bar.Volume));
         }

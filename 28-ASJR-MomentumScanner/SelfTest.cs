@@ -135,9 +135,18 @@ internal static class SelfTest
             }
             using(var cache=new V2History(root)){
                 cache.CompleteHistorical(987,session.AddMinutes(6),1,bars.Append(new V2.Candle(session.AddMinutes(6),102,104,101,103,1000)),true);
-                Check(cache.Historical(987,session.AddMinutes(6),1).Length==6&&cache.Get(987,false).Count==0,"historical cache excludes future and does not mutate live");
+                Check(cache.Historical(987,session.AddMinutes(6),1).Length==6&&cache.Get(987,false).Count==6,"historical candles share live cache without future bars");
+                cache.Complete(987,false,new[]{new V2.Candle(session.AddDays(20),102,104,101,103,1000)},session.AddDays(20).AddMinutes(1));
+                Check(cache.Historical(987,session.AddMinutes(6),1).Length==6&&cache.Get(987,false).Count==7,"later live candles excluded by selected cutoff, old candles retained");
             }
-            using(var cache=new V2History(root))Check(cache.Historical(987,session.AddMinutes(6),1).Length==6,"historical cache survives restart");
+            using(var cache=new V2History(root)){
+                Check(cache.Historical(987,session.AddMinutes(6),1).Length==6&&cache.Get(987,false).Count==7,"shared cache survives restart");
+                Check(!cache.HistoricalNeeds(987,session.AddMinutes(6),1,source),"completed historical coverage reused");
+            }
+            var oldPath=Path.Combine(root,"CandleCacheV2","back-20260701-988-1.json");
+            File.WriteAllText(oldPath,System.Text.Json.JsonSerializer.Serialize(bars));
+            using(var cache=new V2History(root))Check(cache.Get(988,false).Count==6,"migrate old dated candles into shared cache");
+            Check(!File.Exists(oldPath)&&File.Exists(Path.Combine(root,"CandleCacheV2","988-minute.json")),"old duplicate retired after shared write");
             archive.Write("ScanStarted",new{CycleId="historical-test"},stamp,backdate:true);
             Check(File.Exists(Path.Combine(archive.DirectoryPath,"2026-07-02.backdate.jsonl"))&&!File.Exists(archive.FilePath(stamp)),"historical archive separate from live");
             archive.Write("ScanStarted",new{CycleId="cycle-test"},stamp);
