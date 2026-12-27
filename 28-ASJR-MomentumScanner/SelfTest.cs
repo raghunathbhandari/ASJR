@@ -40,6 +40,8 @@ internal static class SelfTest
         var session=new DateTimeOffset(2026,7,1,13,30,0,TimeSpan.Zero);
         var bars=Enumerable.Range(0,5).Select(i=>new V2.Candle(session.AddMinutes(i),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(5),100,103,100,102,3000)).ToArray();
         Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(6))?.Side=="Long","completed five minute ORB");
+        Check(V2.EvaluateLatest("ORB",bars,source,session.AddMinutes(9))?.At==session.AddMinutes(6),"five-minute refresh retains recent breakout");
+        Check(V2.EvaluateLatest("ORB",bars,source,session.AddMinutes(12))==null,"expired breakout is not resurfaced");
         Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(5))==null,"ORB excludes incomplete candle");
         Check(V2.Evaluate("ORB",bars.Where((b,i)=>i!=2),source,session.AddMinutes(6))==null,"gap in bars rejects signal");
         Check(V2.Aggregate(bars,5).Length==1&&V2.Aggregate(bars,5)[0].Volume==5000,"complete local aggregation");
