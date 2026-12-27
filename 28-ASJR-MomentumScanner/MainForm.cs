@@ -1,6 +1,6 @@
 using System.Globalization;
 namespace ASJR.Scanner;
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     ScannerTheme theme=ScannerTheme.Get("Monk");
     readonly AppLog log;
@@ -40,16 +40,17 @@ internal sealed class MainForm : Form
     readonly MenuStrip menu=new(){ShowItemToolTips=true};
     public MainForm()
     {
-        Text="ASJR Trading — Momentum Scanner V1";Width=1450;Height=980;MinimumSize=new Size(900,640);
+        Text="ASJR Trading — Momentum Scanner V2";Width=1450;Height=980;MinimumSize=new Size(900,640);
         WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
             config=Ini.Load(ConfigPath);
-            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo();
+            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo(),v2=V2.Upgrade(config);
+            if(v2){string backup=ConfigPath+".pre-v2."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","V2 INI backup: "+backup);}
             if(preset){var backup=ConfigPath+".pre-momentum-preset."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","Applied separate scanner preset; previous INI backed up: "+backup);}
             config.Validate();
-            if(preset||bulk||yf){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
+            if(preset||bulk||yf||v2){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         scanHistory=new ScanHistory(home);
         yahoo=new YahooWorker(home,log,scanHistory);
@@ -60,7 +61,7 @@ internal sealed class MainForm : Form
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
         var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V1\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
@@ -98,11 +99,11 @@ internal sealed class MainForm : Form
         momentumGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(momentumGrid,ev);
         body.Controls.Add(rawPanel,0,0);body.Controls.Add(detailPanel,0,1);body.Controls.Add(momentumPanel,0,2);
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
-        Controls.Add(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
+        BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            scanner?.Pump();yahoo.Pump(config,yahooSymbols);
+            scanner?.Pump();if(scanner?.AutoScan!=false||scanner.Cycling)yahoo.Pump(config,yahooSymbols);
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
-            RefreshStatus();
+            RefreshStatus();RefreshV2Status();
         };
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
         FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
@@ -321,12 +322,12 @@ internal sealed class MainForm : Form
         float size=(float)Math.Clamp(config.Num("UI","FontSize",10),9,13);
         if(Math.Abs(Font.SizeInPoints-size)>.01f)Font=new Font("Segoe UI",size);
         menu.Font=Font;footer.Font=Font;menu.Padding=new Padding(8,4,8,4);footer.Padding=new Padding(10,3,10,3);
-        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid})grid.Font=Font;
+        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid}.Concat(v2Grids.Values))grid.Font=Font;
         foreach(var h in new[]{rawHeading,detailHeading,momentumHeading})if(Math.Abs(h.Font.SizeInPoints-size)>.01f||!h.Font.Bold)h.Font=new Font(Font,FontStyle.Bold);
         rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
         detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
     }
-    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
+    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshV2Theme();RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     string Applied(string list,string name)
     {
@@ -363,7 +364,7 @@ internal sealed class MainForm : Form
     void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
-        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
+        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }}
     static string Number(double? n,string fmt)=>n?.ToString(fmt,CultureInfo.InvariantCulture)??"N/A";
@@ -463,7 +464,7 @@ internal sealed class MainForm : Form
     {
         renderedRevision=scanner?.Revision??-1;renderedYahooRevision=yahoo.Revision;
         var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
-        var union=gainers.Concat(active).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var union=V2.Lists.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
             lastWatchlist=union;try{File.WriteAllLines(WatchlistPath,lastWatchlist);log.Write("INFO",$"Saved {lastWatchlist.Length} discovered tickers for offline Yahoo enrichment.");}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         }
@@ -506,6 +507,7 @@ internal sealed class MainForm : Form
             var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
         }
+        RenderV2(items,now);
         momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Selected by strength; display sorted by numbered headers");
         if(scanner?.DataProgress.Contains("No current-session candles found")==true)momentumHeading.Text+=" • No current-session candles found";
     }
