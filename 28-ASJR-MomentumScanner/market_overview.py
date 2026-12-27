@@ -6,6 +6,8 @@ import datetime as dt
 import json
 import math
 import statistics
+import csv
+from pathlib import Path
 from collections import defaultdict
 
 INDEX = {"SPY":"S&P 500", "QQQ":"Nasdaq-100", "DIA":"Dow Jones", "IWM":"Russell 2000"}
@@ -71,6 +73,91 @@ def seasonal(symbol, series, as_of):
         stats(symbol,"Today",as_of.strftime("%A"),[v for d,v in daily if d>=start and d.weekday()==as_of.weekday()])
     ]
 
+# Next-session direction conditioned on the observed streak, not on the
+# eventual end of the streak. A four-up session can be followed by either sign.
+# Thresholds are descriptive research heuristics, not calibrated probabilities.
+MIN_STREAK_SAMPLE=30
+WATCH_MARGIN_PP=5.0
+
+def direction(v):
+    return 1 if v>1e-9 else -1 if v< -1e-9 else 0
+
+def aligned_returns(series, expected, as_of):
+    days=sorted(set(d for d in expected if d<as_of))
+    out=[]
+    for prev,day in zip(days,days[1:]):
+        p=finite(series.get(prev));v=finite(series.get(day))
+        r=100*(v/p-1) if p is not None and v is not None and (day-prev).days<=7 else None
+        out.append((day,r))
+    return out
+
+def percentile75(values):
+    if not values:return None
+    ordered=sorted(values)
+    k=(len(ordered)-1)*0.75
+    lo=math.floor(k);hi=math.ceil(k)
+    return ordered[lo]+(ordered[hi]-ordered[lo])*(k-lo)
+
+def streak_watch(side, row, base):
+    if row["Samples"]<MIN_STREAK_SAMPLE or not base["Samples"]:return "Low sample"
+    if row["DownPct"]-base["DownPct"]>=WATCH_MARGIN_PP:
+        return "Sell-off watch" if side>0 else "Downtrend continuation watch"
+    if row["UpPct"]-base["UpPct"]>=WATCH_MARGIN_PP:
+        return "Rebound watch" if side<0 else "Uptrend continuation watch"
+    return "No clear edge"
+
+def streak_analysis(symbol, series, expected, as_of, session):
+    start=as_of-dt.timedelta(days=3653)
+    daily=aligned_returns(series,expected,as_of)
+    baseline=stats(symbol,"Baseline","All sessions",[v for d,v in daily if d>=start and v is not None])
+    events=defaultdict(list)
+    run=[];side=0
+    current=None
+    for i,(day,value) in enumerate(daily):
+        sign=direction(value) if value is not None else 0
+        if sign==0:
+            run=[];side=0;current=None
+            continue
+        if sign!=side:run=[];side=sign
+        run.append(value)
+        bucket=min(len(run),6)
+        magnitude=abs(100*(math.prod(1+v/100 for v in run[-bucket:])-1))
+        current=(day,side,len(run),bucket,magnitude)
+        # The next return is the outcome, never part of the predictor.
+        if day>=start and i+1<len(daily) and daily[i+1][1] is not None:
+            next_return=daily[i+1][1]
+            events[(side,bucket)].append((magnitude,next_return))
+    rows=[]
+    current_summary={"Symbol":symbol,"Session":session,"Side":None,"Days":0,
+                     "MovePct":None,"Strong":False,"ThresholdPct":None,"Samples":0,
+                     "UpPct":None,"DownPct":None,"Average":None,
+                     "BaselineUpPct":baseline["UpPct"],"BaselineDownPct":baseline["DownPct"],
+                     "Watch":"Unavailable"}
+    if current and current[0].isoformat()!=session:current=None
+    if current:
+        day,sign,days,bucket,magnitude=current
+        current_summary.update({"Side":"Up" if sign>0 else "Down","Days":days,
+                                "MovePct":magnitude*sign,"Session":day.isoformat()})
+    for sign in (1,-1):
+        for length in (1,2,3,4,5,6):
+            records=events[(sign,length)]
+            threshold=percentile75([m for m,_ in records])
+            for strong in (False,True):
+                outcomes=[v for m,v in records if not strong or (threshold is not None and m>=threshold)]
+                row=stats(symbol,"Next session",str(length) if length<6 else "6+",outcomes)
+                is_current=bool(current and current[1]==sign and current[3]==length)
+                is_strong=bool(is_current and threshold is not None and current[4]>=threshold)
+                row.update({"Side":"Up" if sign>0 else "Down","Length":str(length) if length<6 else "6+",
+                            "Strength":"Strong" if strong else "All","ThresholdPct":threshold if strong else None,
+                            "BaselineUpPct":baseline["UpPct"],"BaselineDownPct":baseline["DownPct"],
+                            "Watch":streak_watch(sign,row,baseline),"Current":is_current and (not strong or is_strong)})
+                rows.append(row)
+                if is_current and strong==is_strong:
+                    current_summary.update({"Strong":is_strong,"ThresholdPct":threshold,"Samples":row["Samples"],
+                                            "UpPct":row["UpPct"],"DownPct":row["DownPct"],"Average":row["Average"],
+                                            "Watch":row["Watch"]})
+    return rows,current_summary
+
 def previous_rows(data, as_of):
     # Anchor dates to SPY; do not compare other assets against their own stale date.
     dates=sorted(d for d in data.get("SPY",{}) if d<as_of)
@@ -85,6 +172,86 @@ def previous_rows(data, as_of):
                        "Close":v,"ChangePct":100*(v/p-1) if p and v else None})
     return last.isoformat(),output
 
+HISTORY_FIELDS=("Date","Open","High","Low","Close","AdjClose","Volume","Dividends","StockSplits")
+
+def nonnegative(value):
+    try:
+        n=float(value)
+        return n if math.isfinite(n) and n>=0 else None
+    except (ValueError,TypeError,OverflowError):
+        return None
+
+def load_daily(path):
+    if not path.exists():return {}
+    rows={}
+    with path.open(newline="",encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            day=dt.date.fromisoformat(row["Date"])
+            close=finite(row.get("Close"));adj=finite(row.get("AdjClose"))
+            if close is None or adj is None:continue
+            rows[day]={"Date":day.isoformat(),"Open":finite(row.get("Open")),"High":finite(row.get("High")),
+                       "Low":finite(row.get("Low")),"Close":close,"AdjClose":adj,
+                       "Volume":nonnegative(row.get("Volume")),"Dividends":nonnegative(row.get("Dividends")),
+                       "StockSplits":nonnegative(row.get("StockSplits"))}
+    return rows
+
+def save_daily(path, rows):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix(".tmp")
+    with tmp.open("w",newline="",encoding="utf-8") as f:
+        writer=csv.DictWriter(f,fieldnames=HISTORY_FIELDS);writer.writeheader()
+        for day in sorted(rows):writer.writerow(rows[day])
+    tmp.replace(path)
+
+def download_daily(symbol,start,as_of):
+    import yfinance as yf
+    history=yf.Ticker(symbol).history(start=start.isoformat(),end=as_of.isoformat(),
+                                     interval="1d",auto_adjust=False,actions=True,timeout=20)
+    out={}
+    for stamp,row in history.iterrows():
+        day=stamp.date()
+        close=finite(row.get("Close"));adj=finite(row.get("Adj Close"))
+        if day>=as_of or close is None or adj is None:continue
+        out[day]={"Date":day.isoformat(),"Open":finite(row.get("Open")),"High":finite(row.get("High")),
+                  "Low":finite(row.get("Low")),"Close":close,"AdjClose":adj,
+                  "Volume":nonnegative(row.get("Volume")),"Dividends":nonnegative(row.get("Dividends")),
+                  "StockSplits":nonnegative(row.get("Stock Splits"))}
+    return out
+
+def needs_rebase(old,new):
+    overlap=set(old)&set(new)
+    return (not overlap or any(abs(new[d]["AdjClose"]/old[d]["AdjClose"]-1)>0.0001 for d in overlap)
+            or any(d not in old and ((r.get("Dividends") or 0)>0 or (r.get("StockSplits") or 0)>0) for d,r in new.items()))
+
+def cached_history(symbol,as_of,history_dir):
+    path=history_dir/(symbol+".csv");issues=[]
+    try:old=load_daily(path)
+    except Exception as e:
+        old={};issues.append(symbol+": history CSV invalid: "+str(e))
+    old={d:r for d,r in old.items() if d<as_of}
+    start=as_of-dt.timedelta(days=3700)
+    try:
+        if not old or min(old)>start+dt.timedelta(days=30):
+            new=download_daily(symbol,start,as_of)
+            if not new:raise RuntimeError("no daily OHLCV returned")
+            combined=new
+        else:
+            # Keep overlap for corrections; refresh the whole analysis window
+            # if Yahoo restates adjusted prices or a corporate action arrives.
+            new=download_daily(symbol,max(start,max(old)-dt.timedelta(days=10)),as_of)
+            if not new:raise RuntimeError("no incremental daily OHLCV returned")
+            if needs_rebase(old,new):
+                new=download_daily(symbol,start,as_of)
+                if not new or min(new)>start+dt.timedelta(days=30):
+                    raise RuntimeError("full adjusted history refresh incomplete")
+                combined=new
+            else:combined={**old,**new}
+        save_daily(path,combined)
+        return combined,issues
+    except Exception as e:
+        issues.append(symbol+": daily history refresh failed; cached data only: "+str(e))
+        return old,issues
+
 def fetch(symbol, start, as_of, adjusted):
     import yfinance as yf
     history=yf.Ticker(symbol).history(start=start.isoformat(),end=as_of.isoformat(),
@@ -97,22 +264,22 @@ def fetch(symbol, start, as_of, adjusted):
             out[day]=price
     return out
 
-def run(as_of):
+def run(as_of,history_dir):
     from concurrent.futures import ThreadPoolExecutor
     bars,adjusted,errors={},{},[]
     def get(symbol):
         result,calendar,issues={}, {}, []
-        try:
-            result=fetch(symbol,as_of-dt.timedelta(days=20),as_of,False)
-            if not result: issues.append(symbol+": no price history")
-        except Exception as e:
-            issues.append(symbol+": "+str(e))
         if symbol in ("SPY","QQQ"):
+            history,issues=cached_history(symbol,as_of,history_dir)
+            result={d:r["Close"] for d,r in history.items() if d>=as_of-dt.timedelta(days=20)}
+            calendar={d:r["AdjClose"] for d,r in history.items()}
+            if not calendar:issues.append(symbol+": no adjusted calendar history")
+        else:
             try:
-                calendar=fetch(symbol,as_of-dt.timedelta(days=3700),as_of,True)
-                if not calendar: issues.append(symbol+": no adjusted calendar history")
+                result=fetch(symbol,as_of-dt.timedelta(days=20),as_of,False)
+                if not result: issues.append(symbol+": no price history")
             except Exception as e:
-                issues.append(symbol+" seasonality: "+str(e))
+                issues.append(symbol+": "+str(e))
         return symbol,result,calendar,issues
     with ThreadPoolExecutor(max_workers=3) as pool:
         for symbol,price,cal,issues in pool.map(get,ALL):
@@ -121,8 +288,14 @@ def run(as_of):
             errors.extend(issues)
     session,rows=previous_rows(bars,as_of)
     calendar=[r for s in ("SPY","QQQ") for r in seasonal(s,adjusted.get(s,{}),as_of)]
+    expected=set().union(*(set(values) for values in adjusted.values()))
+    streaks,current_streaks=[],[]
+    for symbol in ("SPY","QQQ"):
+        history,current=streak_analysis(symbol,adjusted.get(symbol,{}),expected,as_of,session)
+        streaks.extend(history);current_streaks.append(current)
     return {"AsOf":as_of.isoformat(),"Session":session,"FetchedAt":dt.datetime.now(dt.timezone.utc).isoformat(),
-            "Source":"Yahoo Finance / yfinance","Rows":rows,"Calendar":calendar,"Errors":errors}
+            "Source":"Yahoo Finance / yfinance","Rows":rows,"Calendar":calendar,
+            "Streaks":streaks,"CurrentStreaks":current_streaks,"Errors":errors}
 
 def self_test():
     d=dt.date
@@ -141,12 +314,41 @@ def self_test():
     week=rollups([(d(2026,6,26),100),(d(2026,7,2),102),(d(2026,7,10),99),(d(2026,7,13),200)],monday,
                  lambda k:k<monday(asof),lambda a,b:b-a==dt.timedelta(days=7))
     assert len(week)==2 and week[0][0]==d(2026,6,29)
-    print("Market calendar self-test passed")
+    # Two observed four-up runs: one reverses, one continues; a final four-up
+    # run has no outcome yet and must never be included in the historical sample.
+    seq=[100,101,102,103,104,103,104,105,106,107,108,107,108,109,110,111]
+    keys=[d(2026,5,1)+dt.timedelta(days=i) for i in range(len(seq))]
+    prices=dict(zip(keys,seq))
+    future=d(2026,6,1);prices[future]=999
+    history,current=streak_analysis("SPY",prices,prices,future,keys[-1].isoformat())
+    row=next(r for r in history if r["Side"]=="Up" and r["Length"]=="4" and r["Strength"]=="All")
+    assert row["Samples"]==2 and row["UpPct"]==50 and row["DownPct"]==50
+    assert current["Days"]==4 and current["Side"]=="Up" and current["Watch"]=="Low sample"
+    assert current["MovePct"]>0
+    missing=dict(prices);missing.pop(keys[-2])
+    _,incomplete=streak_analysis("SPY",missing,prices,future,keys[-1].isoformat())
+    assert incomplete["Days"]==0 and incomplete["Watch"]=="Unavailable"
+    _,stale=streak_analysis("SPY",prices,prices,future,"2026-05-31")
+    assert stale["Watch"]=="Unavailable"
+    assert streak_watch(1,{"Samples":50,"UpPct":42,"DownPct":58},{"Samples":100,"UpPct":55,"DownPct":45})=="Sell-off watch"
+    assert streak_watch(-1,{"Samples":50,"UpPct":65,"DownPct":35},{"Samples":100,"UpPct":55,"DownPct":45})=="Rebound watch"
+    import tempfile
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"SPY.csv"
+        oldrow={"Date":"2026-05-01","Open":100,"High":102,"Low":99,"Close":101,"AdjClose":100,"Volume":5000,"Dividends":0,"StockSplits":0}
+        old={d(2026,5,1):oldrow}
+        save_daily(path,old)
+        loaded=load_daily(path)
+        assert loaded==old and not needs_rebase(loaded,old)
+        revised={d(2026,5,1):{**oldrow,"AdjClose":98}}
+        assert needs_rebase(loaded,revised)
+    print("Market calendar, streak and reusable history self-tests passed")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--as-of")
+    parser.add_argument("--history-dir",default="MarketHistory/Daily")
     parser.add_argument("--self-test",action="store_true")
     args=parser.parse_args()
     if args.self_test:self_test()
-    else:print(json.dumps(run(dt.date.fromisoformat(args.as_of)),allow_nan=False))
+    else:print(json.dumps(run(dt.date.fromisoformat(args.as_of),Path(args.history_dir)),allow_nan=False))
