@@ -1,0 +1,32 @@
+name: ASJR Momentum Scanner Windows checks
+on:
+  push:
+    branches: [feature/momentum-scanner-v2]
+    paths:
+      - '28-ASJR-MomentumScanner/**'
+      - '.github/workflows/asjr-momentum-scanner-v2.yml'
+  pull_request:
+    paths:
+      - '28-ASJR-MomentumScanner/**'
+      - '.github/workflows/asjr-momentum-scanner-v2.yml'
+permissions:
+  contents: read
+jobs:
+  build-and-self-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: 28-ASJR-MomentumScanner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build release
+        run: dotnet build ASJR.Scanner.csproj -c Release
+      - name: Run deterministic self-tests
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Join-Path $PWD 'bin/Release/net8.0-windows/ASJR.Scanner.exe') -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
