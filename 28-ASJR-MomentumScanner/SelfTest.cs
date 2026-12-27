@@ -44,6 +44,14 @@ internal static class SelfTest
         Check(V2.EvaluateLatest("ORB",bars,source,session.AddMinutes(12))==null,"expired breakout is not resurfaced");
         Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(5))==null,"ORB excludes incomplete candle");
         Check(V2.Evaluate("ORB",bars.Where((b,i)=>i!=2),source,session.AddMinutes(6))==null,"gap in bars rejects signal");
+        Check(V2.Evaluate("HODLOD",bars,source,session.AddMinutes(6))?.Side=="Long","HOD breakout");
+        Check(V2.Evaluate("VWAP",bars,source,session.AddMinutes(6))?.Side=="Long","VWAP reclaim");
+        var lowBreak=bars.Take(5).Append(new V2.Candle(session.AddMinutes(5),100,100,97,98,3000)).ToArray();
+        Check(V2.Evaluate("ORB",lowBreak,source,session.AddMinutes(6))?.Side=="Short","short ORB");
+        var volume=Enumerable.Range(0,20).Select(i=>new V2.Candle(session.AddMinutes(i),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(20),100,103,100,102,3000)).ToArray();
+        Check(V2.Evaluate("VolumeBreakout",volume,source,session.AddMinutes(21))?.VolumeSpike==3,"volume breakout multiple");
+        var reversal=Enumerable.Range(0,29).Select(i=>new V2.Candle(session.AddMinutes(i),100,105,99,104,1000)).Append(new V2.Candle(session.AddMinutes(29),104,105,103,104,1000)).Append(new V2.Candle(session.AddMinutes(30),104,104,101,102,2000)).ToArray();
+        Check(V2.Evaluate("ExtremeReversal",reversal,source,session.AddMinutes(31))?.Side=="Short","extreme reversal after expansion");
         Check(V2.Aggregate(bars,5).Length==1&&V2.Aggregate(bars,5)[0].Volume==5000,"complete local aggregation");
         var daily=Enumerable.Range(0,15).Select(i=>new V2.Candle(session.AddDays(i),100,102,99,101,1000));
         Check(V2.Atr(daily)==3&&V2.Atr(daily.Take(14))==null,"ATR requires 15 daily candles");
@@ -52,6 +60,10 @@ internal static class SelfTest
         try{
             var stamp=new DateTimeOffset(2026,7,1,23,30,0,TimeSpan.Zero);
             var archive=new ScanHistory(root);
+            using(var cache=new V2History(root))cache.Complete(123,false,bars,session.AddMinutes(6));
+            using(var reopened=new V2History(root))Check(reopened.Get(123,false).Count==6,"persistent minute snapshot");
+            using(var cache=new V2History(root))cache.Complete(123,true,daily,session.AddDays(16));
+            using(var reopened=new V2History(root))Check(reopened.Get(123,true).Count==15,"persistent daily snapshot");
             archive.Write("ScanStarted",new{CycleId="cycle-test"},stamp);
             new ScanHistory(root).Write("ScanCompleted",new{CycleId="cycle-test",Gap=(double?)null},stamp);
             archive.Write("YahooResponse",new{Symbol="TEST"},stamp,true);
