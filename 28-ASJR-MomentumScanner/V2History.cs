@@ -4,9 +4,13 @@ namespace ASJR.Scanner;
 
 // One disk cache per contract, shared by all scanner tabs. Broker snapshots,
 // not subscriptions. Incomplete bars never persist. File IO is per snapshot.
-internal sealed class V2History
+internal sealed class V2History : IDisposable
 {
     readonly string folder;
+    readonly object writeGate=new();
+    Task writes=Task.CompletedTask;
+    readonly System.Collections.Concurrent.ConcurrentQueue<string> writeErrors=new();
+    public bool TryError(out string? error)=>writeErrors.TryDequeue(out error);
     readonly Dictionary<(int Id,bool Daily),SortedDictionary<DateTimeOffset,V2.Candle>> data=new();
     readonly Dictionary<(int Id,bool Daily),DateTimeOffset> checkedAt=new();
     public V2History(string home){folder=Path.Combine(home,"CandleCacheV2");Directory.CreateDirectory(folder);}
@@ -56,8 +60,19 @@ internal sealed class V2History
         }
         // An empty successful response is not evidence of a current session.
         checkedAt[(id,daily)]=now;
-        string path=PathFor(id,daily),tmp=path+".tmp";
-        File.WriteAllText(tmp,JsonSerializer.Serialize(bars.Values));File.Move(tmp,path,true);
+        string path=PathFor(id,daily);var copy=bars.Values.ToArray();
+        // Snapshot immutable arrays on the pump thread; serialize and save on
+        // a single ordered worker so an older write cannot replace a newer one.
+        lock(writeGate)writes=writes.ContinueWith(_=>{
+            string tmp=path+".tmp";
+            try{File.WriteAllText(tmp,JsonSerializer.Serialize(copy));File.Move(tmp,path,true);}
+            catch(Exception ex){writeErrors.Enqueue("V2 cache write: "+ex.Message);}
+        },CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
+    }
+    public void Dispose()
+    {
+        Task pending;lock(writeGate)pending=writes;
+        try{pending.Wait(TimeSpan.FromSeconds(2));}catch(AggregateException){}
     }
     public static V2.Candle? Parse(object raw,bool daily,double multiplier)
     {
