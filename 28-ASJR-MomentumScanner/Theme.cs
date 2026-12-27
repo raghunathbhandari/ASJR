@@ -10,6 +10,7 @@ internal sealed record ScannerTheme(string Name,Color Background,Color Surface,C
         _=>new("Monk",C(0x18181a),C(0x222226),C(0x672332),C(0xf5f5f5),C(0xc5a15a),C(0x51413e),C(0x8de3a8),C(0xff9a96),C(0xffcf7a))
     };
     internal static Color Mix(Color a,Color b,double amount)=>Color.FromArgb((int)Math.Round(a.R+(b.R-a.R)*amount),(int)Math.Round(a.G+(b.G-a.G)*amount),(int)Math.Round(a.B+(b.B-a.B)*amount));
+    internal Color DisabledButtonText=>Mix(Text,Header,.18);
     public void Apply(Control root)
     {
         root.BackColor=root is Form or TableLayoutPanel?Background:Surface;
@@ -40,7 +41,8 @@ internal sealed record ScannerTheme(string Name,Color Background,Color Surface,C
             button.FlatStyle=FlatStyle.Flat;button.FlatAppearance.BorderSize=1;button.FlatAppearance.BorderColor=Border;
             button.FlatAppearance.MouseOverBackColor=Mix(Header,Accent,.12);
             button.FlatAppearance.MouseDownBackColor=Mix(Header,Accent,.21);
-            button.BackColor=Header;button.ForeColor=Accent;button.Cursor=Cursors.Hand;
+            button.UseVisualStyleBackColor=false;button.BackColor=Header;button.ForeColor=Text;button.Cursor=Cursors.Hand;
+            if(button is ThemeButton themed){themed.DisabledTextColor=DisabledButtonText;themed.Invalidate();}
         }
         if(root is ContextMenuStrip context){
             context.BackColor=Header;context.ForeColor=Accent;context.Renderer=new ThemeRenderer(this);foreach(ToolStripItem item in context.Items)ApplyItem(item);
@@ -72,5 +74,30 @@ internal sealed record ScannerTheme(string Name,Color Background,Color Surface,C
         public override Color MenuBorder=>t.Border;
         public override Color StatusStripGradientBegin=>t.Header;
         public override Color StatusStripGradientEnd=>t.Header;
+    }
+}
+
+// WinForms flat/native disabled text can ignore ForeColor, producing dark
+// text on dark themes. Preserve standard enabled behavior and accessibility;
+// only paint the disabled appearance ourselves.
+internal sealed class ThemeButton : Button
+{
+    internal Color DisabledTextColor {get;set;}=SystemColors.GrayText;
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if(Enabled){base.OnPaint(e);return;}
+        using var fill=new SolidBrush(BackColor);
+        e.Graphics.FillRectangle(fill,ClientRectangle);
+        using var border=new Pen(FlatAppearance.BorderColor);
+        if(ClientSize.Width>1&&ClientSize.Height>1)
+            e.Graphics.DrawRectangle(border,0,0,ClientSize.Width-1,ClientSize.Height-1);
+        var bounds=Rectangle.Inflate(ClientRectangle,-4,-2);
+        if(bounds.Width>0&&bounds.Height>0)
+            TextRenderer.DrawText(e.Graphics,Text,Font,bounds,DisabledTextColor,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.HidePrefix);
+    }
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        base.OnEnabledChanged(e);Invalidate();
     }
 }

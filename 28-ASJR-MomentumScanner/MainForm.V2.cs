@@ -11,7 +11,7 @@ internal sealed partial class MainForm
     readonly Dictionary<string,SortKey[]> v2Sort=new();
     readonly Dictionary<string,V2Item[]> v2Rows=new();
     readonly Dictionary<string,string> v2ScanInfo=new();
-    readonly Button autoStart=new(){Text="Start Auto Scan",AutoSize=true,Height=38},autoStop=new(){Text="Stop Auto Scan",AutoSize=true,Height=38};
+    readonly ThemeButton autoStart=new(){Text="Start Auto Scan",AutoSize=true,Height=38},autoStop=new(){Text="Stop Auto Scan",AutoSize=true,Height=38};
     readonly Label autoState=new(){AutoSize=true,Padding=new Padding(8,10,0,0)};
     Control? legacyBody,v2Body;
     Guid v2Completed;
@@ -49,8 +49,8 @@ internal sealed partial class MainForm
             grid.CellDoubleClick+=(_,e)=>OpenDataLink(grid,e);AddCopyMenu(grid,false);
             var header=new Label{Dock=DockStyle.Top,Height=90,Padding=new Padding(4,6,4,6),TextAlign=ContentAlignment.MiddleLeft};v2Headers[k]=header;
             var actions=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};
-            var refresh=new Button{Text="Refresh",AutoSize=true,Height=38};v2Refresh[k]=refresh;
-            var settings=new Button{Text=V2.Name(k)+" Settings",AutoSize=true,Height=38};
+            var refresh=new ThemeButton{Text="Refresh",AutoSize=true,Height=38};v2Refresh[k]=refresh;
+            var settings=new ThemeButton{Text=V2.Name(k)+" Settings",AutoSize=true,Height=38};
             refresh.Click+=(_,_)=>{if(scanner?.Rescan(k)==true){log.Write("INFO","Manual scanner: "+V2.Name(k));RefreshV2Status();}};
             settings.Click+=(_,_)=>EditV2Settings(k);
             var info=new Label{AutoSize=true,Padding=new Padding(8,10,0,0)};v2Status[k]=info;

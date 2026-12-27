@@ -26,7 +26,7 @@ internal sealed partial class MainForm : Form
     readonly Label rawHeading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label momentumHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Button rescanButton=new(){Text="Rescan now",Dock=DockStyle.Top,Height=36,Enabled=false};
+    readonly ThemeButton rescanButton=new(){Text="Rescan now",Dock=DockStyle.Top,Height=36,Enabled=false};
     readonly Panel rawHeader=new(){Dock=DockStyle.Top,Height=86};
     readonly ToolTip headerHints=new(){AutoPopDelay=15000,InitialDelay=500,ReshowDelay=100};
     readonly StatusStrip footer=new(){Dock=DockStyle.Bottom,SizingGrip=false,ShowItemToolTips=true};
@@ -40,7 +40,7 @@ internal sealed partial class MainForm : Form
     readonly MenuStrip menu=new(){ShowItemToolTips=true};
     public MainForm()
     {
-        Text="ASJR Trading — Momentum Scanner V2";Width=1450;Height=980;MinimumSize=new Size(900,640);
+        Text=$"ASJR Trading — Momentum Scanner V2 | Release {typeof(MainForm).Assembly.GetName().Version!.ToString(3)}";Width=1450;Height=980;MinimumSize=new Size(900,640);
         WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);

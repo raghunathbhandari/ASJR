@@ -84,3 +84,7 @@ Install Windows .NET 8 SDK/Desktop Runtime, locally installed compatible IBKR C#
 - [ ] Update this handover, learning, README and PR with actual results. Do not merge until acceptance checks pass.
 
 For each change: inspect source and Git state, preserve V1 and user runtime data, scope changes to this project, build/test, document observed results separately from assumptions, and avoid force-push or production/VPS changes.
+
+## Release 2.0.1 — 27 December 2026
+
+First numbered V2 test release. The main application title displays the assembly's three-part release version (ASJR Trading — Momentum Scanner V2 | Release 2.0.1); increment the single `Version` property in ASJR.Scanner.csproj for each subsequent release. Enabled and disabled buttons use readable theme-aware colours across all four themes; the disabled state retains non-interactive behavior. Market View moves History Bias and Historical Watch to the first **display** column, preserving ticker cell indexes, chart links, keyboard copy and context actions. No scanner/market calculations or cache behavior changed. Windows visual confirmation remains with the owner; draft PR #9 remains open for paper testing.

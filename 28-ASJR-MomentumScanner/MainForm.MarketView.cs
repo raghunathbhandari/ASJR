@@ -5,7 +5,7 @@ internal sealed partial class MainForm
     MarketViewWorker marketView=null!;
     readonly DataGridView marketIndices=NewGrid(),marketSectors=NewGrid(),marketCalendar=NewGrid(),marketStreak=NewGrid();
     readonly Label marketStreakSummary=new(){Dock=DockStyle.Top,Height=64,TextAlign=ContentAlignment.MiddleLeft};
-    readonly Button marketRefresh=new(){Text="Refresh Market View",AutoSize=true,Height=38};
+    readonly ThemeButton marketRefresh=new(){Text="Refresh Market View",AutoSize=true,Height=38};
     readonly Label marketStatus=new(){AutoSize=true,Padding=new Padding(10,9,0,0)};
     readonly Label marketDate=new(){Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft};
     int marketRevision=-1;
@@ -21,8 +21,12 @@ internal sealed partial class MainForm
             AddCopyMenu(grid,false,true);
         }
         AddColumns(marketCalendar,[("Ticker",70),("Period",90),("Calendar",155),("Up %",75),("Down %",75),("Flat %",68),("Mean %",75),("Samples",70),("History Bias",105)]);
+        // Move display order only. Ticker stays at internal index 0 for
+        // chart double-click, copy ticker and all ticker-based context links.
+        marketCalendar.Columns["History Bias"]!.DisplayIndex=0;
         AddCopyMenu(marketCalendar,false,true);
         AddColumns(marketStreak,[("Ticker",75),("Streak",100),("Strength",80),("Strong Cutoff %",105),("Next Up %",85),("Next Down %",90),("Base Up %",82),("Base Down %",88),("Mean %",75),("Samples",70),("Historical Watch",175)]);
+        marketStreak.Columns["Historical Watch"]!.DisplayIndex=0;
         AddCopyMenu(marketStreak,false,true);
         Panel Section(string title,DataGridView grid)
         {
@@ -50,7 +54,7 @@ internal sealed partial class MainForm
         content.Controls.Add(previous,0,0);content.Controls.Add(marketDetails,0,1);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};
         marketRefresh.Click+=(_,_)=>{marketView.Pump(config,true);PaintMarketView();};
-        var historyFolder=new Button{Text="Open History Folder",AutoSize=true,Height=38};
+        var historyFolder=new ThemeButton{Text="Open History Folder",AutoSize=true,Height=38};
         historyFolder.Click+=(_,_)=>{try{Directory.CreateDirectory(marketView.HistoryDirectory);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(marketView.HistoryDirectory){UseShellExecute=true});}
             catch(Exception ex){log.Write("WARN","Market history folder: "+ex.Message);MessageBox.Show(this,ex.Message,"Market history folder");}};
         bar.Controls.AddRange([marketRefresh,historyFolder,marketStatus]);

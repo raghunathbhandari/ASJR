@@ -29,8 +29,8 @@ internal sealed class LogForm:Form
     {
         this.log=log;Text="ASJR — Connection & Scanner Logs (UK time)";Width=1100;Height=620;StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,Padding=new Padding(8)};
-        var copy=new Button{Text="Copy logs",AutoSize=true};copy.Click+=(_,_)=>{if(output.TextLength>0)Clipboard.SetText(output.Text);};
-        var open=new Button{Text="Open log folder",AutoSize=true};open.Click+=(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(log.DirectoryPath){UseShellExecute=true});
+        var copy=new ThemeButton{Text="Copy logs",AutoSize=true};copy.Click+=(_,_)=>{if(output.TextLength>0)Clipboard.SetText(output.Text);};
+        var open=new ThemeButton{Text="Open log folder",AutoSize=true};open.Click+=(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(log.DirectoryPath){UseShellExecute=true});
         bar.Controls.Add(copy);bar.Controls.Add(open);
         Controls.Add(output);Controls.Add(bar);theme.Apply(this);
         timer.Tick+=(_,_)=>RefreshLog();Shown+=(_,_)=>{RefreshLog();timer.Start();};FormClosed+=(_,_)=>timer.Dispose();

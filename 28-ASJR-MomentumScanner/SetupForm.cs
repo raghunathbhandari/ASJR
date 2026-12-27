@@ -16,7 +16,7 @@ internal sealed class SetupForm : Form
             foreach(var pair in section.Value.Where(p=>section.Key!="General" || p.Key is not ("ResultsPerGroup" or "CandidatesPerGroup"))) grid.Rows.Add(pair.Key,pair.Value);
             grids.Add(section.Key,grid); page.Controls.Add(grid);tabs.TabPages.Add(page);
         }
-        var save=new Button{Text="Save && apply",AutoSize=true}; var cancel=new Button{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
+        var save=new ThemeButton{Text="Save && apply",AutoSize=true}; var cancel=new ThemeButton{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
         var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,FlowDirection=FlowDirection.RightToLeft,Padding=new Padding(8)};
         buttons.Controls.Add(save);buttons.Controls.Add(cancel);Controls.Add(tabs);Controls.Add(buttons);CancelButton=cancel;
         save.Click+=(_,_)=> {

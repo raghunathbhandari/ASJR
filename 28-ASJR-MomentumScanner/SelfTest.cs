@@ -4,6 +4,19 @@ internal static class SelfTest
     static void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException("Self-test failed: "+reason);}
     public static void Run()
     {
+        var version=typeof(MainForm).Assembly.GetName().Version;
+        Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
+        static double Luminance(Color color){
+            static double Linear(byte b){double f=b/255d;return f<=.04045?f/12.92:Math.Pow((f+.055)/1.055,2.4);}
+            return .2126*Linear(color.R)+.7152*Linear(color.G)+.0722*Linear(color.B);
+        }
+        static double Contrast(Color a,Color b){
+            double x=Luminance(a),y=Luminance(b);return (Math.Max(x,y)+.05)/(Math.Min(x,y)+.05);
+        }
+        foreach(string name in ScannerTheme.Names){
+            var palette=ScannerTheme.Get(name);
+            Check(Contrast(palette.Text,palette.Header)>=4.5&&Contrast(palette.DisabledButtonText,palette.Header)>=4.5,name+" button contrast");
+        }
         var c=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));c.Validate();
         var source=Ini.Parse(c.ToString());Check(source.ScanRows("Gainers")==20 && source.ScanRows("MostActive")==20,"INI round trip");
         Check(source.DiscoveryCode("Gainers")=="TOP_PERC_GAIN" && source.DiscoveryCode("MostActive")=="MOST_ACTIVE","discovery codes");
