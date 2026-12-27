@@ -8,9 +8,10 @@ internal sealed record CachedChartSnapshot(DateTimeOffset Cutoff,V2.Candle[] Min
 // Deliberately independent of the green/purple candle palette.
 internal static class ChartReferencePalette
 {
-    internal static readonly Color Prior=Color.FromArgb(255,93,105),Premarket=Color.FromArgb(70,171,255),
-        Opening=Color.FromArgb(255,223,54),Session=Color.FromArgb(255,151,52),
-        Vwap=Color.FromArgb(255,232,126),Signal=Color.FromArgb(248,248,248),Last=Color.FromArgb(202,210,219);
+    // ASJR_OrderFlow_v2/web/chart-core.js: Monk scheme + dark reference palette.
+    internal static readonly Color Prior=Color.FromArgb(219,75,81),Premarket=Color.FromArgb(97,155,241),
+        Opening=Color.FromArgb(232,198,77),Session=Color.FromArgb(253,230,138),
+        Vwap=Color.FromArgb(209,184,121),Signal=Color.FromArgb(242,244,245),Last=Color.FromArgb(200,214,223);
 }
 internal static class CachedChartMath
 {
@@ -211,7 +212,12 @@ internal sealed class CandlePlot : Control
         void Line(string name,double p,Color color,DashStyle dash,float width=1.7f){
             if(p<lo||p>hi)return;float y=Y(p);using var line=new Pen(color,width){DashStyle=dash};g.DrawLine(line,priceRect.Left,y,priceRect.Right,y);drawn.Add((name,p,color));
         }
-        foreach(var r in refs)Line(r.Name,r.Price,r.Color,DashStyle.Dash);
+        foreach(var r in refs){
+            // Same hierarchy as the web chart: major/daily solid, premarket
+            // dashed, opening dotted. Intraday extremes use dash-dot.
+            var style=r.Color==ChartReferencePalette.Prior?DashStyle.Solid:r.Color==ChartReferencePalette.Opening?DashStyle.Dot:r.Color==ChartReferencePalette.Session?DashStyle.DashDot:DashStyle.Dash;
+            Line(r.Name,r.Price,r.Color,style,r.Color==ChartReferencePalette.Prior?2.2f:1.8f);
+        }
         if(signal!=null){
             Line("Signal level",signal.Level,ChartReferencePalette.Signal,DashStyle.DashDot,2f);
             float sx=X(Minute(signal.At));if(sx>=priceRect.Left&&sx<=priceRect.Right){using var p=new Pen(ChartReferencePalette.Signal,1.8f){DashStyle=DashStyle.Dot};g.DrawLine(p,sx,priceRect.Top,sx,volumeRect.Bottom);using var gold=new SolidBrush(ChartReferencePalette.Signal);g.DrawString(signal.Side+" "+CachedChartMath.UKTime(signal.At).ToString("HH:mm")+" UK",Font,gold,sx+3,priceRect.Top+2);}

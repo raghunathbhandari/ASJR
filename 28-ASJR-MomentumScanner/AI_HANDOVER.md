@@ -2,7 +2,7 @@
 
 ## Release 2.0.10 — high-contrast chart reference lines
 
-- User verified the V2.0.9 chart opens and renders; reference lines were too similar to the green/purple candle theme. PDH/PDL bright red; PMH/PML electric blue; ORH/ORL yellow; HOD/LOD orange; estimated VWAP warm yellow solid; confirmed signal white dash-dot; last price light grey dotted. Reference lines are thicker, with bold dark-backed labels and leaders to the actual level, including closely spaced levels near the bottom. Grid and crosshair remain neutral; candle and volume colors unchanged.
+- User verified the V2.0.9 chart opens and renders; reference lines were too similar to the green/purple candle theme. Reuses the actual ASJR_OrderFlow_v2/web/chart-core.js Monk and dark reference palette: PDH/PDL Monk red solid (#DB4B51); PMH/PML web blue dashed (#619BF1); ORH/ORL Monk gold dotted (#E8C64D); HOD/LOD web pale gold dash-dot (#FDE68A); estimated VWAP web warm gold solid (#D1B879); confirmed signal white dash-dot; last price web light grey dotted. Reference lines are thicker, with bold dark-backed labels and leaders to the actual level, including closely spaced levels near the bottom. Grid and crosshair remain neutral; candle and volume colors unchanged.
 - Rendering only: no changes to scanner logic, cache, requests, timeframes, calculations or trading functionality. Deterministic palette contrast and level mapping checks added. Windows build/CI and actual PC appearance to be verified.
 
 ## Release 2.0.9 — local ASJR Candle Viewer
