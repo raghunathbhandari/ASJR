@@ -10,6 +10,14 @@ Calendar-only seasonality uses roughly ten years of Yahoo adjusted daily closes 
 
 Uses the existing Yahoo Python/yfinance setup, no extra IBKR lines or orders. It loads a local market-view-cache.json if available, refreshes once per US calendar date when no valid cached session exists, and offers a separate manual refresh button. Yahoo failures and stale dates are shown explicitly. Stop Auto Scan affects stock scanners, not this independent once-per-day view. Historical data availability and adjustment methodology are provider-dependent. Run `python market_overview.py --self-test` for deterministic offline checks; live Yahoo and Windows visual verification remain separate.
 
+## Historical streak outlook and reusable daily history
+
+Market View adds a separate Streak Outlook tab and a visible current-streak summary. SPY and QQQ use the same roughly ten years of completed daily adjusted returns. The backtest records what happened on the **next** completed session after exactly 1, 2, 3, 4 or 5 consecutive up or down sessions (and a 6+ bucket). It counts intermediate observations too; it does not select only ended streaks. Missing sessions interrupt a run; the current streak has no future outcome and is excluded from historical samples. Every row displays up/down frequency, all-session baseline, mean next-session return and sample count.
+
+Strong = top quartile of historical absolute compounded moves for the same direction and streak length. For 6+, use the last six completed sessions for comparison. A sell-off or rebound watch is shown only if the matching next-session directional frequency exceeds its all-session baseline by at least 5 percentage points and the sample has at least 30 observations. Otherwise display low sample or no clear edge. This is an explicitly chosen descriptive heuristic, not a calibrated forecast, statistical significance test or order instruction. Strong subsets often have smaller samples. Calendar seasonality remains unchanged.
+
+Daily OHLCV is reusable outside the scanner: the first successful fetch writes SPY.csv and QQQ.csv to the shared local MarketHistory/Daily directory under the ASJR MomentumScanner settings folder. Later requests use a ten-day overlap and only fetch the missing recent portion unless a corporate action or adjusted-close restatement requires a full-window refresh. Each row includes Date, Open, High, Low, Close, AdjClose, Volume, Dividends, StockSplits. If a refresh fails the existing CSV is preserved and the error is visible. Open History Folder in Market View opens the directory; ASJR_MARKET_HISTORY_DIR can override the directory for shared or authorized historical data. No vendor data is committed automatically to public Git; the schema and code are version controlled. Check source redistribution rights before committing downloaded prices.
+
 ## V2 qualification rules (research heuristics, not tested trading signals)
 
 | Tab | Broker candidate code | Local qualification |
