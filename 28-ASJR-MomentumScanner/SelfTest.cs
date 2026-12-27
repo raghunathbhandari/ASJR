@@ -50,6 +50,28 @@ internal static class SelfTest
         Check(BoardSort.Parse("Gap:desc,Gap:asc,Vol:desc",keys,new[]{"Gap","News","Vol"}).SequenceEqual(keys),"invalid duplicate resets to default");
         Check(V2.Lists.Length==8&&V2.Lists.Distinct().Count()==8,"V2 scanner names");
         Check(source.Int("V2","RefreshSeconds")==300&&!V2.Upgrade(source),"V2 migration and 5 minute timer");
+        var previousSort=Ini.Parse(source.ToString());
+        previousSort.Sections["V2"].Remove("SortDefaultsVersion");
+        previousSort.Sections["Gainers"]["Sort"]="Gap %:desc,News Sentiment:desc,Today Vol:desc";
+        previousSort.Sections["Losers"]["Sort"]="Gap %:asc,News Sentiment:asc,Today Vol:desc";
+        previousSort.Sections["VolumeBreakout"]["Sort"]="Volume Spike:desc,RVOL:desc,ATR:desc";
+        previousSort.Sections["ORB"]["Sort"]="Strength %:desc,RVOL:desc,Today Vol:desc";
+        previousSort.Sections["VWAP"]["Sort"]="RVOL:desc,News Sentiment:asc,ATR:desc";
+        Check(V2.Upgrade(previousSort)&&!V2.Upgrade(previousSort),"one-time sort default migration");
+        Check(previousSort.Get("Gainers","Sort")=="Gain %:desc,News Sentiment:desc,Today Vol:desc"&&
+              previousSort.Get("Losers","Sort")=="Gain %:asc,News Sentiment:asc,Today Vol:desc","gainer/loser priority uses gain not gap");
+        Check(previousSort.Get("VolumeBreakout","Sort")=="Volume Spike:desc,RVOL:desc,Strength %:desc"&&
+              previousSort.Get("ORB","Sort")=="Strength %:desc,RVOL:desc,Volume Spike:desc","technical defaults migrated");
+        Check(previousSort.Get("VWAP","Sort")=="RVOL:desc,News Sentiment:asc,ATR:desc","custom priorities preserved");
+        string[] layoutFields=["Ticker","News Sentiment","Rev YoY %","Earnings","Gain %","Gap %","Price","Today Vol","RVOL","ATR","Strength %","Level","Volume Spike","Side","Signal UK"];
+        foreach(string k in V2.Lists){
+            var defaults=V2.Defaults(k);
+            var layout=V2.DisplayColumns(k,defaults,layoutFields);
+            Check(layout.Length==layoutFields.Length&&layout.Distinct().Count()==layoutFields.Length&&layout[0]=="Ticker"&&
+                layout.Skip(1).Take(3).SequenceEqual(defaults.Select(x=>x.Column)),k+" unique leading sort columns");
+            if(V2.Advanced(k))Check(layout.Skip(4).Take(4).SequenceEqual(new[]{"Side","Level","Price","Signal UK"}),k+" leading direction and signal fields");
+        }
+        Check(V2.BrowserExecutable("Google Chrome")=="chrome.exe"&&V2.BrowserExecutable("System Default")==null&&V2.BrowserExecutable("Firefox")=="firefox.exe","browser preferences");
         var session=new DateTimeOffset(2026,7,1,13,30,0,TimeSpan.Zero);
         var bars=Enumerable.Range(0,5).Select(i=>new V2.Candle(session.AddMinutes(i),100,101,99,100,1000)).Append(new V2.Candle(session.AddMinutes(5),100,103,100,102,3000)).ToArray();
         Check(V2.Evaluate("ORB",bars,source,session.AddMinutes(6))?.Side=="Long","completed five minute ORB");

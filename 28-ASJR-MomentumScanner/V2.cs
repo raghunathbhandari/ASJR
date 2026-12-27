@@ -8,12 +8,40 @@ internal static class V2
     public static string Name(string k)=>k switch {"Gainers"=>"Top Gainers","Losers"=>"Top Losers","MostActive"=>"Most Active","HODLOD"=>"HOD / LOD","ExtremeReversal"=>"Extreme Reversal","VolumeBreakout"=>"Volume Breakout",_=>k};
     public static bool Advanced(string k)=>k is not ("Gainers" or "Losers" or "MostActive");
     public static SortKey[] Defaults(string k)=>k switch {
+        "Gainers"=>[new("Gain %",true),new("News Sentiment",true),new("Today Vol",true)],
+        "Losers"=>[new("Gain %",false),new("News Sentiment",false),new("Today Vol",true)],
+        "MostActive"=>[new("Today Vol",true),new("RVOL",true),new("ATR",true)],
+        "VolumeBreakout"=>[new("Volume Spike",true),new("RVOL",true),new("Strength %",true)],
+        _=>[new("Strength %",true),new("RVOL",true),new("Volume Spike",true)]
+    };
+    // Previous release defaults, used once to migrate untouched presets.
+    static SortKey[] PreviousDefaults(string k)=>k switch {
         "Gainers"=>[new("Gap %",true),new("News Sentiment",true),new("Today Vol",true)],
         "Losers"=>[new("Gap %",false),new("News Sentiment",false),new("Today Vol",true)],
         "MostActive"=>[new("Today Vol",true),new("RVOL",true),new("ATR",true)],
         "VolumeBreakout"=>[new("Volume Spike",true),new("RVOL",true),new("ATR",true)],
         _=>[new("Strength %",true),new("RVOL",true),new("Today Vol",true)]
     };
+    public static string? BrowserExecutable(string name)=>name.Trim().ToLowerInvariant() switch{
+        "" or "system default" or "default"=>null,
+        "chrome" or "google chrome"=>"chrome.exe",
+        "edge" or "microsoft edge"=>"msedge.exe",
+        "firefox" or "mozilla firefox"=>"firefox.exe",
+        _=>throw new ArgumentException("UI Browser must be System Default, Chrome, Edge or Firefox.")
+    };
+    public static string ColumnLabel(string k,string col)=>col switch{
+        "News Sentiment"=>"News",
+        "Strength %"=>k=="VWAP"?"Crossover Strength %":k=="ExtremeReversal"?"Reversal Strength %":"Breakout Strength %",
+        "Level"=>k=="ORB"?"Opening Range Level":k=="VWAP"?"VWAP Level":k=="ExtremeReversal"?"Extreme Price":"Breakout Level",
+        _=>col
+    };
+    public static string[] DisplayColumns(string k,IEnumerable<SortKey> keys,IEnumerable<string> columns)
+    {
+        var all=columns.ToArray();
+        var front=new[]{"Ticker"}.Concat(keys.Select(x=>x.Column));
+        if(Advanced(k))front=front.Concat(new[]{"Side","Level","Price","Signal UK"});
+        return front.Concat(all).Where(x=>all.Contains(x)).Distinct().ToArray();
+    }
     public static bool Upgrade(Ini c)
     {
         // Add only missing fields. Existing V1 connection, provider and filter settings survive.
@@ -31,7 +59,7 @@ internal static class V2
             foreach(var p in new Dictionary<string,string>{
                 ["MinRVOL"]="0",["MinATR"]="0",["MinMovePercent"]=k is "ExtremeReversal" or "Losers"?"3":"0.1",
                 ["OpeningRangeMinutes"]="5",["VolumeSpikeMultiple"]="2",
-                ["ReversalPullbackPercent"]="0.5",["Sort"]=k=="Gainers"?c.Get("UI","DetailSort",BoardSort.Format(Defaults(k))):BoardSort.Format(Defaults(k))})
+                ["ReversalPullbackPercent"]="0.5",["Sort"]=BoardSort.Format(Defaults(k))})
                 changed=s.TryAdd(p.Key,p.Value)||changed;
         }
         if(!c.Sections.TryGetValue("V2",out var cfg)){
@@ -40,10 +68,25 @@ internal static class V2
         }
         changed=cfg.TryAdd("AutoScan","True")||changed;
         changed=cfg.TryAdd("RefreshSeconds","300")||changed;
+        if(!cfg.TryGetValue("SortDefaultsVersion",out var migration)||migration!="2"){
+            foreach(var k in Lists){
+                var section=c.Sections[k];
+                string previous=BoardSort.Format(PreviousDefaults(k));
+                // Preserve custom saved priorities; change only exact old defaults.
+                if(section.TryGetValue("Sort",out var sort)&&sort==previous)
+                    section["Sort"]=BoardSort.Format(Defaults(k));
+            }
+            cfg["SortDefaultsVersion"]="2";changed=true;
+        }
+        if(!c.Sections.TryGetValue("UI",out var ui)){
+            c.Sections["UI"]=ui=new(StringComparer.OrdinalIgnoreCase);changed=true;
+        }
+        changed=ui.TryAdd("Browser","System Default")||changed;
         return changed;
     }
     public static void Validate(Ini c)
     {
+        _ = BrowserExecutable(c.Get("UI","Browser","System Default"));
         if(c.Int("V2","RefreshSeconds")!=300)throw new ArgumentException("V2 refresh is fixed at 300 seconds.");
         foreach(var k in Lists){
             foreach(var f in new[]{"MinRVOL","MinATR","MinMovePercent","VolumeSpikeMultiple","ReversalPullbackPercent"})

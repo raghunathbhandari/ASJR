@@ -132,7 +132,7 @@ internal sealed partial class MainForm : Form
         }
         return null;
     }
-    static string FindBrowser()
+    static string FindBrowser(string preference)
     {
         var browserPaths=new (string Exe,string Relative)[]{
             ("msedge.exe",@"Microsoft\Edge\Application\msedge.exe"),
@@ -144,7 +144,8 @@ internal sealed partial class MainForm : Form
         };
         string progId=Convert.ToString(Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice","ProgId",""))??"";
-        string preferred=progId.ToLowerInvariant() switch {
+        string? explicitBrowser=V2.BrowserExecutable(preference);
+        string preferred=explicitBrowser??(progId.ToLowerInvariant() switch {
             var p when p.StartsWith("chrome")=>"chrome.exe",
             var p when p.StartsWith("msedge")=>"msedge.exe",
             var p when p.StartsWith("firefox")=>"firefox.exe",
@@ -152,8 +153,8 @@ internal sealed partial class MainForm : Form
             var p when p.StartsWith("vivaldi")=>"vivaldi.exe",
             var p when p.StartsWith("opera")=>"opera.exe",
             _=>""
-        };
-        foreach(var browser in browserPaths.OrderByDescending(b=>b.Exe==preferred)){
+        });
+        foreach(var browser in browserPaths.Where(b=>explicitBrowser==null||b.Exe==explicitBrowser).OrderByDescending(b=>b.Exe==preferred)){
             var registered=RegisteredBrowser(browser.Exe);
             if(registered!=null)return registered;
             foreach(var folder in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.LocalApplicationData}){
@@ -163,13 +164,14 @@ internal sealed partial class MainForm : Form
                 if(File.Exists(path))return path;
             }
         }
+        if(explicitBrowser!=null)throw new InvalidOperationException("Selected browser not found: "+preference+". Choose an installed browser in Setup → UI → Browser.");
         throw new InvalidOperationException("No supported web browser was found. Install Edge, Chrome, Firefox, Brave, Vivaldi or Opera.");
     }
     void OpenWeb(string url,string description)
     {
         try{
             if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||uri.Scheme!=Uri.UriSchemeHttps)throw new ArgumentException("Only HTTPS links can be opened.");
-            var browser=FindBrowser();
+            var browser=FindBrowser(config.Get("UI","Browser","System Default"));
             var start=new System.Diagnostics.ProcessStartInfo(browser){UseShellExecute=false};
             start.ArgumentList.Add(uri.AbsoluteUri);
             System.Diagnostics.Process.Start(start);

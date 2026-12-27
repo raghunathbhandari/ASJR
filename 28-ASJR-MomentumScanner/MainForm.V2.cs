@@ -100,10 +100,12 @@ internal sealed partial class MainForm
         }catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }
     SortKey[] V2Defaults(string k)=>V2.Defaults(k);
+    static bool V2Sortable(string field)=>field!="Ticker"&&Sortable(field);
+    static bool V2Descending(string k,string field)=>V2.Defaults(k).FirstOrDefault(x=>x.Column==field)?.Descending??DefaultDescending(field);
     void LoadV2Sorts()
     {
         foreach(var (k,grid) in v2Grids){
-            v2Sort[k]=BoardSort.Parse(config.Get(k,"Sort"),V2Defaults(k),grid.Columns.Cast<DataGridViewColumn>().Where(c=>Sortable(c.Name)).Select(c=>c.Name));
+            v2Sort[k]=BoardSort.Parse(config.Get(k,"Sort"),V2Defaults(k),grid.Columns.Cast<DataGridViewColumn>().Where(c=>V2Sortable(c.Name)).Select(c=>c.Name));
             V2Headers(k);PaintV2Rows(k);
         }
     }
@@ -111,21 +113,21 @@ internal sealed partial class MainForm
     {
         var grid=v2Grids[k];
         foreach(DataGridViewColumn col in grid.Columns){
-            if(!Sortable(col.Name))continue;
+            if(!V2Sortable(col.Name))continue;
             string field=col.Name;
             var context=new ContextMenuStrip();
-            for(int i=0;i<3;i++){int priority=i;context.Items.Add("Set sort priority "+(i+1),null,(_,_)=>SaveV2Sort(k,BoardSort.Assign(v2Sort[k],new(field,DefaultDescending(field)),priority)));}
+            for(int i=0;i<3;i++){int priority=i;context.Items.Add("Set sort priority "+(i+1),null,(_,_)=>SaveV2Sort(k,BoardSort.Assign(v2Sort[k],new(field,V2Descending(k,field)),priority)));}
             context.Items.Add("Reverse sort direction",null,(_,_)=>{int index=Array.FindIndex(v2Sort[k],x=>x.Column==field);if(index>=0)SaveV2Sort(k,BoardSort.Reverse(v2Sort[k],index));});
             context.Items.Add("Restore defaults",null,(_,_)=>SaveV2Sort(k,V2Defaults(k)));
             col.HeaderCell.ContextMenuStrip=context;
         }
         grid.ColumnHeaderMouseClick+=(_,e)=>{
             if(e.Button!=MouseButtons.Left||e.ColumnIndex<0)return;
-            var name=grid.Columns[e.ColumnIndex].Name;if(!Sortable(name))return;
+            var name=grid.Columns[e.ColumnIndex].Name;if(!V2Sortable(name))return;
             var keys=v2Sort[k];int index=Array.FindIndex(keys,s=>s.Column==name);
             SaveV2Sort(k,(ModifierKeys&Keys.Shift)==Keys.Shift
-                ?index>=0?BoardSort.Reverse(keys,index):BoardSort.Assign(keys,new(name,DefaultDescending(name)),2)
-                :index==0?BoardSort.Reverse(keys,0):BoardSort.Promote(keys,new(name,DefaultDescending(name))));
+                ?index>=0?BoardSort.Reverse(keys,index):BoardSort.Assign(keys,new(name,V2Descending(k,name)),2)
+                :index==0?BoardSort.Reverse(keys,0):BoardSort.Promote(keys,new(name,V2Descending(k,name))));
         };
     }
     void SaveV2Sort(string k,SortKey[] keys)
@@ -137,14 +139,13 @@ internal sealed partial class MainForm
     void V2Headers(string k)
     {
         var grid=v2Grids[k];var keys=v2Sort[k];
-        grid.Columns["Ticker"]!.DisplayIndex=0;
-        int next=1;
-        foreach(var key in keys.Where(x=>x.Column!="Ticker"))grid.Columns[key.Column]!.DisplayIndex=next++;
+        var order=V2.DisplayColumns(k,keys,grid.Columns.Cast<DataGridViewColumn>().Select(c=>c.Name));
+        for(int index=0;index<order.Length;index++)grid.Columns[order[index]]!.DisplayIndex=index;
         grid.ColumnHeadersHeight=Math.Max(54,grid.Font.Height*2+12);
         grid.ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.True;
         foreach(DataGridViewColumn column in grid.Columns){
             int index=Array.FindIndex(keys,x=>x.Column==column.Name);
-            column.HeaderText=(index<0?"":(index+1)+(keys[index].Descending?"↓ ":"↑ "))+(column.Name=="News Sentiment"?"News":column.Name);
+            column.HeaderText=(index<0?"":(index+1)+(keys[index].Descending?"↓ ":"↑ "))+V2.ColumnLabel(k,column.Name);
             if(column.HeaderCell.ContextMenuStrip!=null)theme.Apply(column.HeaderCell.ContextMenuStrip);
         }
     }
