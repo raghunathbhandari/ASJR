@@ -26,6 +26,10 @@ internal static class SelfTest
         source.Sections["Gainers"]["MinMarketCap"]="1000000000";Check(source.ScannerTags("Gainers").Any(t=>t.Key=="usdMarketCapAbove"&&t.Value=="1000000000"),"optional cap tag");
         Check(source.Int("General","HistoryBatchSize")==5&&source.Int("General","MaxInitialHistoryInFlight")==10,"bulk defaults");
         source.Sections["General"].Remove("HistoryBatchSize");Check(source.UpgradeBulk()&&!source.UpgradeBulk(),"bulk migration");
+        Check(source.Int("General","RequestIntervalMs")==1000,"new pacing default");
+        var oldPacing=Ini.Parse(source.ToString());oldPacing.Sections["General"].Remove("HistoryPacingVersion");oldPacing.Sections["General"]["RequestIntervalMs"]="1500";
+        Check(oldPacing.UpgradeBulk()&&oldPacing.Int("General","RequestIntervalMs")==1000,"migrate previous default pacing");
+        oldPacing.Sections["General"]["RequestIntervalMs"]="2500";Check(!oldPacing.UpgradeBulk()&&oldPacing.Int("General","RequestIntervalMs")==2500,"keep custom pacing");
         Check(!source.UpgradeMomentumPreset(),"preset not reapplied");
         var old=Ini.Parse("[General]\nResultsPerGroup=10\n[GroupA]\nInstrument=STK\nLocationCode=STK.US.MAJOR");
         Check(old.UpgradeDiscovery() && old.Int("Discovery","ResultsPerScan")==10 && !old.UpgradeDiscovery(),"legacy migration");

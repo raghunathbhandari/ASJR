@@ -69,6 +69,11 @@ internal sealed class Ini
         if(!Sections.TryGetValue("General",out var general))return false;
         bool changed=general.TryAdd("HistoryBatchSize","5");
         changed=general.TryAdd("MaxInitialHistoryInFlight","10")||changed;
+        // One-time migration of the previous shipped 1500ms default only.
+        if(general.TryAdd("HistoryPacingVersion","207")){
+            if(general.GetValueOrDefault("RequestIntervalMs")=="1500")general["RequestIntervalMs"]="1000";
+            changed=true;
+        }
         return changed;
     }
     static readonly HashSet<string> ManagedFilterTags=new(new[]{"priceAbove","priceBelow","volumeAbove","avgVolumeAbove","changePercAbove","usdMarketCapAbove"},StringComparer.OrdinalIgnoreCase);
