@@ -27,6 +27,11 @@ internal sealed class ScannerManager : IDisposable
     sealed record Analysis(Dictionary<int,double?> Atr,Dictionary<(string,int),V2.Signal?> Signals);
     Task<Analysis>? analysisTask;
     Analysis? analysis;
+    readonly HashSet<int> analyzed=new();
+    int[] analyzing=[];
+    readonly HashSet<string> currentRaw=new();
+    public bool HasCurrentRaw(string list)=>currentRaw.Contains(list);
+    public bool IsAnalyzed(string symbol)=>stocks.Values.FirstOrDefault(s=>s.Symbol==symbol) is { } stock && analyzed.Contains(stock.ConId);
     public bool AutoScan{get;private set;}
     public void SetAutoScan(bool enabled)
     {
@@ -68,10 +73,10 @@ internal sealed class ScannerManager : IDisposable
         var stock=stocks.Values.FirstOrDefault(s=>s.Symbol==symbol);
         return stock==null?null:analysis?.Signals.GetValueOrDefault((list,stock.ConId));
     }
-    void StartAnalysis(DateTimeOffset now)
+    void StartAnalysis(DateTimeOffset now,int[] ids)
     {
         var settings=Ini.Parse(config.ToString());
-        var ids=CycleMembers();
+        analyzing=ids;
         var minute=ids.ToDictionary(id=>id,id=>candles.Get(id,false).Values.ToArray());
         var daily=ids.ToDictionary(id=>id,id=>candles.Get(id,true).Values.ToArray());
         var targets=cycleLists.Where(V2.Advanced).Where(results.ContainsKey).ToDictionary(k=>k,k=>results[k].Select(x=>x.ConId).Where(minute.ContainsKey).Distinct().ToArray());
@@ -82,8 +87,27 @@ internal sealed class ScannerManager : IDisposable
             return new Analysis(atr,signals);
         });
     }
+    void PumpAnalysis(DateTimeOffset now)
+    {
+        if(scans.Count!=0)return;
+        if(analysisTask!=null){
+            if(!analysisTask.IsCompleted)return;
+            if(analysisTask.IsCompletedSuccessfully){
+                analysis??=new(new(),new());
+                foreach(var pair in analysisTask.Result.Atr)analysis.Atr[pair.Key]=pair.Value;
+                foreach(var pair in analysisTask.Result.Signals)analysis.Signals[pair.Key]=pair.Value;
+            }else log.Write("WARN","V2 analysis failed: "+analysisTask.Exception?.GetBaseException().Message);
+            foreach(int id in analyzing)analyzed.Add(id);
+            analyzing=[];analysisTask=null;Revision++;
+        }
+        var ready=CycleMembers().Where(id=>!analyzed.Contains(id) &&
+            (stocks[id].HistoryReady||historyErrors.ContainsKey(id)) &&
+            !snapshots.Values.Any(s=>s.Stock.ConId==id) &&
+            !SnapshotNeeded(id,false,now)&&!SnapshotNeeded(id,true,now)).ToArray();
+        if(ready.Length>0)StartAnalysis(now,ready);
+    }
     int[] CycleMembers()=>cycleLists.Where(results.ContainsKey).SelectMany(k=>results[k]).Select(x=>x.ConId).Distinct().Where(stocks.ContainsKey).ToArray();
-    bool SnapshotNeeded(int id,bool daily,DateTimeOffset now)=>!attempted.Contains((id,daily))&&candles.Needs(id,daily,now);
+    bool SnapshotNeeded(int id,bool daily,DateTimeOffset now)=>!analyzed.Contains(id)&&!analyzing.Contains(id)&&!attempted.Contains((id,daily))&&candles.Needs(id,daily,now);
     void PumpSnapshots(DateTimeOffset now)
     {
         if(scans.Count!=0||now<nextRequest)return;
@@ -131,7 +155,7 @@ internal sealed class ScannerManager : IDisposable
     {
         if(!ApiConnected || Cycling)return false;
         if(only!=null&&!V2.Lists.Contains(only))return false;
-        cycleLists=only==null?V2.Lists:[only];analysisTask=null;analysis=null;attempted.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
+        cycleLists=only==null?V2.Lists:[only];analysisTask=null;analysis=null;analyzed.Clear();analyzing=[];currentRaw.Clear();attempted.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
         Archive("ScanStarted",new{CycleId,StartedAt=cycleStart,MarketDataType=config.Int("Connection","MarketDataType",1),
             Settings=config.Sections.Where(s=>V2.Lists.Contains(s.Key)||s.Key is "V2" or "Discovery" or "Momentum" or "Volume").ToDictionary(s=>s.Key,s=>s.Value)});
         foreach(var stock in stocks.Values.Where(x=>historyErrors.ContainsKey(x.ConId)).ToArray()){
@@ -160,6 +184,7 @@ internal sealed class ScannerManager : IDisposable
         var raw=pending.GetValueOrDefault(id)??new();pending.Remove(id);
         ExpectCancel(id);try{ib.CancelScan(id);}catch(Exception ex){log.Write("WARN","Cancel scanner: "+ex.GetBaseException().Message);}
         foreach(string list in aliases){
+        currentRaw.Add(list);
         results[list]=accept?raw.OrderBy(x=>x.Rank).GroupBy(x=>x.ConId).Select(x=>x.First()).ToList():new();
         scanStatus[list]=failure??$"Complete: {results[list].Count} returned";
         log.Write(failure==null?"INFO":"WARN",$"{list} • {scanStatus[list]}");
@@ -201,11 +226,8 @@ internal sealed class ScannerManager : IDisposable
             foreach(var pair in historyStarted.ToArray()){
                 if(now-pair.Value>TimeSpan.FromSeconds(config.Int("Discovery","HistoryTimeoutSeconds",60)) && historyIds.TryGetValue(pair.Key,out var stock) && !stock.HistoryReady)FailHistory(stock,"History request timed out");
             }
-            if(Cycling && scans.Count==0 && CycleMembers().All(id=>stocks[id].HistoryReady||historyErrors.ContainsKey(id)) && snapshots.Count==0 && CycleMembers().All(id=>!SnapshotNeeded(id,false,now)&&!SnapshotNeeded(id,true,now))){
-                if(analysisTask==null){StartAnalysis(now);return;}
-                if(!analysisTask.IsCompleted)return;
-                if(analysisTask.IsCompletedSuccessfully)analysis=analysisTask.Result;
-                else{log.Write("WARN","V2 analysis failed: "+analysisTask.Exception?.GetBaseException().Message);analysis=null;}
+            if(Cycling)PumpAnalysis(now);
+            if(Cycling && scans.Count==0 && CycleMembers().All(id=>analyzed.Contains(id)) && snapshots.Count==0 && analysisTask==null){
                 Cycling=false;if(AutoScan && (!nextCycle.HasValue||nextCycle.Value<=now))nextCycle=now.AddSeconds(300);
                 lastCycleDuration=now-cycleStart;CompletedCycleId=CycleId;CompletedCycleAt=now;
                 Status=$"Discovery cycle complete in {lastCycleDuration.Value.TotalSeconds:0.0}s";log.Write("INFO",Status);Revision++;
