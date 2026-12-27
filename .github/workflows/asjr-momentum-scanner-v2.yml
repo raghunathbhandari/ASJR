@@ -30,3 +30,6 @@ jobs:
         run: |
           $p = Start-Process -FilePath (Join-Path $PWD 'bin/Release/net8.0-windows/ASJR.Scanner.exe') -ArgumentList '--self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
+
+      - name: Run offline market calendar checks
+        run: python market_overview.py --self-test
