@@ -2,6 +2,14 @@
 
 This branch adds a new native Windows V2 workspace to the existing .NET 8 scanner. Use **View → V1 discovery / momentum boards** to access the original workflow. Start/Stop Auto Scan applies to the shared scanner, and each V2 tab has its own refresh and settings. Startup requests all eight lists once after a successful IBKR handshake. Automatic whole-scanner refresh targets 300 seconds from scan start; if a cycle exceeds that interval it waits another interval rather than overlapping. Manual refresh refreshes only the selected list and its selected candidates; it does not reset the global timer. Stop cancels outstanding scans/history where possible, releases scanner quote/history subscriptions, disables new automatic requests, and keeps the V2 last completed results displayed. The client is read-only by design; no order API is added.
 
+## Market View (first tab)
+
+The first tab is a read-only market overview, separate from the eight IBKR scanner tabs. It fetches the prior completed US trading session (strictly before today's US Eastern date, so weekends/holidays use the previous available SPY session). Index proxies: SPY, QQQ, DIA, IWM. Sector performance ranks all 11 SPDR sector ETFs, with SMH and IGV listed separately as industry ETFs. Unadjusted daily close-to-close changes use the same SPY session dates for every instrument; missing dates display N/A rather than stale returns.
+
+Calendar-only seasonality uses roughly ten years of Yahoo adjusted daily closes for SPY and QQQ: month-of-year returns from adjacent completed calendar months, week-of-month returns from adjacent completed Monday-based weeks (bucket belongs to Monday's month), and close-to-close weekday returns from previous sessions. The display includes positive, negative and flat frequencies, mean return and sample count. Current incomplete dates/weeks/months are excluded. The observed majority is labelled More up/More down/Mixed, not an expert recommendation or forecast. Week 5 may have fewer samples; weekend days have no weekday observations. The user requested historical calendar data only, not a composite expert bias.
+
+Uses the existing Yahoo Python/yfinance setup, no extra IBKR lines or orders. It loads a local market-view-cache.json if available, refreshes once per US calendar date when no valid cached session exists, and offers a separate manual refresh button. Yahoo failures and stale dates are shown explicitly. Stop Auto Scan affects stock scanners, not this independent once-per-day view. Historical data availability and adjustment methodology are provider-dependent. Run `python market_overview.py --self-test` for deterministic offline checks; live Yahoo and Windows visual verification remain separate.
+
 ## V2 qualification rules (research heuristics, not tested trading signals)
 
 | Tab | Broker candidate code | Local qualification |
