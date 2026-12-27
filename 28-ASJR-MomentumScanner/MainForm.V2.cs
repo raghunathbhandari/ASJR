@@ -34,6 +34,7 @@ internal sealed partial class MainForm
             e.Graphics.FillRectangle(fill,e.Bounds);
             TextRenderer.DrawText(e.Graphics,name,Font,e.Bounds,e.Index==v2Tabs.SelectedIndex?theme.Accent:theme.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         };
+        v2Tabs.TabPages.Add(BuildMarketPage());
         foreach(string key in V2.Lists){
             string k=key;
             var page=new TabPage(V2.Name(k)){Padding=new Padding(12)};
