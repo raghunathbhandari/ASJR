@@ -8,7 +8,7 @@ internal sealed class ScannerManager : IDisposable
     public bool ApiConnected=>ConnectionState=="CONNECTED";
     public bool PortReachable{get;private set;}
     bool terminated;
-    readonly Dictionary<int,string> scans=new();
+    readonly Dictionary<int,string[]> scans=new();
     readonly Dictionary<int,List<(int Rank,int ConId,object Contract,string Symbol)>> pending=new();
     readonly Dictionary<string,List<(int Rank,int ConId,object Contract,string Symbol)>> results=new();
     readonly Dictionary<string,string> scanStatus=new();
@@ -24,6 +24,9 @@ internal sealed class ScannerManager : IDisposable
     readonly V2History candles;
     readonly Dictionary<int,(Stock Stock,bool Daily,List<V2.Candle> Bars,DateTimeOffset Started)> snapshots=new();
     readonly HashSet<(int,bool)> attempted=new();
+    sealed record Analysis(Dictionary<int,double?> Atr,Dictionary<(string,int),V2.Signal?> Signals);
+    Task<Analysis>? analysisTask;
+    Analysis? analysis;
     public bool AutoScan{get;private set;}
     public void SetAutoScan(bool enabled)
     {
@@ -58,12 +61,26 @@ internal sealed class ScannerManager : IDisposable
     public double? Atr(string symbol)
     {
         var stock=stocks.Values.FirstOrDefault(s=>s.Symbol==symbol);
-        return stock==null?null:V2.Atr(candles.Get(stock.ConId,true).Values);
+        return stock==null?null:analysis?.Atr.GetValueOrDefault(stock.ConId);
     }
     public V2.Signal? Signal(string list,string symbol,DateTimeOffset now)
     {
         var stock=stocks.Values.FirstOrDefault(s=>s.Symbol==symbol);
-        return stock==null?null:V2.Evaluate(list,candles.Get(stock.ConId,false).Values,config,now);
+        return stock==null?null:analysis?.Signals.GetValueOrDefault((list,stock.ConId));
+    }
+    void StartAnalysis(DateTimeOffset now)
+    {
+        var settings=Ini.Parse(config.ToString());
+        var ids=CycleMembers();
+        var minute=ids.ToDictionary(id=>id,id=>candles.Get(id,false).Values.ToArray());
+        var daily=ids.ToDictionary(id=>id,id=>candles.Get(id,true).Values.ToArray());
+        var targets=cycleLists.Where(V2.Advanced).Where(results.ContainsKey).ToDictionary(k=>k,k=>results[k].Select(x=>x.ConId).Where(minute.ContainsKey).Distinct().ToArray());
+        analysisTask=Task.Run(()=>{
+            var atr=daily.ToDictionary(x=>x.Key,x=>V2.Atr(x.Value));
+            var signals=new Dictionary<(string,int),V2.Signal?>();
+            foreach(var pair in targets)foreach(int id in pair.Value)signals[(pair.Key,id)]=V2.EvaluateLatest(pair.Key,minute[id],settings,now);
+            return new Analysis(atr,signals);
+        });
     }
     int[] CycleMembers()=>cycleLists.Where(results.ContainsKey).SelectMany(k=>results[k]).Select(x=>x.ConId).Distinct().Where(stocks.ContainsKey).ToArray();
     bool SnapshotNeeded(int id,bool daily,DateTimeOffset now)=>!attempted.Contains((id,daily))&&candles.Needs(id,daily,now);
@@ -114,15 +131,24 @@ internal sealed class ScannerManager : IDisposable
     {
         if(!ApiConnected || Cycling)return false;
         if(only!=null&&!V2.Lists.Contains(only))return false;
-        cycleLists=only==null?V2.Lists:[only];attempted.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
+        cycleLists=only==null?V2.Lists:[only];analysisTask=null;analysis=null;attempted.Clear();Cycling=true;CycleId=Guid.NewGuid();cycleStart=DateTimeOffset.UtcNow;if(only==null)nextCycle=cycleStart.AddSeconds(300);LastError="";
         Archive("ScanStarted",new{CycleId,StartedAt=cycleStart,MarketDataType=config.Int("Connection","MarketDataType",1),
             Settings=config.Sections.Where(s=>V2.Lists.Contains(s.Key)||s.Key is "V2" or "Discovery" or "Momentum" or "Volume").ToDictionary(s=>s.Key,s=>s.Value)});
         foreach(var stock in stocks.Values.Where(x=>historyErrors.ContainsKey(x.ConId)).ToArray()){
             historyIds.Remove(stock.HistoryId);historyStarted.Remove(stock.HistoryId);stock.HistoryId=0;stock.HistoryReady=false;
         }
         historyErrors.Clear();
-        foreach(var list in cycleLists){
-            int id=Id();scans[id]=list;pending[id]=new();scanStatus[list]=(results.ContainsKey(list)?"Refreshing (previous list)":"Requesting")+" "+config.DiscoveryCode(list);
+        // Only identical broker-side queries are shared. Each tab still owns
+        // its independent local settings, results and qualification rules.
+        string Fingerprint(string k)=>System.Text.Json.JsonSerializer.Serialize(new{
+            Code=config.DiscoveryCode(k),Instrument=config.Get(k,"Instrument"),Location=config.Get(k,"LocationCode"),Rows=config.ScanRows(k),
+            Min=config.Num(k,"MinPrice"),Max=config.Num(k,"MaxPrice"),Volume=config.Num(k,"MinTodayVolume"),
+            Tags=config.ScannerTags(k).OrderBy(p=>p.Key).ThenBy(p=>p.Value).ToArray()});
+        foreach(var group in cycleLists.GroupBy(Fingerprint)){
+            string[] aliases=group.ToArray();string list=aliases[0];
+            int id=Id();scans[id]=aliases;pending[id]=new();
+            foreach(string alias in aliases)scanStatus[alias]=(results.ContainsKey(alias)?"Refreshing (previous list)":"Requesting")+" "+config.DiscoveryCode(alias);
+            if(aliases.Length>1)log.Write("INFO","Shared broker scan: "+string.Join(", ",aliases));
             try{ib.Scan(id,list,config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id}) | rows {config.ScanRows(list)} | min price {config.Get(list,"MinPrice")} | max price {config.Get(list,"MaxPrice")} | today vol {config.Get(list,"MinTodayVolume")} | {string.Join(", ",config.ScannerTags(list).Select(t=>t.Key+"="+t.Value))}");}
             catch(Exception ex){CompleteScan(id,"Failed: "+ex.GetBaseException().Message,false);}
         }
@@ -130,14 +156,16 @@ internal sealed class ScannerManager : IDisposable
     }
     void CompleteScan(int id,string? failure=null,bool accept=true)
     {
-        if(!scans.Remove(id,out var list))return;
+        if(!scans.Remove(id,out var aliases))return;
         var raw=pending.GetValueOrDefault(id)??new();pending.Remove(id);
         ExpectCancel(id);try{ib.CancelScan(id);}catch(Exception ex){log.Write("WARN","Cancel scanner: "+ex.GetBaseException().Message);}
+        foreach(string list in aliases){
         results[list]=accept?raw.OrderBy(x=>x.Rank).GroupBy(x=>x.ConId).Select(x=>x.First()).ToList():new();
         scanStatus[list]=failure??$"Complete: {results[list].Count} returned";
         log.Write(failure==null?"INFO":"WARN",$"{list} • {scanStatus[list]}");
         Archive("RawScannerResult",new{CycleId,List=list,ScanCode=config.DiscoveryCode(list),RequestId=id,Status=scanStatus[list],
             Candidates=results[list].Select((x,i)=>new{Rank=i+1,BrokerRank=x.Rank,x.ConId,x.Symbol}).ToArray()});
+        }
         Reconcile();Revision++;
     }
     public void Pump()
@@ -147,6 +175,7 @@ internal sealed class ScannerManager : IDisposable
             long pumpStart=System.Diagnostics.Stopwatch.GetTimestamp();
             for(int i=0;i<15000 && System.Diagnostics.Stopwatch.GetElapsedTime(pumpStart)<TimeSpan.FromMilliseconds(40) && ib.TryRead(out var evt);i++) Handle(evt.Name,evt.Args);
             var now=DateTimeOffset.UtcNow;
+            while(candles.TryError(out var cacheError))log.Write("WARN",cacheError??"Candle cache write failed");
             if((ConnectionState is "CONNECTING" or "PORT OPEN" or "HANDSHAKE") && now-connectStarted>TimeSpan.FromSeconds(20)){Fail("FAILED","IBKR API handshake timed out; check Gateway API settings and client ID.");return;}
             if(!ApiConnected || !ib.Ready)return;
             if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
@@ -173,6 +202,10 @@ internal sealed class ScannerManager : IDisposable
                 if(now-pair.Value>TimeSpan.FromSeconds(config.Int("Discovery","HistoryTimeoutSeconds",60)) && historyIds.TryGetValue(pair.Key,out var stock) && !stock.HistoryReady)FailHistory(stock,"History request timed out");
             }
             if(Cycling && scans.Count==0 && CycleMembers().All(id=>stocks[id].HistoryReady||historyErrors.ContainsKey(id)) && snapshots.Count==0 && CycleMembers().All(id=>!SnapshotNeeded(id,false,now)&&!SnapshotNeeded(id,true,now))){
+                if(analysisTask==null){StartAnalysis(now);return;}
+                if(!analysisTask.IsCompleted)return;
+                if(analysisTask.IsCompletedSuccessfully)analysis=analysisTask.Result;
+                else{log.Write("WARN","V2 analysis failed: "+analysisTask.Exception?.GetBaseException().Message);analysis=null;}
                 Cycling=false;if(AutoScan && (!nextCycle.HasValue||nextCycle.Value<=now))nextCycle=now.AddSeconds(300);
                 lastCycleDuration=now-cycleStart;CompletedCycleId=CycleId;CompletedCycleAt=now;
                 Status=$"Discovery cycle complete in {lastCycleDuration.Value.TotalSeconds:0.0}s";log.Write("INFO",Status);Revision++;
@@ -342,5 +375,5 @@ internal sealed class ScannerManager : IDisposable
         }
         foreach(var id in chosen)if(!stocks.ContainsKey(id)){var p=selected[id];stocks[id]=new(){ConId=id,Symbol=p.Symbol,Contract=p.Contract};}
     }
-    public void Dispose(){log.Write("INFO","Closing IBKR connection.");ib.Dispose();}
+    public void Dispose(){log.Write("INFO","Closing IBKR connection.");ib.Dispose();candles.Dispose();}
 }
