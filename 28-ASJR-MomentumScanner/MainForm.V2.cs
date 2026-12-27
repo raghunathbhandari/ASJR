@@ -16,7 +16,7 @@ internal sealed partial class MainForm
     int v2YahooRevision=-1;
     sealed record V2Item(BoardItem Item,double? Atr,V2.Signal? Signal);
     static IComparable? V2Value(V2Item x,string col)=>col switch {
-        "ATR"=>x.Atr,"Strength %"=>x.Signal?.Strength,"Level"=>x.Signal?.Level,"Side"=>x.Signal?.Side,"Volume Spike"=>x.Signal?.VolumeSpike,
+        "ATR"=>x.Atr,"Strength %"=>x.Signal?.Strength,"Level"=>x.Signal?.Level,"Side"=>x.Signal?.Side,"Volume Spike"=>x.Signal?.VolumeSpike,"Signal UK"=>x.Signal?.At.UtcDateTime,
         _=>BoardValue(x.Item,col)
     };
     void BuildV2(Control legacy)
@@ -39,7 +39,7 @@ internal sealed partial class MainForm
             grid.RowTemplate.Height=38;
             typeof(DataGridView).GetProperty("DoubleBuffered",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)?.SetValue(grid,true);
             AddColumns(grid,[("Ticker",82),("News Sentiment",112),("Rev YoY %",90),("Earnings",155),("Gain %",84),("Price",85),("Gap %",82),("Today Vol",90),("Avg Vol",90),("RVOL",72),("ATR",72),("5m %",76),("15m %",76),("30m %",76),("Data / Progress",155)]);
-            if(V2.Advanced(k))AddColumns(grid,[("Side",80),("Strength %",100),("Level",85),("Volume Spike",100)]);
+            if(V2.Advanced(k))AddColumns(grid,[("Side",80),("Strength %",100),("Level",85),("Volume Spike",100),("Signal UK",100)]);
             // Keep Ticker/News/Financial/Earnings internal indices identical to V1;
             // only display order changes when sorting.
             grid.CellDoubleClick+=(_,e)=>OpenDataLink(grid,e);AddCopyMenu(grid,false);
@@ -203,7 +203,7 @@ internal sealed partial class MainForm
                 var r=item.Item.Detail.Data;var y=item.Item.Yahoo;var sig=item.Signal;
                 int index=grid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),Number(item.Atr,"0.00"),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),item.Item.Detail.Progress);
                 var row=grid.Rows[index];row.Height=grid.RowTemplate.Height;StyleYahoo(row,y);
-                if(grid.Columns.Contains("Side")){row.Cells["Side"].Value=sig?.Side;row.Cells["Strength %"].Value=Number(sig?.Strength,"0.00");row.Cells["Level"].Value=Number(sig?.Level,"0.00");row.Cells["Volume Spike"].Value=Number(sig?.VolumeSpike,"0.00");row.Cells["Side"].Style.ForeColor=sig?.Side=="Long"?theme.Positive:theme.Negative;}
+                if(grid.Columns.Contains("Side")){row.Cells["Side"].Value=sig?.Side;row.Cells["Strength %"].Value=Number(sig?.Strength,"0.00");row.Cells["Level"].Value=Number(sig?.Level,"0.00");row.Cells["Volume Spike"].Value=Number(sig?.VolumeSpike,"0.00");row.Cells["Signal UK"].Value=sig==null?"N/A":TimeZoneInfo.ConvertTime(sig.At,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm");row.Cells["Side"].Style.ForeColor=sig?.Side=="Long"?theme.Positive:theme.Negative;}
                 foreach(string col in new[]{"Gain %","Gap %","5m %","15m %","30m %"})if(double.TryParse(Convert.ToString(row.Cells[col].Value),NumberStyles.Float,CultureInfo.InvariantCulture,out var d))row.Cells[col].Style.ForeColor=d>0?theme.Positive:d<0?theme.Negative:theme.Text;
                 if(r.Symbol==selected)grid.CurrentCell=row.Cells[0];
             }
