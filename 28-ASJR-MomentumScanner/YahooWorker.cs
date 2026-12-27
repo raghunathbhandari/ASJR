@@ -25,6 +25,7 @@ internal sealed class YahooWorker : IDisposable
     Task? running;
     int revision;
     volatile bool lastFailed;
+    public bool Busy=>running is {IsCompleted:false};
     public int Revision=>Volatile.Read(ref revision);
     public string Status {get;private set;}="Yahoo waiting";
     string CachePath=>Path.Combine(home,"yahoo-enrichment-cache.json");

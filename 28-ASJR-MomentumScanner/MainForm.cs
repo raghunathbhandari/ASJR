@@ -14,6 +14,7 @@ internal sealed partial class MainForm : Form
     readonly YahooWorker yahoo;
     readonly ScanHistory scanHistory;
     Guid lastArchivedCycle;
+    Guid lastYahooCompletedCycle;
     DateTimeOffset nextArchiveRetry=DateTimeOffset.MinValue;
     string[] lastWatchlist=[];
     string[] yahooSymbols=[];
@@ -104,8 +105,17 @@ internal sealed partial class MainForm : Form
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
         BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            PumpMarketView();scanner?.Pump();if(!Backdate.Enabled(config)&&((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true))yahoo.Pump(config,yahooSymbols);
+            PumpMarketView();scanner?.Pump();
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
+            // Enrichment always uses real current time, never the candle cutoff.
+            // Queue once after every manual scan too (including fast cache hits).
+            var completed=scanner?.CompletedCycleId??Guid.Empty;
+            bool finalYahoo=completed!=Guid.Empty&&completed!=lastYahooCompletedCycle;
+            bool idleYahoo=!yahoo.Busy;
+            if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true||finalYahoo||yahoo.Busy){
+                yahoo.Pump(config,yahooSymbols);
+                if(finalYahoo&&idleYahoo)lastYahooCompletedCycle=completed;
+            }
             RefreshStatus();RefreshV2Status();
         };
         Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
@@ -399,7 +409,6 @@ internal sealed partial class MainForm : Form
     static readonly string Signed="+0.00;-0.00;0.00";
     void ShowNews(DataGridView grid,int index)
     {
-        if(Backdate.Enabled(config)){MessageBox.Show(this,"Historical scored headlines are unavailable. Web links open current provider pages.");return;}
         var ticker=Convert.ToString(grid.Rows[index].Cells[0].Value)??"";
         var result=yahoo.Find(ticker);
         using var form=new Form{Text=ticker+" — Yahoo Finance news",Width=850,Height=550,StartPosition=FormStartPosition.CenterParent};
@@ -429,7 +438,6 @@ internal sealed partial class MainForm : Form
     }
     DisplayEnrichment Display(string symbol,DateTimeOffset now)
     {
-        if(Backdate.Enabled(config))return new("N/A","N/A","N/A",null,null,null,"Historical news unavailable","Historical fundamentals unavailable","Historical earnings unavailable",null,null,null,null);
         var y=yahoo.Find(symbol);var e=enrichment.Find(symbol);
         bool freshNews=y?.Sentiment.HasValue==true && Enrichment.Fresh(y.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24))) && y.Label is "+" or "-" or "N";
         var legacy=e?.NewsScore is >=0 and <=10 && !string.IsNullOrWhiteSpace(e.NewsSource) && Enrichment.Fresh(e.NewsAt,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)))?e.NewsScore:null;
@@ -495,7 +503,7 @@ internal sealed partial class MainForm : Form
         renderedRevision=scanner?.Revision??-1;renderedYahooRevision=yahoo.Revision;
         var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
         var union=V2.Lists.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if(!Backdate.Enabled(config)&&union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
+        if(union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
             lastWatchlist=union;try{File.WriteAllLines(WatchlistPath,lastWatchlist);log.Write("INFO",$"Saved {lastWatchlist.Length} discovered tickers for offline Yahoo enrichment.");}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         }
         var manual=config.Get("Enrichment","FallbackTickers").Split(new[]{',',' ',';'},StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);

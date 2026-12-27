@@ -182,7 +182,7 @@ internal sealed partial class MainForm
             };
             string summary=$"{V2.Name(k)}  |  Price ${config.Get(k,"MinPrice")} – {max}  |  {strategy}  |  Candidates {config.ScanRows(k)}\n"+
                 $"Average volume {Vol(config.Num(k,"MinAverageVolume"))}  |  Today volume {Vol(config.Num(k,"MinTodayVolume"))}  |  RVOL ≥ {config.Get(k,"MinRVOL")}x  |  ATR ≥ ${config.Get(k,"MinATR")}\n"+
-                $"{config.DiscoveryCode(k)}  |  1m / 5m / daily  |  5 sessions + 30 daily  |  {(historical?"Backdate "+Backdate.Day(config):"Auto 5m")}";
+                $"{config.DiscoveryCode(k)}  |  1m / 5m / daily  |  5 sessions + 30 daily  |  {(historical?"Backdate "+Backdate.Day(config)+" | Yahoo: latest available":"Auto 5m")}";
             if(h.Text!=summary)h.Text=summary;
             v2Refresh[k].Enabled=scanner?.ApiConnected==true&&!scanner.Cycling;
             string info=scanner?.Cycling==true&&scanner.CycleLists.Contains(k)?scanner.ScanProgress(k)+" • "+scanner.CycleProgress:v2ScanInfo[k];
@@ -275,7 +275,7 @@ internal sealed partial class MainForm
             }
             string stamp=TimeZoneInfo.ConvertTime(now,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString("HH:mm:ss");
             v2ScanInfo[k]=$"{matched} {(V2.Advanced(k)?"qualified":"candidates")} / {raw.Count} discovered • {stamp} UK • {manager.ScanProgress(k)}";
-            try{scanHistory.Write("V2ScannerCompleted",new{CycleId=v2Completed,HistoricalCutoff=manager.HistoricalMode?(DateTimeOffset?)manager.EffectiveTime:null,Scanner=k,Raw=raw,Settings=config.Sections[k],Status=manager.ScanProgress(k),Rows=rows.Where(r=>r.Qualification is "Matched" or "Candidate").Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,News=r.Item.Yahoo.NewsText,Revenue=r.Item.Yahoo.Revenue,Earnings=r.Item.Yahoo.EarningsText}).ToArray(),CandidateDetails=rows.Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,r.Qualification}).ToArray()},now,backdate:manager.HistoricalMode);}
+            try{scanHistory.Write("V2ScannerCompleted",new{CycleId=v2Completed,HistoricalCutoff=manager.HistoricalMode?(DateTimeOffset?)manager.EffectiveTime:null,EnrichmentBasis="Latest available (not backdated)",Scanner=k,Raw=raw,Settings=config.Sections[k],Status=manager.ScanProgress(k),Rows=rows.Where(r=>r.Qualification is "Matched" or "Candidate").Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,News=r.Item.Yahoo.NewsText,Revenue=r.Item.Yahoo.Revenue,Earnings=r.Item.Yahoo.EarningsText}).ToArray(),CandidateDetails=rows.Select(r=>new {r.Item.Detail.Data,r.Item.Detail.Progress,r.Atr,r.Signal,r.Qualification}).ToArray()},now,backdate:manager.HistoricalMode);}
             catch(Exception ex){log.Write("WARN","V2 archive: "+ex.Message);}
         }
     }
