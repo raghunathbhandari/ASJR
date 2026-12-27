@@ -136,6 +136,19 @@ internal static class SelfTest
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Price==104&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Price==101,"chart levels use prior daily and completed opening range");
         Check(!CachedChartMath.Levels(chartSnapshot with {Minute=chartMinutes.Skip(1).ToArray()},chartDay,5).Any(l=>l.Name.StartsWith("ORH")),"missing first minute makes OR unavailable");
         Check(CachedChartMath.Vwap(chartSnapshot,chartDay).Length==6,"VWAP estimate from completed observed minutes");
+        // Multi-session navigation: compress overnight/uncached date gaps only;
+        // preserve missing intraday minutes and never include a future candle.
+        var earlier=chartMinutes.Where((b,i)=>i!=2).Select(b=>b with {At=b.At.AddDays(-5)}).ToArray();
+        var multi=chartSnapshot with {Minute=earlier.Concat(chartSnapshot.Minute).Append(chartMinutes[0] with {At=session.AddDays(1)}).ToArray()};
+        var timeline=CachedChartMath.Timeline(multi,true,1,5);
+        Check(timeline.Length==2&&timeline[0].Bars.Length==5&&timeline[1].Bars.Length==6,"timeline includes all cached sessions, excludes incomplete and future minutes");
+        Check(timeline[0].End==6&&timeline[1].Start==6&&timeline[1].End==12,"timeline compresses interday gap, retains intraday gap");
+        Check(timeline[0].Position(earlier[2].At)==3&&timeline[1].Time(6)==session,"timeline maps actual candle times across sessions");
+        Check(timeline[0].Vwap.Length==5&&timeline[1].Vwap.Length==6&&timeline[1].Vwap[0].Price==CachedChartMath.Vwap(chartSnapshot,chartDay)[0].Price,"VWAP restarts by session");
+        var grouped=CachedChartMath.Timeline(multi,true,5,5);
+        Check(grouped.Length==1&&grouped[0].Day==chartDay&&grouped[0].Bars.Length==1,"timeline higher timeframe rejects incomplete buckets within each day");
+        Check(CachedChartMath.ClampWindow(12,-5,6)==(0d,6d)&&CachedChartMath.ClampWindow(12,99,6)==(6d,12d)&&CachedChartMath.ClampWindow(12,9,100)==(0d,12d),"scroll bounded by oldest and newest cached bars");
+        Check(CachedChartMath.Timeline(multi with {Minute=[]},true,1,5).Length==0,"empty timeline safe");
         var refPalette=new[]{ChartReferencePalette.Prior,ChartReferencePalette.Premarket,ChartReferencePalette.Opening,ChartReferencePalette.Session,ChartReferencePalette.Vwap,ChartReferencePalette.Signal,ChartReferencePalette.Last};
         Check(refPalette.Distinct().Count()==refPalette.Length&&refPalette.All(color=>Contrast(color,CandlePlot.Bg)>=4.5),"reference lines and labels use distinct high-contrast colors");
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Color==ChartReferencePalette.Prior&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Color==ChartReferencePalette.Opening,"reference groups use their assigned colors");

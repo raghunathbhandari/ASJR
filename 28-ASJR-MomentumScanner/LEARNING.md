@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.11 — continuous cached chart navigation
+
+- Removed the chart-only date dropdown. Load all complete cached minute sessions up to the effective scanner cutoff (04:00–20:00 ET, or RTH-only). Open on the latest available session for the selected timeframe; explicitly identify it if earlier than the cutoff date. Drag horizontally, use the bottom scrollbar or Shift+wheel to move across cached sessions. Wheel zoom retains the cursor anchor; Latest restores the newest session; Fit all displays the entire cached range. Reload and timeframe/RTH changes preserve a historical time anchor when scrolled back, or open the latest session when already at the right edge.
+- Compress overnight, holiday and uncached-day gaps, with dashed boundaries and UK date/time labels; retain actual elapsed time within sessions and never fabricate candles. Higher timeframes aggregate complete buckets separately by session. Per-date reference lines and estimated VWAP are clipped to that date, VWAP resets each session, labels identify the rightmost visible session only to avoid overlap. Existing Monk colors, signal date, crosshair, volume, eye and links are preserved.
+- Backdate mode still ends at the selected cutoff; the viewer cannot scroll into future candles or change the scanner date. No additional IBKR/Yahoo requests, cache retention changes, or strategy changes. Added deterministic multi-session, cutoff, gap, aggregation, VWAP and scroll-boundary tests. Actual Windows chart interaction requires local review.
+
 ## Release 2.0.10 — high-contrast chart reference lines
 
 - User verified the V2.0.9 chart opens and renders; reference lines were too similar to the green/purple candle theme. Reuses the actual ASJR_OrderFlow_v2/web/chart-core.js Monk and dark reference palette: PDH/PDL Monk red solid (#DB4B51); PMH/PML web blue dashed (#619BF1); ORH/ORL Monk gold dotted (#E8C64D); HOD/LOD web pale gold dash-dot (#FDE68A); estimated VWAP web warm gold solid (#D1B879); confirmed signal white dash-dot; last price web light grey dotted. Reference lines are thicker, with bold dark-backed labels and leaders to the actual level, including closely spaced levels near the bottom. Grid and crosshair remain neutral; candle and volume colors unchanged.
