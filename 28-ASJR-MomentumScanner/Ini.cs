@@ -34,7 +34,7 @@ internal sealed class Ini
     public static readonly string[] DiscoveryLists=["Gainers","MostActive"];
     public string DiscoveryCode(string list)=>Get(list,"ScanCode");
     public int ScanRows(string list)=>Int(list,"ResultsPerScan",20);
-    public int MaxScanRows=>DiscoveryLists.Max(ScanRows);
+    public int MaxScanRows=>V2.Lists.Max(ScanRows);
     public bool UpgradeMomentumPreset()
     {
         if(Sections.ContainsKey("Gainers") && Sections.ContainsKey("MostActive") && Sections.ContainsKey("Momentum") && Sections.ContainsKey("Discovery"))return false;
@@ -101,11 +101,11 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        UpgradeMomentumPreset();UpgradeBulk();UpgradeYahoo();
+        UpgradeMomentumPreset();UpgradeBulk();UpgradeYahoo();V2.Upgrade(this);V2.Validate(this);
         if( Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<1000 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
         int batch=Int("General","HistoryBatchSize"),inFlight=Int("General","MaxInitialHistoryInFlight");
         if(batch is <1 or >10 || inFlight is <1 or >20 || batch>inFlight)throw new ArgumentException("History batch size must be 1–10 and no greater than the initial history concurrency limit (1–20).");
-        foreach(var list in DiscoveryLists){
+        foreach(var list in V2.Lists){
             if(string.IsNullOrWhiteSpace(DiscoveryCode(list)) || Get(list,"Instrument").Length==0 || Get(list,"LocationCode").Length==0 || ScanRows(list) is <1 or >50)throw new ArgumentException("Invalid "+list+" scanner settings.");
             foreach(var k in new[]{"MinPrice","MaxPrice","MinAverageVolume","MinTodayVolume","MinGainPercent","MinMarketCap"})
                 if(!double.TryParse(Get(list,k),NumberStyles.Float,CultureInfo.InvariantCulture,out var v)||!double.IsFinite(v)||v<0)throw new ArgumentException(list+" "+k+" must be a nonnegative number.");
