@@ -77,23 +77,49 @@ function drawIndicators(p,bars,spacing,x,right){
  }
 }
 function drawOrders(p){
- p.orders.replaceChildren();if(!p.main||!p.scale||!Number.isFinite(p.lastCandleX)||p.lastCandleX<0||p.lastCandleX>p.scale.axis)return;
- const heads=[];for(const d of draft){const y=p.scale.y(d.price);if(!Number.isFinite(y)||y<0||y>p.scale.floor)continue;
-  const line=control("div","","order-line"+(p.main&&d.movable?" drag":""));line.style.top=y+"px";const start=Math.min(p.scale.axis,Math.max(0,p.lastCandleX));line.style.left=start+"px";line.style.width=(p.scale.axis-start)+"px";line.style.color=d.color;const label=control("span",(d.caption||d.name)+" "+d.price.toFixed(2));const head=control("div","","order-head");head.append(label);line.append(head);p.orders.append(line);
-  line.classList.add("has-cancel");
-  const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0;
-  const addCancel=(parent,right=false)=>{
-   const cancel=control("button","×","order-cancel");
-   cancel.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working "+d.name)+" #"+d.orderId+" (confirmation required)":"Order action unavailable: use IBKR Gateway/TWS for read-only orders";
-   cancel.setAttribute("aria-label",cancel.title);
-   if(right){cancel.style.position="absolute";cancel.style.right="0";cancel.style.top="-11px";}
-   if(!allowed){cancel.setAttribute("aria-disabled","true");cancel.style.opacity=".55";cancel.style.cursor="not-allowed";}
-   cancel.onpointerdown=e=>{e.preventDefault();e.stopPropagation();if(allowed&&snapshot)send({type:"orderCancel",token:snapshot.token,name:d.name,orderId:d.orderId});else status.textContent=cancel.title;};
-   parent.append(cancel);
+ p.orders.replaceChildren();if(!p.main||!p.scale)return;
+ const token=snapshot?.token;
+ for(const d of draft){
+  const y=p.scale.y(d.price);if(!Number.isFinite(y)||y<12||y>p.scale.floor-12)continue;
+  const raw=d.caption||d.name;
+  const pos=raw.match(/^IBKR position avg \(([-\d.]+)\)/);
+  const external=raw.match(/^IBKR (BUY|SELL) (.+?) #(\d+)/);
+  const group=raw.match(/#(\d+)$/);
+  const entry=group&&draft.find(x=>x.name==="Entry"&&(x.caption||"").endsWith("#"+group[1]));
+  const side=entry&&/^SELL/.test(entry.caption)?-1:1;
+  const title=pos?(Number(pos[1])>0?"BUY":"SELL")+" filled | Qty "+Math.abs(Number(pos[1])):external?external[1]+" "+external[2]:raw;
+  const format=price=>{
+   let result=title+" | "+price.toFixed(2);
+   if(entry&&entry.price>0&&d.name!=="Entry"){
+    const pct=side*(price-entry.price)/entry.price*100;
+    result+=" | "+(pct>=0?"+":"")+pct.toFixed(2)+"%";
+   }
+   return result;
   };
-  addCancel(head);addCancel(line,true);
-  let hx=Math.min(start,p.scale.axis-head.offsetWidth);for(const h of heads){if(Math.abs(y-h.y)<22&&hx<h.x+h.w&&hx+head.offsetWidth>h.x)hx=h.x-head.offsetWidth-4;}hx=Math.max(0,hx);head.style.left=(hx-start)+"px";heads.push({x:hx,y,w:head.offsetWidth});
-  if(p.main&&d.movable)label.onpointerdown=e=>{e.preventDefault();e.stopPropagation();p.dragging=d.name;label.setPointerCapture(e.pointerId);const move=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);if(Number.isFinite(price)&&price>0){line.style.top=(ev.clientY-p.host.getBoundingClientRect().top)+"px";label.textContent=(d.caption||d.name)+" "+price.toFixed(2);}};label.onpointermove=move;label.onpointerup=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);p.dragging=null;label.onpointermove=null;label.onpointerup=null;if(Number.isFinite(price)&&price>0)send({type:"draftMove",token:snapshot.token,name:d.name,price,orderId:d.orderId||0});drawOrders(p);};label.onpointercancel=()=>{p.dragging=null;drawOrders(p);};};
+  const line=control("div","","order-line"+(d.movable?" drag":""));
+  Object.assign(line.style,{top:y+"px",left:"4px",width:Math.max(0,p.scale.axis-8)+"px",color:d.color});
+  const head=control("div","","order-head");
+  Object.assign(head.style,{left:"0",top:"-11px"});
+  const label=control("span",format(d.price));label.title=raw;
+  const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0;
+  function cancelButton(){
+   const cancel=control("button","×","order-cancel");
+   cancel.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+" #"+d.orderId+" (confirmation required)":"Read-only broker order: manage in IBKR TWS";
+   cancel.setAttribute("aria-label",cancel.title);
+   if(!allowed){cancel.setAttribute("aria-disabled","true");cancel.style.opacity=".55";cancel.style.cursor="not-allowed";}
+   cancel.onpointerdown=e=>{e.preventDefault();e.stopPropagation();if(allowed&&snapshot?.token===token)send({type:"orderCancel",token,name:d.name,orderId:d.orderId});else status.textContent=cancel.title;};
+   return cancel;
+  }
+  head.append(cancelButton(),label);line.append(head);
+  const right=cancelButton();Object.assign(right.style,{position:"absolute",right:"0",top:"-11px"});line.append(right);p.orders.append(line);
+  label.style.maxWidth=Math.max(40,p.scale.axis-64)+"px";label.style.overflow="hidden";label.style.textOverflow="ellipsis";
+  if(d.movable)label.onpointerdown=e=>{
+   e.preventDefault();e.stopPropagation();p.dragging=d.name;label.setPointerCapture(e.pointerId);
+   const getPrice=ev=>p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);
+   label.onpointermove=ev=>{const price=getPrice(ev);if(Number.isFinite(price)&&price>0){line.style.top=(ev.clientY-p.host.getBoundingClientRect().top)+"px";label.textContent=format(price);}};
+   label.onpointerup=ev=>{const price=getPrice(ev);p.dragging=null;label.onpointermove=null;label.onpointerup=null;if(snapshot?.token===token&&Number.isFinite(price)&&price>0)send({type:"draftMove",token,name:d.name,price,orderId:d.orderId||0});drawOrders(p);};
+   label.onpointercancel=()=>{p.dragging=null;drawOrders(p);};
+  };
  }
 }
 try{
