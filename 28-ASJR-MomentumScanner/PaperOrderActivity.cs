@@ -62,9 +62,9 @@ internal sealed partial class ScannerManager{
     void AuditExecution(WorkspaceExecution x,object? execution){
         if(PaperAccount!=x.Account||x.Price<=0||x.Quantity<=0)return;
         int oid=Int(execution,"OrderId"),client=Int(execution,"ClientId");
-        if(paperClose is { } close&&close.Id==oid&&close.Bracket.Account==x.Account&&close.Bracket.Contract.ConId==x.ConId&&client==config.Int("Connection","ClientId")){
+        if(closeOrders.TryGetValue(oid,out var close)&&close.Id==oid&&close.Bracket.Account==x.Account&&close.Bracket.Contract.ConId==x.ConId&&client==config.Int("Connection","ClientId")){
             AddPaperActivity(new(x.Received,x.Account,x.Symbol,oid,"Close","IBKR EXECUTION "+x.Side,close.Reference,"MKT ref",x.Price,x.Quantity,x.BrokerTime,x.ExecId));
-        }else if(paper is { } p&&p.Account==x.Account&&p.Contract.ConId==x.ConId&&client==config.Int("Connection","ClientId")&&oid>=p.First&&oid<=p.First+2){
+        }else if(FindPaper(oid) is { } p&&p.Account==x.Account&&p.Contract.ConId==x.ConId&&client==config.Int("Connection","ClientId")&&oid>=p.First&&oid<=p.First+2){
             int leg=oid-p.First;
             if(Num(execution,"CumQty") is double cum&&cum>=p.Filled[leg]&&cum<=p.Draft.Quantity&&Num(execution,"AvgPrice") is double average&&average>0){p.Filled[leg]=cum;p.AvgFill[leg]=average;}
             AddPaperActivity(new(x.Received,x.Account,x.Symbol,oid,LegName(leg),"IBKR EXECUTION "+x.Side,Price(p.Draft,leg),RequestKind(p.Draft,leg),x.Price,x.Quantity,x.BrokerTime,x.ExecId,p.EditLeg==leg?"Last acknowledged request; modification pending.":null));

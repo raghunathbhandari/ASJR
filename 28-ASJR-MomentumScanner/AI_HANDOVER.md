@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+## Release 2.0.25 — Portfolio and independent paper brackets
+
+- MainChart and Scanner menus include Portfolio: a read-only IBKR positions view, with manual refresh, account, symbol, currency, signed quantity and broker average cost; L1 mark and estimated unrealised P&L only where a matching fresh chart quote exists. Other marks stay blank. Reuses the same account snapshot/report window, with Reports switching back to full report tabs. No trade submission or modification from Portfolio.
+- Multiple paper brackets can coexist across tickers and on the same ticker in the same direction, with unique parent/child IDs, per-bracket status, fills and audit correlation. Working chart labels carry parent ID; drag and X messages carry exact leg order ID, including same-price labels. Existing orders stay visible while a new draft is created; only the confirmed chosen bracket's leg is modified. Opposite-direction brackets on an active same symbol are blocked because positions are netted, not independent long and short holdings.
+- A market-close X cancels only the selected tracked bracket's exits, validates the aggregate position against all tracked same-direction brackets and verifies no unexpected working orders, then submits only its own remaining quantity. Existing other brackets are not cancelled. One close workflow at a time; unresolved same-ticker brackets block further entries. No order adoption across restart, no live submission. A separate existing broker position or unresolved external working order can block chart close; use Gateway.
+- 2.0.24 source commit b8642f7211f7895055f473f4a9b0e0c358a0f36f passed Windows CI run 52383070036 (Release build, deterministic self-tests, offline checks). 2.0.25 requires independent Windows and paper integration testing; no orders were submitted by automated tests.
+
+
 ## Release 2.0.24 — paper visual order management (28 December 2026)
 
 - Owner paper test of 2.0.23 showed ANT long one share, average fill 155.17, with TP working and SL pre-submitted; filled entry disappeared and working exits could not be dragged. This confirms a paper entry fill, not the entire lifecycle.

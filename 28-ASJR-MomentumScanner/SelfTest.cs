@@ -16,6 +16,8 @@ internal static class SelfTest
         Check(longDraft.Move("Entry",151).Entry==151&&longDraft.Entry==150,"drag creates local draft only");
         Check(ChartOrderDraft.Create(true,true,10,150,1,2).Move("Entry",151).Entry==150,"market preview entry not draggable");
         var quoteNow=DateTimeOffset.UtcNow;
+        var bracketRegistry=new Dictionary<int,string>{{101,"A"},{201,"B"},{204,"C"}};
+        Check(ScannerManager.FindBracket(bracketRegistry,101)=="A"&&ScannerManager.FindBracket(bracketRegistry,203)=="B"&&ScannerManager.FindBracket(bracketRegistry,204)=="C"&&ScannerManager.FindBracket(bracketRegistry,206)=="C"&&ScannerManager.FindBracket(bracketRegistry,150)==null,"exact parent and child IDs route to independent brackets");
         var audit=new PaperActivity(quoteNow,"DU123","TEST",101,"Entry","IBKR EXECUTION",150,"MKT ref",150.12,2,"broker time","exec123");
         Check(audit.Display().Contains("MKT ref 150")&&audit.Display().Contains("Fill 150.12")&&audit.Display().Contains("IBKR time: broker time"),"paper order audit preserves requested versus actual execution");
         Check(new PaperActivity(quoteNow,"DU123","TEST",101,"Entry","IBKR execution",Executed:150.12,ExecutionId:"x").Display().Contains("Req N/A"),"old execution cannot fabricate requested price");

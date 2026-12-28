@@ -20,7 +20,7 @@ internal sealed class WebChartWorkspace : UserControl
     int liveRevision=-1;
     public bool Rendered {get;private set;}
     public event Action<string>? Failed;
-    public event Action<string,double>? DraftMoved;
+    public event Action<string,double,int>? DraftMoved;
     public event Action<string,int>? OrderCancelRequested;
     public WebChartWorkspace(string home)
     {
@@ -61,7 +61,7 @@ internal sealed class WebChartWorkspace : UserControl
             if(!m.TryGetProperty("token",out var t)||!t.TryGetInt32(out int value)||value!=token)return;
             if(type=="rendered"){Rendered=true;return;}
             if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
-                DraftMoved?.Invoke(n.GetString()!,price);
+                DraftMoved?.Invoke(n.GetString()!,price,m.TryGetProperty("orderId",out var moveId)&&moveId.TryGetInt32(out int moving)?moving:0);
             if(type=="orderCancel"&&m.TryGetProperty("name",out var cn)&&cn.GetString() is ("Entry" or "SL" or "TP")&&m.TryGetProperty("orderId",out var cid)&&cid.TryGetInt32(out int id)&&id>0)OrderCancelRequested?.Invoke(cn.GetString()!,id);
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }

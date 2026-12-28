@@ -85,6 +85,21 @@ def main():
                 page.mouse.move(box["x"]+8,box["y"]-12,steps=4)
                 page.mouse.up()
                 assert page.evaluate("JSON.parse(document.body.dataset.draftMove).name")=="SL"
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).orderId")==103
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'BUY filled #101',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'Entry',caption:'BUY filled #201',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:201,closePosition:true},{name:'SL',caption:'SL #201',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:203}]})""")
+                page.wait_for_function("document.querySelector('#main .order-head span')?.textContent.includes('#101')")
+                second=page.locator("#main .order-line").filter(has_text="BUY filled #201")
+                first=page.locator("#main .order-line").filter(has_text="BUY filled #101")
+                assert second.locator(".order-head").bounding_box()["x"] < first.locator(".order-head").bounding_box()["x"]
+                second.locator(".order-cancel").click()
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).orderId")==201
+                handle=page.locator("#main .order-line.drag span").first
+                box=handle.bounding_box()
+                page.mouse.move(box["x"]+8,box["y"]+6)
+                page.mouse.down()
+                page.mouse.move(box["x"]+8,box["y"]-12,steps=4)
+                page.mouse.up()
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).orderId")==203
                 page.evaluate("()=>window.sendFixture({type:'draft',token:1,lines:[]})")
                 assert page.locator(".hist-panel").count() == 2
                 page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")

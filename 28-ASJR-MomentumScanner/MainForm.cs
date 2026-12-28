@@ -71,7 +71,7 @@ internal sealed partial class MainForm : Form
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
         var dateMenu=new ToolStripMenuItem("Date",null,(_,_)=>EditBackdate());
-        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),new ToolStripMenuItem("Reports",null,(_,_)=>OpenAccountReports()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
+        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),new ToolStripMenuItem("Portfolio",null,(_,_)=>OpenPortfolio()),new ToolStripMenuItem("Reports",null,(_,_)=>OpenAccountReports()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));

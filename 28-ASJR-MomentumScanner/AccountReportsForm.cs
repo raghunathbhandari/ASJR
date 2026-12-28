@@ -8,12 +8,13 @@ internal sealed class AccountReportsForm : Form
     readonly ScannerManager manager;
     readonly Func<bool> contextCurrent;
     readonly Label reportStatus=new(){AutoSize=true,Padding=new Padding(6,5,0,0)};
-    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Avg entry","L1 mark","Unrealised estimate");
+    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Avg entry (IBKR)","L1 mark (if subscribed)","Unrealised estimate");
     readonly DataGridView working=Grid("Account","Ticker","Order ID","Client","Side","Type","Quantity","Limit","Stop","Status");
     readonly DataGridView executions=Grid("Account","Ticker","Execution ID","Side","Qty","Fill","Currency","Broker time (raw)","Received UK","Commission","Reported realised","Fee currency");
     readonly DataGridView history=Grid("Account","Ticker","Execution ID","Broker time (raw)","Reported realised","Commission","Currency");
     readonly DataGridView summary=Grid("Received UK date","Account","Currency","Execution rows","Rows with realised","Reported realised sum","Known fees","Missing fees");
     readonly TabControl reportTabs=new(){Dock=DockStyle.Fill};
+    TabPage[] allTabs=[];
     readonly DateTimePicker from=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
     readonly DateTimePicker to=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
@@ -61,8 +62,22 @@ internal sealed class AccountReportsForm : Form
         foreach(var (name,grid) in new[]{("Positions",positions),("Working Orders",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
             var tab=new TabPage(name);tab.Controls.Add(grid);reportTabs.TabPages.Add(tab);
         }
+        allTabs=reportTabs.TabPages.Cast<TabPage>().ToArray();
         Controls.Add(reportTabs);Controls.Add(toolbar);
         from.ValueChanged+=(_,_)=>RenderReports();to.ValueChanged+=(_,_)=>RenderReports();
+    }
+    public void SetPortfolioView(bool portfolio){
+        if(allTabs.Length==0)return;
+        reportTabs.SuspendLayout();
+        try{
+            reportTabs.TabPages.Clear();
+            reportTabs.TabPages.AddRange(portfolio?[allTabs[0]]:allTabs);
+            allTabs[0].Text=portfolio?"Portfolio — IBKR positions":"Positions";
+            Text=portfolio?"ASJR Trading | Portfolio (read-only)":"ASJR Trading | Account Reports";
+            from.Visible=to.Visible=!portfolio;
+            foreach(var label in Controls.OfType<FlowLayoutPanel>().SelectMany(x=>x.Controls.OfType<Label>()).Where(x=>x!=reportStatus))label.Visible=!portfolio;
+            reportTabs.SelectedIndex=0;
+        }finally{reportTabs.ResumeLayout();}
     }
     void RenderReports(){
         if(stopped||!contextCurrent()||manager.HistoricalMode)return;

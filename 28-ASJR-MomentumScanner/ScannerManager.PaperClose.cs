@@ -12,11 +12,12 @@ internal sealed partial class ScannerManager
         public string State="";
     }
     PaperClose? paperClose;
+    readonly Dictionary<int,PaperClose> closeOrders=new();
     bool PaperCloseBusy=>paperClose is {Done:false,Failed:false};
     static double RemainingPaper(PaperBracket p)=>p.Filled[0]-p.Filled[1]-p.Filled[2];
-    public bool PaperCanClosePosition(int conId,int id)=>!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&paper is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&p.States[0]=="Filled"&&RemainingPaper(p)>0;
+    public bool PaperCanClosePosition(int conId,int id)=>!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&p.States[0]=="Filled"&&RemainingPaper(p)>0;
     public string BeginPaperClose(WorkspaceContract c,string account,int id){
-        if(!PaperCanClosePosition(c.ConId,id)||paper is not { } p||p.Account!=account)return "No verified filled paper entry to close.";
+        if(!PaperCanClosePosition(c.ConId,id)||FindPaper(id) is not { } p||p.Account!=account)return "No verified filled paper entry to close.";
         if(!MarketMath.IsRth(DateTimeOffset.UtcNow))return "Market close order is regular-hours only; use Gateway outside that window.";
         if(WorkspaceQuoteConId!=c.ConId||!ChartQuote.Fresh(DateTimeOffset.UtcNow))return "Fresh matching paper quote required.";
         paperClose=new(p);paperMessage="Paper close requested: verifying position and working orders.";
@@ -39,13 +40,19 @@ internal sealed partial class ScannerManager
     }
     bool CheckCloseSnapshot(PaperClose c,bool final,out int qty){
         qty=0;var p=c.Bracket;double remaining=RemainingPaper(p);
+        var other=ActivePapers(p.Contract.ConId,p.Account).Where(o=>o!=p).ToArray();
+        if(other.Any(o=>o.Failed||!o.Confirmed||o.EditLeg>=0||o.CancelPending||o.Draft.Buy!=p.Draft.Buy||RemainingPaper(o)<0)){
+            CloseFail(c,"Another bracket on this ticker is unresolved or opposite.");return false;
+        }
+        double aggregate=remaining+other.Sum(o=>o.ClosedAtMarket?0:RemainingPaper(o));
         double actual=workspacePositions.TryGetValue((p.Account,p.Contract.ConId),out var pos)?pos.Quantity:0;
-        if(remaining<0||remaining>int.MaxValue||remaining!=Math.Truncate(remaining)||Math.Abs(actual-(p.Draft.Buy?remaining:-remaining))>0.000001){
+        if(remaining<0||remaining>int.MaxValue||remaining!=Math.Truncate(remaining)||Math.Abs(actual-(p.Draft.Buy?aggregate:-aggregate))>0.000001){
             CloseFail(c,"Broker position does not match tracked bracket remainder.");return false;
         }
         int client=config.Int("Connection","ClientId");
         var working=workspaceOrders.Values.Where(o=>o.ConId==p.Contract.ConId&&(o.Account==p.Account||string.IsNullOrWhiteSpace(o.Account))&&!IsTerminal(o.Status)).ToArray();
-        if(working.Any(o=>final||o.Account!=p.Account||o.ClientId!=client||o.Id<p.First+1||o.Id>p.First+2)){
+        if(working.Any(o=>o.Account!=p.Account||o.ClientId!=client||
+            (o.Id>=p.First&&o.Id<=p.First+2 ? final||o.Id==p.First : !other.Any(b=>o.Id>=b.First&&o.Id<=b.First+2&&!IsTerminal(b.States[o.Id-b.First]))))){
             CloseFail(c,"Other or unresolved working orders remain for this contract.");return false;
         }
         qty=(int)remaining;return true;
@@ -78,7 +85,7 @@ internal sealed partial class ScannerManager
                 if(requestId>int.MaxValue-8||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8){CloseFail(c,"Order ID unavailable.");return;}
                 int id=Math.Max(nextBrokerOrderId,requestId+1);
                 var order=ib.BuildPaperMarketClose(id,p.Account,!p.Draft.Buy,qty,p.First);
-                requestId=id;nextBrokerOrderId=id+1;c.Id=id;c.Quantity=qty;c.Reference=p.Draft.Buy?ChartQuote.Bid!.Value:ChartQuote.Ask!.Value;
+                requestId=id;nextBrokerOrderId=id+1;c.Id=id;closeOrders.Add(id,c);c.Quantity=qty;c.Reference=p.Draft.Buy?ChartQuote.Bid!.Value:ChartQuote.Ask!.Value;
                 c.Stage=3;c.Deadline=now.AddSeconds(30);
                 paperMessage=$"Paper market exit #{id} submitted; awaiting broker.";
                 AuditClose(c,"MARKET EXIT SUBMIT",p.Draft.Buy?"SELL":"BUY",qty:qty);
@@ -87,7 +94,7 @@ internal sealed partial class ScannerManager
         }catch(Exception ex){CloseFail(c,ex.GetBaseException().Message);}
     }
     bool CloseError(int id,int code,string message){
-        if(paperClose is not { } c||c.Id<0||c.Id!=id)return false;
+        if(!closeOrders.TryGetValue(id,out var c))return false;
         if(!c.Done&&!c.Failed)CloseFail(c,$"IBKR {code}: {message}");return true;
     }
     bool CloseEvent(string name,object?[] a,int id){
