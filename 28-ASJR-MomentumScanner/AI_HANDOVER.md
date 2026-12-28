@@ -1,5 +1,10 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+## Release 2.0.20 — Web chart canvas visibility fix
+- Fixed stacking order: Lightweight Charts generates internal z-index 1/2 canvases, which covered our transparent native series/custom candle overlay. Isolated the library host at z-index 0 and set the existing overlay at z-index 2; order layer remains at z-index 5. Pointer-events remain disabled on the overlay so native scroll/zoom works.
+- Confirmed with real Chromium and synthetic cached candle fixtures: old CSS reproduces blank candles, new CSS visibly paints all three charts. Added optional `test_webchart_render.py` screenshot-based regression (Playwright/Pillow, no broker access). Scroll/zoom response passed.
+- No changes to source data, tick subscription, chart calculations, cache or preview-only trading. Windows operator visual acceptance still pending.
+
 ## Release 2.0.19 — MainChart uses Web V2.0.61 renderer
 - WinForms embeds one Microsoft WebView2 workspace with three independent Lightweight Charts instances. Original ASJR OrderFlow V2.0.61 chart-core.js and chart-panel.js reused (scanner-specific adapter changes are small and documented). Exact pinned Lightweight Charts 5.0.8 from V1 deployment notes, bundled locally with Apache license and notice; no CDN or remote server at runtime.
 - Original web scrolling, zoom and incremental tail renderer. Compact layout 1H/15m context and 1m main; full cache, independent timeframes, estimated full-calendar Yesterday/Today volume profiles behind candles; no new cache or historical tick requests. Scanner reference levels preserved, volume shown in candle readout; VWAP based on completed OHLCV.
