@@ -70,7 +70,7 @@ internal sealed partial class ScannerManager
             var owned=FindPaper(order.Id);
             if(order.ClientId==client&&owned!=null&&owned.Account==order.Account&&owned.Contract.ConId==conId)continue;
             if(order.ClientId==client&&closeOrders.TryGetValue(order.Id,out var close)&&close.Bracket.Contract.ConId==conId&&close.Bracket.Account==order.Account)continue;
-            lines.AddRange(BrokerOrderLines(order));
+            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id)}));
         }
         return lines.ToArray();
     }
@@ -90,6 +90,20 @@ internal sealed partial class ScannerManager
     static int LineLeg(string name)=>name switch{"Entry"=>0,"TP"=>1,"SL"=>2,_=>-1};
     public bool PaperDraftValid(ChartOrderDraft d,bool editing)=>editing?d.Quantity>0&&double.IsFinite(d.Entry)&&double.IsFinite(d.Stop)&&double.IsFinite(d.Target)&&d.Entry>0&&d.Stop>0&&d.Target>0&&(d.Buy?d.Stop<d.Target:d.Stop>d.Target):d.Valid;
     public bool PaperCanCancelLeg(int conId,int leg,int id)=>!PaperCloseBusy&&leg>=0&&leg<=2&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount!=null&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false} p&&p.First+leg==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&p.Filled[leg]==0&&p.States[leg] is ("Submitted" or "PreSubmitted")&&(leg==0?p.Filled[0]==0:p.States[0]=="Filled");
+    readonly HashSet<int> recoveredCancelRequested=new();
+    public bool PaperCanCancelRecovered(int conId,int id)
+    {
+        if(id<=0||PaperCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||closeOrders.ContainsKey(id)||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
+        int client=config.Int("Connection","ClientId");
+        return chartBrokerOrders.Values.Count(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&o.Status is ("Submitted" or "PreSubmitted"))==1;
+    }
+    public string CancelRecoveredPaperOrder(WorkspaceContract c,string account,int id)
+    {
+        if(PaperAccount!=account||!PaperCanCancelRecovered(c.ConId,id))return "Recovered order is no longer verified; check IBKR.";
+        recoveredCancelRequested.Add(id);
+        try{ib.CancelPaperOrder(id);return $"Cancellation requested for recovered order #{id}; verify broker status and attached exits.";}
+        catch(Exception e){return "Cancellation uncertain — check Gateway/TWS: "+e.GetBaseException().Message;}
+    }
     public string CancelPaperLeg(WorkspaceContract c,string account,int leg,int orderId){
         if(!PaperCanCancelLeg(c.ConId,leg,orderId)||FindPaper(orderId) is not { } p||p.First+leg!=orderId||PaperAccount!=account||account!=p.Account)return "No verified matching unfilled working paper order to cancel.";
         p.CancelPending=true;p.CancelLeg=leg;p.Sent=DateTimeOffset.UtcNow;
