@@ -71,7 +71,7 @@ internal sealed partial class MainForm : Form
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
         var dateMenu=new ToolStripMenuItem("Date",null,(_,_)=>EditBackdate());
-        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
+        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),new ToolStripMenuItem("Reports",null,(_,_)=>OpenAccountReports()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
@@ -399,8 +399,8 @@ internal sealed partial class MainForm : Form
         foreach(var k in v2Grids.Keys){v2Rows[k]=[];v2ScanInfo[k]="Date changed — waiting for calculation";PaintV2Rows(k);v2DetailHeadings[k].Text="Ticker details • waiting for selected date";}
         RefreshBothMarketViews();Render();RefreshStatus();RefreshV2Status();
     }
-    void Connect(){mainChart?.Close();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
-    void Disconnect(){mainChart?.Close();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
+    void Connect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
+    void Disconnect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
         try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}

@@ -1,0 +1,92 @@
+using System.Globalization;
+namespace ASJR.Scanner;
+
+// Account reporting is an independent, menu-opened window. The chart never
+// reserves space for it or starts account requests just by opening a ticker.
+internal sealed class AccountReportsForm : Form
+{
+    readonly ScannerManager manager;
+    readonly Func<bool> contextCurrent;
+    readonly Label reportStatus=new(){AutoSize=true,Padding=new Padding(6,5,0,0)};
+    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Avg entry","L1 mark","Unrealised estimate");
+    readonly DataGridView working=Grid("Account","Ticker","Order ID","Client","Side","Type","Quantity","Limit","Stop","Status");
+    readonly DataGridView executions=Grid("Account","Ticker","Execution ID","Side","Qty","Fill","Currency","Broker time (raw)","Received UK","Commission","Reported realised","Fee currency");
+    readonly DataGridView history=Grid("Account","Ticker","Execution ID","Broker time (raw)","Reported realised","Commission","Currency");
+    readonly DataGridView summary=Grid("Received UK date","Account","Currency","Execution rows","Rows with realised","Reported realised sum","Known fees","Missing fees");
+    readonly TabControl reportTabs=new(){Dock=DockStyle.Fill};
+    readonly DateTimePicker from=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
+    readonly DateTimePicker to=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
+    readonly System.Windows.Forms.Timer timer=new(){Interval=500};
+    int reportRevision=-1;
+    bool stopped;
+    public AccountReportsForm(ScannerManager manager,Func<bool> contextCurrent)
+    {
+        this.manager=manager;this.contextCurrent=contextCurrent;
+        Text="ASJR Trading | Account Reports";Width=1330;Height=650;MinimumSize=new Size(820,400);
+        StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",9);
+        BuildReports();ScannerTheme.Get("Dark").Apply(this);
+        Shown+=(_,_)=>{if(!manager.HistoricalMode)manager.RequestWorkspaceReports();Tick();timer.Start();};
+        timer.Tick+=(_,_)=>Tick();
+        FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();if(!stopped)manager.StopWorkspaceReports();};
+    }
+    void Tick()
+    {
+        if(stopped||!contextCurrent()||manager.HistoricalMode){
+            if(!stopped){stopped=true;manager.StopWorkspaceReports();positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();}
+            reportStatus.Text="Connection / date changed — reopen Reports in live mode.";return;
+        }
+        reportStatus.Text=manager.WorkspaceReportStatus;
+        if(manager.WorkspaceReportRevision!=reportRevision){reportRevision=manager.WorkspaceReportRevision;RenderReports();}
+        UpdatePositionMarks(manager.ChartQuote);
+    }
+    static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=29};b.Click+=(_,_)=>action();return b;}
+    static DataGridView Grid(params string[] columns){
+        var g=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.DisplayedCells};
+        foreach(string c in columns)g.Columns.Add(c,c);
+        return g;
+    }
+    static string Fmt(double? n)=>n.HasValue?n.Value.ToString("0.##",CultureInfo.InvariantCulture):"";
+    double? Mark(WorkspacePosition p,WorkspaceQuote q)=>manager.WorkspaceQuoteConId==p.ConId&&q.Fresh(DateTimeOffset.UtcNow)&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<=TimeSpan.FromSeconds(15)?q.Last:null;
+    void UpdatePositionMarks(WorkspaceQuote q){
+        foreach(DataGridViewRow row in positions.Rows){
+            if(row.Tag is not WorkspacePosition p)continue;
+            double? mark=Mark(p,q);
+            row.Cells[5].Value=Fmt(mark);row.Cells[6].Value=Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null);
+        }
+    }
+    void BuildReports(){
+        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false};
+        toolbar.Controls.AddRange([Button("Refresh",()=>{if(!stopped&&contextCurrent()&&!manager.HistoricalMode)manager.RequestWorkspaceReports();}),
+            new Label{Text="Received UK from",AutoSize=true,Padding=new Padding(2,5,0,0)},from,new Label{Text="to",AutoSize=true,Padding=new Padding(2,5,0,0)},to,Button("Export CSV",Export),reportStatus]);
+        foreach(var (name,grid) in new[]{("Positions",positions),("Working Orders",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
+            var tab=new TabPage(name);tab.Controls.Add(grid);reportTabs.TabPages.Add(tab);
+        }
+        Controls.Add(reportTabs);Controls.Add(toolbar);
+        from.ValueChanged+=(_,_)=>RenderReports();to.ValueChanged+=(_,_)=>RenderReports();
+    }
+    void RenderReports(){
+        if(stopped||!contextCurrent()||manager.HistoricalMode)return;
+        positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();
+        var q=manager.ChartQuote;
+        foreach(var p in manager.WorkspacePositions){
+            double? mark=Mark(p,q);
+            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,p.Average,Fmt(mark),Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null));positions.Rows[idx].Tag=p;
+        }
+        foreach(var o in manager.WorkspaceOrders.Where(x=>x.Status is not ("Filled" or "Cancelled" or "ApiCancelled")))working.Rows.Add(o.Account,o.Symbol,o.Id,o.ClientId,o.Action,o.Type,o.Quantity,Fmt(o.Limit),Fmt(o.Stop),o.Status);
+        var rows=manager.WorkspaceExecutions.Where(x=>{var day=CachedChartMath.UKTime(x.Received).Date;return (!from.Checked||day>=from.Value.Date)&&(!to.Checked||day<=to.Value.Date);}).ToArray();
+        foreach(var x in rows){
+            executions.Rows.Add(x.Account,x.Symbol,x.ExecId,x.Side,x.Quantity,x.Price,x.Currency,x.BrokerTime,CachedChartMath.UKTime(x.Received).ToString("dd MMM yyyy HH:mm:ss"),Fmt(x.Commission),Fmt(x.Realized),x.CommissionCurrency);
+            if(x.Realized.HasValue)history.Rows.Add(x.Account,x.Symbol,x.ExecId,x.BrokerTime,Fmt(x.Realized),Fmt(x.Commission),x.CommissionCurrency);
+        }
+        foreach(var g in rows.GroupBy(x=>(Day:CachedChartMath.UKTime(x.Received).Date,x.Account,x.CommissionCurrency)).OrderByDescending(g=>g.Key.Day))summary.Rows.Add(g.Key.Day.ToString("yyyy-MM-dd"),g.Key.Account,g.Key.CommissionCurrency??"Unknown",g.Count(),g.Count(x=>x.Realized.HasValue),g.Any(x=>x.Realized.HasValue)?Fmt(g.Sum(x=>x.Realized??0)):"",g.Any(x=>x.Commission.HasValue)?Fmt(g.Sum(x=>x.Commission??0)):"",g.Count(x=>!x.Commission.HasValue));
+    }
+    void Export(){
+        if(reportTabs.SelectedTab?.Controls.OfType<DataGridView>().FirstOrDefault() is not { } grid)return;
+        using var dlg=new SaveFileDialog{Filter="CSV (*.csv)|*.csv",FileName="ASJR-"+reportTabs.SelectedTab.Text.Replace(" ","-")+".csv"};
+        if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+        try{var lines=new List<string>{string.Join(",",grid.Columns.Cast<DataGridViewColumn>().Select(c=>WorkspaceCsv.Cell(c.HeaderText)))};
+            foreach(DataGridViewRow row in grid.Rows)lines.Add(string.Join(",",row.Cells.Cast<DataGridViewCell>().Select(c=>WorkspaceCsv.Cell(c.Value))));
+            File.WriteAllLines(dlg.FileName,lines);
+        }catch(Exception ex){MessageBox.Show(this,ex.Message,"CSV export failed");}
+    }
+}

@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.18 — Clear MainChart view and independent Reports menu
+
+- Removes the bottom account/report panel entirely from MainChart. Reports opens a separate window from the main scanner menu or the small MainChart Reports menu; no account requests merely from opening a chart. Existing Positions / Orders / Executions / History / Daily Summary and CSV preserved. Account marks are shown only for the currently subscribed exact conId.
+- Three charts use compact single-row controls, individual timeframe dropdowns, tiny settings menu for RTH/Levels/Labels/VWAP/Profiles and navigation. Main chart retains small Fit/Latest/step buttons. OHLC and volume readout is one line, cache footer one line. No large toolbar or separate horizontal scrollbar in MainChart: use mouse drag/wheel and Fit/Latest. Context charts start with levels, labels and profiles off; enable as needed per chart.
+- MainChart estimates Yesterday/Today profiles behind candle bodies on the same plot, transparent left/right histograms; they reserve no horizontal columns and do not expand candle price axis. Compact profile summary retains POC/VAH/VAL. The separate single cached candlestick viewer retains its original dedicated profile lanes and strict aggregation.
+- Compact chart shows up to 150 recent timeframe bars by default (Fit returns full available history); preserves zoom on cache refresh, smaller axis labels, stronger candle outlines. Sparse higher-frame periods use only actual completed observed 1m bars, including partial buckets, indicated by ~; no synthetic prices or volume and no change to signal qualification. Small charts draw even at narrower sizes. DOM price column no longer padded into ellipsis.
+- Automated tests cover sparse observed aggregation and plot dimensions with/without profiles. Windows visual review on the user's monitor still required; order route remains preview-only.
+
 ## Release 2.0.17 — Type a ticker directly in MainChart
 
 - MainChart symbol dropdown is editable. Type a US stock/ETF (e.g. ANT or COHR) and press Enter or Load ticker, without running Top Gainers or any other scanner. Select previously discovered tickers from the same dropdown. Blank and invalid input rejected; ambiguous broker contracts are not guessed.

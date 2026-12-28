@@ -179,6 +179,14 @@ internal static class SelfTest
         var chartFive=CachedChartMath.Aggregate(chartMinutes,chartDay,5);
         Check(chartFive.Length==1&&chartFive[0].Volume==5000&&chartFive[0].At==session,"chart 5m aligned to opening; incomplete group excluded");
         Check(CachedChartMath.Aggregate(chartMinutes.Where((b,i)=>i!=2).ToArray(),chartDay,5).Length==0,"chart never fills missing minutes");
+        var sparseChart=chartMinutes.Where((b,i)=>i!=2).ToArray();
+        var observedChart=CachedChartMath.Aggregate(sparseChart,chartDay,5,true);
+        Check(observedChart.Length==2&&observedChart.Sum(x=>x.Volume)==sparseChart.Sum(x=>x.Volume)&&observedChart[0].At==session,"compact chart renders sparse/partial observed higher-frame candles without inventing volume");
+        var geomProfiles=CachedChartMath.CompactBounds(1000,600,13,true);
+        var geomPlain=CachedChartMath.CompactBounds(1000,600,13,false);
+        Check(geomProfiles.Price.Width==geomPlain.Price.Width&&geomProfiles.Price.Width>900&&geomProfiles.Price.Left==geomPlain.Price.Left,"overlay profiles reserve no candle width");
+        var geomSmall=CachedChartMath.CompactBounds(230,260,13,false);
+        Check(geomSmall.Price.Width>140&&geomSmall.Price.Height>150&&geomSmall.Volume.Height>0,"small chart retains drawable price and volume area");
         var chartLevels=CachedChartMath.Levels(chartSnapshot,chartDay,5);
         Check(chartLevels.Single(l=>l.Name.StartsWith("PDH")).Price==104&&chartLevels.Single(l=>l.Name.StartsWith("ORH")).Price==101,"chart levels use prior daily and completed opening range");
         Check(!CachedChartMath.Levels(chartSnapshot with {Minute=chartMinutes.Skip(1).ToArray()},chartDay,5).Any(l=>l.Name.StartsWith("ORH")),"missing first minute makes OR unavailable");

@@ -11,7 +11,6 @@ internal sealed class MainChartForm : Form
     readonly int openingMinutes;
     readonly ComboBox tickers=new(){DropDownStyle=ComboBoxStyle.DropDown,Width=130};
     readonly Label connection=new(){AutoSize=true,Padding=new Padding(7,7,0,0)};
-    readonly Label reportStatus=new(){AutoSize=true,Padding=new Padding(6,5,0,0)};
     readonly Label ladderStatus=new(){Dock=DockStyle.Top,Height=56};
     readonly Label risk=new(){AutoSize=true,MaximumSize=new Size(239,0)};
     readonly Label notice=new(){AutoSize=true,MaximumSize=new Size(239,0)};
@@ -24,57 +23,48 @@ internal sealed class MainChartForm : Form
     readonly ThemeButton okButton=new(){Text="OK",Width=109},cancelButton=new(){Text="Cancel",Width=109};
     readonly Panel chartArea=new(){Dock=DockStyle.Fill};
     readonly Panel trading=new(){Dock=DockStyle.Right,Width=260};
-    readonly Panel ladder=new(){Dock=DockStyle.Right,Width=175};
-    readonly Panel reports=new(){Dock=DockStyle.Bottom,Height=240};
+    readonly Panel ladder=new(){Dock=DockStyle.Right,Width=182};
     readonly DataGridView dom=Grid("Bid","Price","Ask");
-    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Avg entry","L1 mark","Unrealised estimate");
-    readonly DataGridView working=Grid("Account","Ticker","Order ID","Client","Side","Type","Quantity","Limit","Stop","Status");
-    readonly DataGridView executions=Grid("Account","Ticker","Execution ID","Side","Qty","Fill","Currency","Broker time (raw)","Received UK","Commission","Reported realised","Fee currency");
-    readonly DataGridView history=Grid("Account","Ticker","Execution ID","Broker time (raw)","Reported realised","Commission","Currency");
-    readonly DataGridView summary=Grid("Received UK date","Account","Currency","Execution rows","Rows with realised","Reported realised sum","Known fees","Missing fees");
-    readonly TabControl reportTabs=new(){Dock=DockStyle.Fill};
-    readonly DateTimePicker from=new(){Format=DateTimePickerFormat.Short,Width=105,ShowCheckBox=true,Checked=false};
-    readonly DateTimePicker to=new(){Format=DateTimePickerFormat.Short,Width=105,ShowCheckBox=true,Checked=false};
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     WorkspaceContract? selected;
     CachedCandleChartForm[] charts=[];
     ChartOrderDraft? draft;
     bool? direction;
     bool updating,closed,started,subscribed,contextLost;
-    int reportRevision=-1,lookupRevision=-1,historyRevision=-1;
+    int lookupRevision=-1,historyRevision=-1;
     bool chartHasCandles;
     string? pendingTicker;
     DateTimeOffset nextCache=DateTimeOffset.MinValue;
     DateTimeOffset? lastMinute;int lastCount=-1,lastDailyCount=-1;
     double lastClose,lastVolume;
     string domSignature="";
-    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes)
+    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports)
     {
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;
         historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
-        Text="ASJR Trading | MainChart";WindowState=FormWindowState.Maximized;MinimumSize=new Size(1150,710);
+        Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Maximized;MinimumSize=new Size(1150,710);
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.CenterParent;
         LoadPreferences();
-        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=40,WrapContents=false,Padding=new Padding(4)};
+        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};
+        var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
         toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,
-            Button("Load ticker",LoadTypedTicker),Button("Refresh tickers",()=>ReloadSymbols(tickers.Text)),Button("Refresh candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
-            Button("Show / Hide Trade",()=>trading.Visible=!trading.Visible),
-            Button("Show / Hide DOM",()=>ladder.Visible=!ladder.Visible),
-            Button("Show / Hide Reports",()=>reports.Visible=!reports.Visible),connection]);
-        Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(reports);Controls.Add(toolbar);
-        BuildTrading();BuildLadder();BuildReports();
-        ScannerTheme.Get("Dark").Apply(this);buyButton.ForeColor=Color.MediumSeaGreen;sellButton.ForeColor=Color.LightCoral;
+            Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
+            Button("Trade",()=>trading.Visible=!trading.Visible),
+            Button("DOM",()=>ladder.Visible=!ladder.Visible),reportsMenu,connection]);
+        Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(toolbar);
+        BuildTrading();BuildLadder();
+        ScannerTheme.Get("Dark").Apply(this);CompactDom();buyButton.ForeColor=Color.MediumSeaGreen;sellButton.ForeColor=Color.LightCoral;
         okButton.Enabled=false;okButton.Text="OK (preview)";
         notice.Text="Select direction and order type. Preview only — broker transmission disabled in this build.";
         ReloadSymbols(initialSymbol);
-        chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load ticker."});
+        chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load."});
         tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started)LoadTypedTicker();};
         tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
-        Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();if(!historical)manager.RequestWorkspaceReports();timer.Start();};
+        Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();timer.Start();};
         timer.Tick+=(_,_)=>RefreshWorkspace();
-        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();manager.StopWorkspaceReports();SavePreferences();};
+        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();SavePreferences();};
     }
-    static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=29};b.Click+=(_,_)=>action();return b;}
+    static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=25,Margin=new Padding(2,0,2,0)};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
         var g=new DataGridView{Dock=DockStyle.Fill,ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.FullRowSelect,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.DisplayedCells};
         foreach(string c in columns)g.Columns.Add(c,c);
@@ -184,7 +174,7 @@ internal sealed class MainChartForm : Form
         small.Controls.Add(charts[0],0,0);small.Controls.Add(charts[1],0,1);layout.Controls.Add(small,0,0);layout.Controls.Add(charts[2],1,0);chartArea.Controls.Add(layout);
         foreach(var chart in charts)chart.Show();
         charts[2].TradeDragged+=(name,price)=>{if(draft!=null){draft=draft.Move(name,price);DisplayDraft();}};
-        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol;
+        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
         chartHasCandles=data.Minute.Length>0;
         manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
         // Cold chart: wait until actual completed 1m data arrives. Warm chart: the
@@ -200,7 +190,7 @@ internal sealed class MainChartForm : Form
     }
     void RefreshWorkspace(){
         if(closed)return;
-        if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.StopWorkspaceReports();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
+        if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
         if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote();subscribed=false;}
         if(manager.WorkspaceLookupRevision!=lookupRevision){
             lookupRevision=manager.WorkspaceLookupRevision;
@@ -217,17 +207,14 @@ internal sealed class MainChartForm : Form
             double mark=draft.Buy?q.Ask!.Value:q.Bid!.Value;
             if(ChartOrderDraft.Round(mark)!=draft.Entry){draft=draft with{Entry=ChartOrderDraft.Round(mark)};DisplayDraft();}
         }
-        UpdateDom(q);reportStatus.Text=historical?"Backdate — live account reporting disabled":manager.WorkspaceReportStatus;
-        if(manager.WorkspaceReportRevision!=reportRevision){reportRevision=manager.WorkspaceReportRevision;RenderReports();}
-        UpdatePositionMarks(q);
+        UpdateDom(q);
         foreach(var chart in charts)chart.SetLivePrice(!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null);
     }
-    void UpdatePositionMarks(WorkspaceQuote q){
-        foreach(DataGridViewRow row in positions.Rows){
-            if(row.Tag is not WorkspacePosition p)continue;
-            double? mark=selected?.ConId==p.ConId&&q.Fresh(DateTimeOffset.UtcNow)&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<=TimeSpan.FromSeconds(15)?q.Last:null;
-            row.Cells[5].Value=Fmt(mark);row.Cells[6].Value=Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null);
-        }
+    void CompactDom(){
+        dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;
+        dom.DefaultCellStyle.Padding=new Padding(2,0,2,0);dom.AlternatingRowsDefaultCellStyle.Padding=new Padding(2,0,2,0);dom.ColumnHeadersDefaultCellStyle.Padding=new Padding(2,0,2,0);
+        dom.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;dom.Columns[0].FillWeight=29;dom.Columns[1].FillWeight=42;dom.Columns[2].FillWeight=29;
+        dom.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleRight;
     }
     void BuildLadder(){
         ladder.Controls.Add(dom);ladder.Controls.Add(ladderStatus);
@@ -249,40 +236,5 @@ internal sealed class MainChartForm : Form
             if(b)dom.Rows[i].Cells[0].Style.ForeColor=Color.MediumSeaGreen;if(a)dom.Rows[i].Cells[2].Style.ForeColor=Color.LightCoral;
         }
         dom.ClearSelection();
-    }
-    void BuildReports(){
-        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false};
-        toolbar.Controls.AddRange([Button("Refresh",()=>{if(contextCurrent()&&!historical)manager.RequestWorkspaceReports();}),
-            new Label{Text="Received UK from",AutoSize=true,Padding=new Padding(2,5,0,0)},from,new Label{Text="to",AutoSize=true,Padding=new Padding(2,5,0,0)},to,Button("Export CSV",Export),reportStatus]);
-        foreach(var (name,grid) in new[]{("Positions",positions),("Working Orders",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
-            var tab=new TabPage(name);tab.Controls.Add(grid);reportTabs.TabPages.Add(tab);
-        }
-        reports.Controls.Add(reportTabs);reports.Controls.Add(toolbar);
-        from.ValueChanged+=(_,_)=>RenderReports();to.ValueChanged+=(_,_)=>RenderReports();
-    }
-    void RenderReports(){
-        if(historical)return;
-        positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();
-        var q=manager.ChartQuote;
-        foreach(var p in manager.WorkspacePositions){
-            double? mark=selected?.ConId==p.ConId&&q.Fresh(DateTimeOffset.UtcNow)?q.Last:null;
-            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,p.Average,Fmt(mark),Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null));positions.Rows[idx].Tag=p;
-        }
-        foreach(var o in manager.WorkspaceOrders.Where(x=>x.Status is not ("Filled" or "Cancelled" or "ApiCancelled")))working.Rows.Add(o.Account,o.Symbol,o.Id,o.ClientId,o.Action,o.Type,o.Quantity,Fmt(o.Limit),Fmt(o.Stop),o.Status);
-        var rows=manager.WorkspaceExecutions.Where(x=>{var day=CachedChartMath.UKTime(x.Received).Date;return (!from.Checked||day>=from.Value.Date)&&(!to.Checked||day<=to.Value.Date);}).ToArray();
-        foreach(var x in rows){
-            executions.Rows.Add(x.Account,x.Symbol,x.ExecId,x.Side,x.Quantity,x.Price,x.Currency,x.BrokerTime,CachedChartMath.UKTime(x.Received).ToString("dd MMM yyyy HH:mm:ss"),Fmt(x.Commission),Fmt(x.Realized),x.CommissionCurrency);
-            if(x.Realized.HasValue)history.Rows.Add(x.Account,x.Symbol,x.ExecId,x.BrokerTime,Fmt(x.Realized),Fmt(x.Commission),x.CommissionCurrency);
-        }
-        foreach(var g in rows.GroupBy(x=>(Day:CachedChartMath.UKTime(x.Received).Date,x.Account,x.CommissionCurrency)).OrderByDescending(g=>g.Key.Day))summary.Rows.Add(g.Key.Day.ToString("yyyy-MM-dd"),g.Key.Account,g.Key.CommissionCurrency??"Unknown",g.Count(),g.Count(x=>x.Realized.HasValue),g.Any(x=>x.Realized.HasValue)?Fmt(g.Sum(x=>x.Realized??0)):"",g.Any(x=>x.Commission.HasValue)?Fmt(g.Sum(x=>x.Commission??0)):"",g.Count(x=>!x.Commission.HasValue));
-    }
-    void Export(){
-        if(reportTabs.SelectedTab?.Controls.OfType<DataGridView>().FirstOrDefault() is not { } grid)return;
-        using var dlg=new SaveFileDialog{Filter="CSV (*.csv)|*.csv",FileName="ASJR-"+reportTabs.SelectedTab.Text.Replace(" ","-")+".csv"};
-        if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-        try{var lines=new List<string>{string.Join(",",grid.Columns.Cast<DataGridViewColumn>().Select(c=>WorkspaceCsv.Cell(c.HeaderText)))};
-            foreach(DataGridViewRow row in grid.Rows)lines.Add(string.Join(",",row.Cells.Cast<DataGridViewCell>().Select(c=>WorkspaceCsv.Cell(c.Value))));
-            File.WriteAllLines(dlg.FileName,lines);
-        }catch(Exception ex){MessageBox.Show(this,ex.Message,"CSV export failed");}
     }
 }

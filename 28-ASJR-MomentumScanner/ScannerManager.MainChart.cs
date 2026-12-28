@@ -8,6 +8,7 @@ internal sealed partial class ScannerManager
     WorkspaceQuote workspaceQuote=WorkspaceQuote.Empty;
     string workspaceQuoteStatus="Not subscribed";
     public string WorkspaceQuoteStatus=>workspaceQuoteStatus;
+    public int WorkspaceQuoteConId=>ApiConnected?workspaceConId:0;
     public WorkspaceQuote ChartQuote=>ApiConnected?workspaceQuote:WorkspaceQuote.Empty;
     public string WorkspaceAccounts{get;private set;}="";
     public string WorkspaceEnvironment=>config.Int("Connection","Port") switch{4001=>"LIVE port",4002=>"PAPER port",_=>"Custom port"};
