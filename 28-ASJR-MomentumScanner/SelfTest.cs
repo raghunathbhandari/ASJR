@@ -16,6 +16,10 @@ internal static class SelfTest
         Check(longDraft.Move("Entry",151).Entry==151&&longDraft.Entry==150,"drag creates local draft only");
         Check(ChartOrderDraft.Create(true,true,10,150,1,2).Move("Entry",151).Entry==150,"market preview entry not draggable");
         var quoteNow=DateTimeOffset.UtcNow;
+        var audit=new PaperActivity(quoteNow,"DU123","TEST",101,"Entry","IBKR EXECUTION",150,"MKT ref",150.12,2,"broker time","exec123");
+        Check(audit.Display().Contains("MKT ref 150")&&audit.Display().Contains("Fill 150.12")&&audit.Display().Contains("IBKR time: broker time"),"paper order audit preserves requested versus actual execution");
+        Check(new PaperActivity(quoteNow,"DU123","TEST",101,"Entry","IBKR execution",Executed:150.12,ExecutionId:"x").Display().Contains("Req N/A"),"old execution cannot fabricate requested price");
+
         Check(new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow,quoteNow,quoteNow).Fresh(quoteNow),"fresh L1 bid ask");
         Check(!new WorkspaceQuote(149,150,149.5,1,2,3,quoteNow,quoteNow,quoteNow).Fresh(quoteNow)&&!WorkspaceQuote.Empty.Fresh(quoteNow),"delayed / unknown quote not live");
         Check(!new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow.AddSeconds(-16),quoteNow,quoteNow).Fresh(quoteNow),"stale side not fresh");

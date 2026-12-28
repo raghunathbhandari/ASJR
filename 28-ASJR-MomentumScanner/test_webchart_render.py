@@ -17,6 +17,8 @@ FIXTURE = r"""
 window.chrome=window.chrome||{};
 let receive;
 window.chrome.webview={addEventListener:(n,fn)=>receive=fn,postMessage:m=>{
+ if(m.type==="orderCancel"){document.body.dataset.orderCancel=JSON.stringify(m);return;}
+ if(m.type==="draftMove"){document.body.dataset.draftMove=JSON.stringify(m);return;}
  if(m.type==="error"){document.body.dataset.error=m.message;return;}
  if(m.type==="ready"){
   const bars=Array.from({length:1800},(_,i)=>{
@@ -67,6 +69,22 @@ def main():
                 page.wait_for_function("document.querySelectorAll('#main .order-line').length===3")
                 assert page.locator("#context1 .order-line,#context2 .order-line").count() == 0
                 assert page.evaluate("""()=>Array.from(document.querySelectorAll('#main .order-line')).every(e=>getComputedStyle(e).borderTopStyle==='solid'&&parseFloat(e.style.left)>0&&Math.abs(parseFloat(e.style.left)-panels[2].lastCandleX)<1)""")
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'Entry filled',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'SL',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:103},{name:'TP',price:150.5,color:'#6f6',movable:true,canCancel:true,orderId:102}]})""")
+                page.wait_for_function("document.querySelectorAll('#main .order-cancel').length===3")
+                assert page.locator("#context1 .order-cancel,#context2 .order-cancel").count()==0
+                assert page.locator("#main .order-line.drag").count()==2
+                assert page.locator("#main .order-head span").first.inner_text()=="Entry filled 150.00"
+                assert page.locator("#main .order-head span").first.evaluate("e=>getComputedStyle(e).fontSize")=="13px"
+                page.locator("#main .order-cancel").first.click()
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).orderId")==101
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).token")==1
+                handle=page.locator("#main .order-line.drag span").first
+                box=handle.bounding_box()
+                page.mouse.move(box["x"]+8,box["y"]+6)
+                page.mouse.down()
+                page.mouse.move(box["x"]+8,box["y"]-12,steps=4)
+                page.mouse.up()
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).name")=="SL"
                 page.evaluate("()=>window.sendFixture({type:'draft',token:1,lines:[]})")
                 assert page.locator(".hist-panel").count() == 2
                 page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")

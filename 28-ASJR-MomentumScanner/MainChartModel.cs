@@ -16,7 +16,7 @@ internal sealed record ChartOrderDraft(bool Buy,bool Market,int Quantity,double 
         "Entry" when !Market=>this with{Entry=Round(value)},
         "SL"=>this with{Stop=Round(value)},
         "TP"=>this with{Target=Round(value)},_=>this};
-    public ChartTradeLine[] Lines(bool movable)=>[new("Entry",Entry,Color.White,movable&&!Market),new("SL",Stop,Color.IndianRed,movable),new("TP",Target,Color.MediumSeaGreen,movable)];
+    public ChartTradeLine[] Lines(bool movable)=>[new("Entry",Entry,Buy?Color.MediumSeaGreen:Color.IndianRed,movable&&!Market,Caption:Buy?"BUY entry":"SELL entry"),new("SL",Stop,Color.IndianRed,movable),new("TP",Target,Color.MediumSeaGreen,movable)];
 }
 internal sealed record WorkspaceContract(int ConId,string Symbol,object Contract)
 {

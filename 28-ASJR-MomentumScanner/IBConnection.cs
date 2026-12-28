@@ -109,6 +109,12 @@ internal sealed class IBConnection : IDisposable
                 Build(first+1,first,exit,"LMT",draft.Target,false,"GTC"),
                 Build(first+2,first,exit,"STP",draft.Stop,true,"GTC")];
     }
+    public object BuildPaperMarketClose(int id,string account,bool buy,int qty,int parent){
+        dynamic o=Activator.CreateInstance(Type("Order"))!;
+        o.OrderId=id;o.Account=account;o.Action=buy?"BUY":"SELL";o.OrderType="MKT";o.TotalQuantity=(decimal)qty;
+        o.ParentId=0;o.Transmit=true;o.Tif="DAY";o.OutsideRth=false;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
+        return (object)o;
+    }
     public void PlacePaperOrder(int id,object contract,object order){
         if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
         client.placeOrder(id,(dynamic)contract,(dynamic)order);

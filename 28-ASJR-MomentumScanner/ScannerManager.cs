@@ -339,6 +339,7 @@ internal sealed partial class ScannerManager : IDisposable
             long pumpStart=System.Diagnostics.Stopwatch.GetTimestamp();
             for(int i=0;i<15000 && System.Diagnostics.Stopwatch.GetElapsedTime(pumpStart)<TimeSpan.FromMilliseconds(40) && ib.TryRead(out var evt);i++) Handle(evt.Name,evt.Args);
             var now=DateTimeOffset.UtcNow;
+            PumpPaperClose(now);
             while(candles.TryError(out var cacheError))log.Write("WARN",cacheError??"Candle cache write failed");
             if((ConnectionState is "CONNECTING" or "PORT OPEN" or "HANDSHAKE") && now-connectStarted>TimeSpan.FromSeconds(20)){Fail("FAILED","IBKR API handshake timed out; check Gateway API settings and client ID.");return;}
             if(!ApiConnected || !ib.Ready)return;

@@ -21,6 +21,7 @@ internal sealed class WebChartWorkspace : UserControl
     public bool Rendered {get;private set;}
     public event Action<string>? Failed;
     public event Action<string,double>? DraftMoved;
+    public event Action<string,int>? OrderCancelRequested;
     public WebChartWorkspace(string home)
     {
         profilePath=Path.Combine(home,"WebView2");
@@ -61,6 +62,7 @@ internal sealed class WebChartWorkspace : UserControl
             if(type=="rendered"){Rendered=true;return;}
             if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
                 DraftMoved?.Invoke(n.GetString()!,price);
+            if(type=="orderCancel"&&m.TryGetProperty("name",out var cn)&&cn.GetString() is ("Entry" or "SL" or "TP")&&m.TryGetProperty("orderId",out var cid)&&cid.TryGetInt32(out int id)&&id>0)OrderCancelRequested?.Invoke(cn.GetString()!,id);
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }
     void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
@@ -91,7 +93,7 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetDraft(ChartTradeLine[] lines)
     {
-        Post(JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable})}));
+        Post(JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition})}));
     }
     internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
     {

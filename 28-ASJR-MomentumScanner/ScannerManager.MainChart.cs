@@ -90,11 +90,13 @@ internal sealed partial class ScannerManager
         try{File.WriteAllText(JournalPath+".tmp",JsonSerializer.Serialize(workspaceExecutions.Values.ToArray()));File.Move(JournalPath+".tmp",JournalPath,true);}
         catch(Exception ex){log.Write("WARN","MainChart execution history write failed: "+ex.Message);}
     }
-    public void RequestWorkspaceReports()
+    public void RequestWorkspaceReports()=>RequestWorkspaceReports(true,false);
+    void RequestWorkspaceReports(bool show,bool closeCheck)
     {
         if(!ApiConnected||HistoricalMode)return;
         // Never issue overlapping unnumbered open-order/position snapshots.
-        workspaceReportsVisible=true;
+        workspaceReportsVisible|=show;
+        if(PaperCloseBusy&&!closeCheck)return;
         if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
         LoadWorkspaceJournal();
         if(workspaceReportsActive)try{ib.StopPositions();}catch{}
@@ -177,7 +179,7 @@ internal sealed partial class ScannerManager
                 var row=new WorkspaceExecution(acct,exec,Int(ec,"ConId"),Str(ec,"Symbol"),Str(x,"Side"),Num(x,"Shares")??0,Num(x,"Price")??0,Str(ec,"Currency"),Str(x,"Time"),DateTimeOffset.UtcNow);
                 if(workspaceExecutions.TryGetValue(key,out var existing))row=row with{Received=existing.Received,Commission=existing.Commission,Realized=existing.Realized,CommissionCurrency=existing.CommissionCurrency};
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};
-                workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
+                AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
             case "execDetailsEnd":
                 if(a.Length>0&&Convert.ToInt32(a[0])==workspaceExecRequest){executionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;}return true;
             case "commissionReport":
