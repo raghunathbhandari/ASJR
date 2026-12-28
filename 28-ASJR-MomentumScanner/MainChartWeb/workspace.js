@@ -80,7 +80,19 @@ function drawOrders(p){
  p.orders.replaceChildren();if(!p.main||!p.scale||!Number.isFinite(p.lastCandleX)||p.lastCandleX<0||p.lastCandleX>p.scale.axis)return;
  const heads=[];for(const d of draft){const y=p.scale.y(d.price);if(!Number.isFinite(y)||y<0||y>p.scale.floor)continue;
   const line=control("div","","order-line"+(p.main&&d.movable?" drag":""));line.style.top=y+"px";const start=Math.min(p.scale.axis,Math.max(0,p.lastCandleX));line.style.left=start+"px";line.style.width=(p.scale.axis-start)+"px";line.style.color=d.color;const label=control("span",(d.caption||d.name)+" "+d.price.toFixed(2));const head=control("div","","order-head");head.append(label);line.append(head);p.orders.append(line);
-  if(d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0){line.classList.add("has-cancel");const cancel=control("button","×","order-cancel");cancel.title=(d.closePosition?"Close filled position at market":"Cancel working "+d.name)+" #"+d.orderId+" (confirmation required)";cancel.setAttribute("aria-label",cancel.title);cancel.onpointerdown=e=>{e.preventDefault();e.stopPropagation();send({type:"orderCancel",token:snapshot.token,name:d.name,orderId:d.orderId});};head.append(cancel);}let hx=Math.min(start,p.scale.axis-head.offsetWidth);for(const h of heads){if(Math.abs(y-h.y)<22&&hx<h.x+h.w&&hx+head.offsetWidth>h.x)hx=h.x-head.offsetWidth-4;}hx=Math.max(0,hx);head.style.left=(hx-start)+"px";heads.push({x:hx,y,w:head.offsetWidth});
+  line.classList.add("has-cancel");
+  const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0;
+  const addCancel=(parent,right=false)=>{
+   const cancel=control("button","×","order-cancel");
+   cancel.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working "+d.name)+" #"+d.orderId+" (confirmation required)":"Order action unavailable: use IBKR Gateway/TWS for read-only orders";
+   cancel.setAttribute("aria-label",cancel.title);
+   if(right){cancel.style.position="absolute";cancel.style.right="0";cancel.style.top="-11px";}
+   if(!allowed){cancel.setAttribute("aria-disabled","true");cancel.style.opacity=".55";cancel.style.cursor="not-allowed";}
+   cancel.onpointerdown=e=>{e.preventDefault();e.stopPropagation();if(allowed&&snapshot)send({type:"orderCancel",token:snapshot.token,name:d.name,orderId:d.orderId});else status.textContent=cancel.title;};
+   parent.append(cancel);
+  };
+  addCancel(head);addCancel(line,true);
+  let hx=Math.min(start,p.scale.axis-head.offsetWidth);for(const h of heads){if(Math.abs(y-h.y)<22&&hx<h.x+h.w&&hx+head.offsetWidth>h.x)hx=h.x-head.offsetWidth-4;}hx=Math.max(0,hx);head.style.left=(hx-start)+"px";heads.push({x:hx,y,w:head.offsetWidth});
   if(p.main&&d.movable)label.onpointerdown=e=>{e.preventDefault();e.stopPropagation();p.dragging=d.name;label.setPointerCapture(e.pointerId);const move=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);if(Number.isFinite(price)&&price>0){line.style.top=(ev.clientY-p.host.getBoundingClientRect().top)+"px";label.textContent=(d.caption||d.name)+" "+price.toFixed(2);}};label.onpointermove=move;label.onpointerup=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);p.dragging=null;label.onpointermove=null;label.onpointerup=null;if(Number.isFinite(price)&&price>0)send({type:"draftMove",token:snapshot.token,name:d.name,price,orderId:d.orderId||0});drawOrders(p);};label.onpointercancel=()=>{p.dragging=null;drawOrders(p);};};
  }
 }
