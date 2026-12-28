@@ -39,6 +39,7 @@ window.chrome.webview={addEventListener:(n,fn)=>receive=fn,postMessage:m=>{
  }
 }};
 window.addEventListener("error",e=>document.body.dataset.error=e.message);
+window.sendFixture=m=>receive({data:m});
 """
 
 def main():
@@ -62,6 +63,24 @@ def main():
                     im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
                     pixels = Counter(im.getdata())
                     assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "Candles hidden behind chart canvas"
+                assert page.locator(".hist-panel").count() == 2
+                page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")
+                page.wait_for_function("panels.every(p=>p.chart.bars.at(-1).close===151.5)")
+                assert page.evaluate("panels[2].chart.bars.at(-1).delta") == 50
+                assert page.locator("#main .hist-title").nth(1).inner_text().find("classified live") >= 0
+                grip = page.locator("#main .grip").first
+                volume = page.locator("#main .hist-panel").first
+                start = volume.bounding_box()["height"]
+                box = grip.bounding_box()
+                page.mouse.move(box["x"]+20,box["y"]+3)
+                page.mouse.down()
+                page.mouse.move(box["x"]+20,box["y"]-35,steps=5)
+                page.mouse.up()
+                assert volume.bounding_box()["height"] > start, "Volume height did not resize"
+                page.locator("#main label").filter(has_text="Vol").first.click()
+                assert not volume.is_visible()
+                page.locator("#main label").filter(has_text="Vol").first.click()
+                assert volume.is_visible()
                 plot = page.locator("#main .plot")
                 before = plot.screenshot()
                 # Use real mouse input, not a programmatic range change.

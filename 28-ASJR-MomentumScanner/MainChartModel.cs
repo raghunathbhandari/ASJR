@@ -29,6 +29,17 @@ internal sealed record WorkspaceQuote(double? Bid,double? Ask,double? Last,doubl
     public bool Fresh(DateTimeOffset now)=>DataType==1&&Bid is >0&&Ask is >0&&Ask>=Bid&&BidAt.HasValue&&AskAt.HasValue&&
        now-BidAt.Value<=TimeSpan.FromSeconds(15)&&now-AskAt.Value<=TimeSpan.FromSeconds(15);
 }
+// Live-only capture; no tick backfill or durable cache writes. Unknown-side trades
+// count toward observed volume, but never towards signed delta.
+internal sealed record WorkspaceLiveMinute(long Time,double Open,double High,double Low,double Close,double Volume,double Buy,double Sell,double Unknown,long LastTime)
+{
+    public static WorkspaceLiveMinute First(long at,double price,double size,int side)
+        =>new(at/60*60,price,price,price,price,size,side>0?size:0,side<0?size:0,side==0?size:0,at);
+    public WorkspaceLiveMinute Add(long at,double price,double size,int side)
+        =>this with{High=Math.Max(High,price),Low=Math.Min(Low,price),Close=at>=LastTime?price:Close,LastTime=Math.Max(at,LastTime),Volume=Volume+size,Buy=Buy+(side>0?size:0),Sell=Sell+(side<0?size:0),Unknown=Unknown+(side==0?size:0)};
+    public static int Side(WorkspaceQuote quote,DateTimeOffset now,double price)
+        =>!quote.Fresh(now)||quote.Bid>=quote.Ask?0:price>=quote.Ask!.Value?1:price<=quote.Bid!.Value?-1:0;
+}
 internal sealed record WorkspacePosition(string Account,int ConId,string Symbol,string Currency,double Quantity,double Average);
 internal sealed record WorkspaceOrder(string Account,int ClientId,int Id,int PermId,int ConId,string Symbol,string Action,string Type,double Quantity,double? Limit,double? Stop,string Status);
 internal sealed record WorkspaceExecution(string Account,string ExecId,int ConId,string Symbol,string Side,double Quantity,double Price,string Currency,string BrokerTime,DateTimeOffset Received,double? Commission=null,double? Realized=null,string? CommissionCurrency=null);

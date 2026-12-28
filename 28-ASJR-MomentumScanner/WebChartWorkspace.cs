@@ -17,6 +17,7 @@ internal sealed class WebChartWorkspace : UserControl
     bool ready,failed;
     int token;
     double? lastQuote;
+    int liveRevision=-1;
     public bool Rendered {get;private set;}
     public event Action<string>? Failed;
     public event Action<string,double>? DraftMoved;
@@ -63,7 +64,7 @@ internal sealed class WebChartWorkspace : UserControl
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }
     void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
-    public void NewTicker(){token++;Rendered=false;lastQuote=null;pending=null;}
+    public void NewTicker(){token++;Rendered=false;lastQuote=null;liveRevision=-1;pending=null;}
     public void SetSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes)
     {
         if(failed||IsDisposed)return;
@@ -73,6 +74,20 @@ internal sealed class WebChartWorkspace : UserControl
     {
         if(!ready||!Rendered||price==lastQuote)return;lastQuote=price;
         Post(JsonSerializer.Serialize(new{type="quote",token,price}));
+    }
+    public void SetLiveMinutes(int revision,WorkspaceLiveMinute[] minutes,string status)
+    {
+        if(!ready||!Rendered||liveRevision==revision)return;
+        liveRevision=revision;
+        var rows=minutes.Select(m=>{
+            var at=DateTimeOffset.FromUnixTimeSeconds(m.Time);var day=MarketMath.ET(at).Date;
+            var close=CachedChartMath.At(day,MarketMath.RegularCloseHour(day));
+            var starts=new[]{CachedChartMath.At(day,0),CachedChartMath.At(day,4),CachedChartMath.At(day,9,30),close,CachedChartMath.At(day,20)};
+            var start=starts.Where(x=>x<=at).Max();
+            var buckets=new[]{1,5,15,30,60}.ToDictionary(tf=>tf.ToString(),tf=>start.AddMinutes(Math.Floor((at-start).TotalMinutes/tf)*tf).ToUnixTimeSeconds());
+            return new{time=m.Time,open=m.Open,high=m.High,low=m.Low,close=m.Close,volume=m.Volume,buy=m.Buy,sell=m.Sell,unknown=m.Unknown,last=m.LastTime,period_day=day.ToString("yyyy-MM-dd"),rth=MarketMath.IsRth(at),buckets};
+        });
+        Post(JsonSerializer.Serialize(new{type="liveMinutes",token,rows,status}));
     }
     public void SetDraft(ChartTradeLine[] lines)
     {

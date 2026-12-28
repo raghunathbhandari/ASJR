@@ -89,6 +89,8 @@ internal sealed class IBConnection : IDisposable
     }
     public void CancelScan(int id){if(Ready)client!.cancelScannerSubscription(id);}
     public void CancelHistory(int id){if(Ready)client!.cancelHistoricalData(id);}
+    public void TradeTicks(int id,object contract)=>client!.reqTickByTickData(id,(dynamic)contract,"Last",0,false);
+    public void CancelTradeTicks(int id){if(Ready)client!.cancelTickByTickData(id);}
     public void CancelQuote(int id){if(Ready)client!.cancelMktData(id);}
     public void ReadPositions()=>client!.reqPositions();
     public void StopPositions(){if(Ready)client!.cancelPositions();}

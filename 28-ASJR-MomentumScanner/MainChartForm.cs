@@ -217,6 +217,7 @@ internal sealed class MainChartForm : Form
         }
         if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
         if(chartHasCandles&&(webChart?.Rendered==true||charts.Length==3)&&!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
+        if(webChart?.Rendered==true&&subscribed&&!historical&&selected!=null)manager.EnsureWorkspaceTrades(selected);
         var q=manager.ChartQuote;
         connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus);
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
@@ -226,7 +227,7 @@ internal sealed class MainChartForm : Form
         }
         UpdateDom(q);
         double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
-        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);
+        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus);
     }
     void CompactDom(){
         dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;

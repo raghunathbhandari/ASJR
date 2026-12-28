@@ -559,6 +559,7 @@ internal sealed partial class ScannerManager : IDisposable
                         historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);
                         log.Write("WARN","History pacing response: paused new history requests for 15 seconds; no immediate retries.");
                     }
+                    if(failedId==workspaceTradeId&&errorCode is (200 or 321 or 354 or 420 or 10167 or 10168 or 10186 or 10190 or 10189))WorkspaceTradeError(failedId,msg);
                     if(failedId==workspaceQuoteId&&failedId>0&&errorCode is (200 or 321 or 354 or 10167 or 10168 or 10186)){InvalidateWorkspaceQuote();workspaceQuoteStatus=msg;}
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
                         if(failedId==manualChartLookupId&&failedId>0)EndWorkspaceLookup(failedId,false);

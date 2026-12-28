@@ -4,7 +4,35 @@ namespace ASJR.Scanner;
 
 internal sealed partial class ScannerManager
 {
-    int workspaceQuoteId,workspaceConId,workspaceExecRequest;
+    int workspaceQuoteId,workspaceConId,workspaceExecRequest,workspaceTradeId;
+    readonly Dictionary<int,DateTimeOffset> workspaceTradeRequests=new();
+    readonly SortedDictionary<long,WorkspaceLiveMinute> workspaceLive=new();
+    bool workspaceTradeAttempted;
+    public int WorkspaceLiveRevision{get;private set;}
+    public string WorkspaceTradeStatus{get;private set;}="Trade ticks not subscribed";
+    public WorkspaceLiveMinute[] WorkspaceLiveMinutes=>workspaceLive.Values.ToArray();
+    public void EnsureWorkspaceTrades(WorkspaceContract contract)
+    {
+        if(!ApiConnected||HistoricalMode||workspaceConId!=contract.ConId||workspaceTradeAttempted)return;
+        var now=DateTimeOffset.UtcNow;
+        if(workspaceTradeRequests.TryGetValue(contract.ConId,out var previous)&&now-previous<TimeSpan.FromSeconds(15)){WorkspaceTradeStatus="Trade ticks pacing wait";return;}
+        workspaceTradeAttempted=true;workspaceTradeRequests[contract.ConId]=now;workspaceTradeId=Id();
+        try{ib.TradeTicks(workspaceTradeId,contract.Contract);WorkspaceTradeStatus="Waiting for live trade ticks";log.Write("INFO","MainChart live Last ticks (no backfill) "+contract.Symbol);}
+        catch(Exception ex){workspaceTradeId=0;WorkspaceTradeStatus="Trade ticks unavailable";log.Write("WARN",ex.GetBaseException().Message);}
+        WorkspaceLiveRevision++;
+    }
+    void StopWorkspaceTrades()
+    {
+        int id=workspaceTradeId;workspaceTradeId=0;workspaceTradeAttempted=false;workspaceLive.Clear();WorkspaceLiveRevision++;
+        WorkspaceTradeStatus="Trade ticks not subscribed";
+        if(id>0){ExpectCancel(id);try{ib.CancelTradeTicks(id);}catch{}}
+    }
+    void WorkspaceTradeError(int id,string message)
+    {
+        if(id<=0||id!=workspaceTradeId)return;
+        workspaceTradeId=0;WorkspaceTradeStatus="Trade ticks unavailable: "+message;WorkspaceLiveRevision++;
+    }
+
     WorkspaceQuote workspaceQuote=WorkspaceQuote.Empty;
     string workspaceQuoteStatus="Not subscribed";
     public string WorkspaceQuoteStatus=>workspaceQuoteStatus;
@@ -47,7 +75,7 @@ internal sealed partial class ScannerManager
     public void InvalidateWorkspaceQuote(){workspaceQuote=WorkspaceQuote.Empty;workspaceQuoteStatus="L1 unavailable / stale";}
     public void StopWorkspaceQuote()
     {
-        int id=workspaceQuoteId;workspaceQuoteId=workspaceConId=0;InvalidateWorkspaceQuote();
+        StopWorkspaceTrades();int id=workspaceQuoteId;workspaceQuoteId=workspaceConId=0;InvalidateWorkspaceQuote();
         if(id>0){ExpectCancel(id);try{ib.CancelQuote(id);}catch(Exception ex){log.Write("WARN","MainChart cancel L1: "+ex.GetBaseException().Message);}}
     }
     string JournalPath=>Path.Combine(path,"MainChartExecutions.json");
@@ -98,6 +126,15 @@ internal sealed partial class ScannerManager
     static int Int(object? obj,string name)=>(int)(Num(obj,name)??0);
     bool HandleWorkspaceEvent(string name,object?[] a)
     {
+        if(name=="tickByTickAllLast"&&a.Length>=5&&workspaceTradeId>0&&Convert.ToInt32(a[0])==workspaceTradeId){
+            var now=DateTimeOffset.UtcNow;long at=Convert.ToInt64(a[2]);
+            if(!ApiConnected||HistoricalMode||workspaceQuote.DataType is 2 or 3 or 4||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
+            if(BrokerNumber(a[3]) is not { } price||price<=0||BrokerNumber(a[4]) is not { } size||size<=0)return true;
+            long minute=at/60*60;int side=WorkspaceLiveMinute.Side(workspaceQuote,now,price);
+            workspaceLive[minute]=workspaceLive.TryGetValue(minute,out var old)?old.Add(at,price,size,side):WorkspaceLiveMinute.First(at,price,size,side);
+            while(workspaceLive.Count>1500)workspaceLive.Remove(workspaceLive.Keys.First());
+            WorkspaceTradeStatus="Live trade ticks";WorkspaceLiveRevision++;return true;
+        }
         if(name=="managedAccounts"){WorkspaceAccounts=Convert.ToString(a[0])??"";WorkspaceReportRevision++;return false;}
         if(workspaceQuoteId>0&&a.Length>=2&&name is ("marketDataType" or "tickPrice" or "tickSize")&&Convert.ToInt32(a[0])==workspaceQuoteId){
             var q=workspaceQuote;int field=Convert.ToInt32(a[1]);var now=DateTimeOffset.UtcNow;

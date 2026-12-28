@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.21 — Live forming candles and main-chart volume panels
+- One live-only IBKR Last tick-by-tick subscription (0 history ticks), plus existing L1 bid/ask/last. Selected ticker only, 15-second same-contract pacing, cancellation on ticker change/close/disconnect. Actual paired trade price and size are aggregated by minute; received trades at fresh bid/ask are classified, inside-spread or stale/locked quotes unknown. Signed delta is classified buy minus sell, not exchange-provided aggressor side. No ticks or delta backfill.
+- All three charts merge captured live minutes after the last authoritative completed cached minute, including higher timeframes; cached data replaces temporary live OHLCV when history catches up and never double-counts. Delta remains observed only, unknown or absent is N/A. Live capture reset on symbol switch/reconnect; volume for forming bars may be partial. Existing estimated VWAP and profiles use cached candles only.
+- Main chart only: independent Volume and Delta histograms with checkbox show/hide, draggable heights, saved preferences and common visible time coordinates. Candle/Line/Renko modes from Web V2; footprint and balloon disabled until trustworthy price-level tick capture exists. Renko hides time-based volume/delta (not apportioned to synthetic bricks). Historical gold dots suppressed on all three workspace charts. Existing preview-only trade panel unchanged.
+- Node merge tests and real Chromium fixture (live update across three charts, delta, show/hide, resize, scroll) passed. Actual IBKR tick entitlement/feed and Windows visual validation remain operator tests.
+
 ## Release 2.0.20 — Web chart canvas visibility fix
 - Fixed stacking order: Lightweight Charts generates internal z-index 1/2 canvases, which covered our transparent native series/custom candle overlay. Isolated the library host at z-index 0 and set the existing overlay at z-index 2; order layer remains at z-index 5. Pointer-events remain disabled on the overlay so native scroll/zoom works.
 - Confirmed with real Chromium and synthetic cached candle fixtures: old CSS reproduces blank candles, new CSS visibly paints all three charts. Added optional `test_webchart_render.py` screenshot-based regression (Playwright/Pillow, no broker access). Scroll/zoom response passed.

@@ -280,7 +280,7 @@ function create(host,overlay,options={}){
    ctx.save();ctx.font="10px system-ui";ctx.textAlign="center";ctx.textBaseline="bottom";
    for(const label of analytical.candidate){const low=label.endsWith("low"),y=low?yl+12:yh-3;ctx.fillStyle=low?"#269b58":"#d64b55";ctx.fillText(label,x,Math.max(12,Math.min(floor-2,y)),Math.max(24,half*2));}ctx.restore();
   }
-  if(b.source==="historical"||b.source==="mixed"){ctx.fillStyle=palette.historic;ctx.beginPath();ctx.arc(x,yh-5,2,0,Math.PI*2);ctx.fill();}
+  if(!latest.scanner_workspace&&(b.source==="historical"||b.source==="mixed")){ctx.fillStyle=palette.historic;ctx.beginPath();ctx.arc(x,yh-5,2,0,Math.PI*2);ctx.fill();}
  }
  if(chartMode==="balloon"){
   const tf=Number(latest.timeframe)*60,candidates=[];
@@ -332,7 +332,7 @@ function create(host,overlay,options={}){
   overlay.dataset.referenceLabels=String(refs.length);
   overlay.dataset.referenceAxisTags=String(axisOptions.filter(r=>r.axisLabelVisible).length);
 
-  options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars,picked});
+  options.onDraw?.({legend,scale:{y:p=>series.priceToCoordinate(p),price:y=>series.coordinateToPrice(y),floor,axis:right},bars:displayBars,picked,visible:bars,spacing,x:t=>chart.timeScale().timeToCoordinate(t)});
  }
  return {update,clear,fit,setScannerMark,setTransportStale,setDraft(value,prices=[]){draft=value;orderPrices=prices.filter(num);lastSettings={...lastSettings,draft:value};},setMode,setPalette,select,schedule,linkCrosshair,setReferenceVisibility,setAnalysis,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }

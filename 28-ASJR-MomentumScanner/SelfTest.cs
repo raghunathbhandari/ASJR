@@ -19,6 +19,9 @@ internal static class SelfTest
         Check(new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow,quoteNow,quoteNow).Fresh(quoteNow),"fresh L1 bid ask");
         Check(!new WorkspaceQuote(149,150,149.5,1,2,3,quoteNow,quoteNow,quoteNow).Fresh(quoteNow)&&!WorkspaceQuote.Empty.Fresh(quoteNow),"delayed / unknown quote not live");
         Check(!new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow.AddSeconds(-16),quoteNow,quoteNow).Fresh(quoteNow),"stale side not fresh");
+        var liveMinute=WorkspaceLiveMinute.First(120,100,10,1).Add(121,102,5,-1).Add(122,99,7,0);
+        Check(liveMinute.Open==100&&liveMinute.High==102&&liveMinute.Low==99&&liveMinute.Close==99&&liveMinute.Volume==22&&liveMinute.Buy-liveMinute.Sell==5&&liveMinute.Unknown==7,"live trade OHLC/size and unknown delta");
+        Check(WorkspaceLiveMinute.Side(WorkspaceQuote.Empty,quoteNow,100)==0,"no quote no inferred aggressor");
         Check(ScannerManager.BrokerNumber(double.MaxValue)==null&&ScannerManager.BrokerNumber("0")==0,"SDK unset sentinel distinct from zero");
         Check(WorkspaceCsv.Cell("=1+1")=="\"'=1+1\""&&WorkspaceCsv.Cell("x,y")=="\"x,y\"","CSV escape and formula guard");
         // Market overview shares raw IBKR bars, never substitutes a different
