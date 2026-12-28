@@ -397,7 +397,7 @@ internal sealed partial class MainForm : Form
         if(scanner!=null)scanner.ChangeDate(Change);else Change();
         try{config.Save(ConfigPath);}catch(Exception ex){log.Write("WARN","Date setting save: "+ex.Message);}
         foreach(var k in v2Grids.Keys){v2Rows[k]=[];v2ScanInfo[k]="Date changed — waiting for calculation";PaintV2Rows(k);v2DetailHeadings[k].Text="Ticker details • waiting for selected date";}
-        marketView.Pump(config,true);PaintMarketView();Render();RefreshStatus();RefreshV2Status();
+        RefreshBothMarketViews();Render();RefreshStatus();RefreshV2Status();
     }
     void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}

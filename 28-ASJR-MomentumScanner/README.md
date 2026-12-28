@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.14 — Market View Today / Yesterday
+
+- Two nested tabs around the existing index and sector tables, not new main scanner tabs. Today is selected initially; Yesterday retains the prior completed US trading session (not a literal weekend/holiday calendar date). Calendar seasonality and streak outlook remain below.
+- Separate manual Refresh buttons, last completed scan date/time (UK), elapsed seconds and status per tab; logs contain individual Market View durations. Top Refresh Market View refreshes both. Today refreshes five minutes after completion while global auto scan is enabled; backdate/manual mode has no automatic periodic refresh. Startup/date change loads selected date. Yesterday is cached for the effective date and refreshed manually.
+- Today shows last available completed Yahoo 1m close, signed change from the prior regular daily close, actual candle UK time and source state. Includes available extended-hours prints, bounded to selected US date and cutoff. Yahoo can be delayed, limited in historical intraday coverage or missing overnight prints. No synthetic prices, no prior-date price substitution. Missing baseline or price yields N/A. No IBKR requests.
+- Yahoo minute OHLCV is retained under MarketHistory/Intraday/<symbol>/<date>.csv, shared by live/backdate, with overlapping tail fetch and deduplication. Daily historical cache unchanged. Bounded three-worker downloads. Offline tests verify date/cutoff, raw close comparison, cache reuse and missing-day behavior. Windows visual and provider availability require user testing.
+
 ## Release 2.0.13 — 24-hour candle data and live signals
 
 - User's premarket test on 28 Dec returned 100 nonempty, successful history requests but RTH-only calculations left the details table blank. All primary price, Gain %, observed Today Vol, and exact timestamp 5/15/30-minute momentum now use all valid completed 1m candles of the effective New York calendar date, 00:00 to next midnight (including any overnight, premarket, regular and after-hours prints supplied by IBKR). Gain uses prior regular daily close; Today Vol is the sum of observed volume, not a guarantee of complete volume; change uses first observed day open. Daily average volume/ATR retain official daily baseline; optional legacy same-time RVOL remains RTH-only and may be N/A. Opening gap remains 09:30 open vs prior close, unavailable until the actual opening candle. No provider data or missing values fabricated.

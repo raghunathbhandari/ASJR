@@ -3,7 +3,9 @@ namespace ASJR.Scanner;
 internal sealed partial class MainForm
 {
     MarketViewWorker marketView=null!;
-    readonly DataGridView marketIndices=NewGrid(),marketSectors=NewGrid(),marketCalendar=NewGrid(),marketStreak=NewGrid();
+    readonly DataGridView marketIndices=NewGrid(),marketSectors=NewGrid(),marketCalendar=NewGrid(),marketStreak=NewGrid(),marketTodayIndices=NewGrid(),marketTodaySectors=NewGrid();
+    readonly ThemeButton todayRefresh=new(){Text="Refresh Today",AutoSize=true,Height=38},yesterdayRefresh=new(){Text="Refresh Yesterday",AutoSize=true,Height=38};
+    readonly Label todayTiming=new(){AutoSize=true,Padding=new Padding(8,9,0,0)},yesterdayTiming=new(){AutoSize=true,Padding=new Padding(8,9,0,0)};
     readonly Label marketStreakSummary=new(){Dock=DockStyle.Top,Height=64,TextAlign=ContentAlignment.MiddleLeft};
     readonly ThemeButton marketRefresh=new(){Text="Refresh Market View",AutoSize=true,Height=38};
     readonly Label marketStatus=new(){AutoSize=true,Padding=new Padding(10,9,0,0)};
@@ -12,12 +14,16 @@ internal sealed partial class MainForm
     TabPage BuildMarketPage()
     {
         var page=new TabPage("Market View"){Padding=new Padding(12)};
-        foreach(var grid in new[]{marketIndices,marketSectors,marketCalendar,marketStreak}){
+        foreach(var grid in new[]{marketIndices,marketSectors,marketCalendar,marketStreak,marketTodayIndices,marketTodaySectors}){
             grid.RowTemplate.Height=36;
             grid.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0&&e.ColumnIndex==0&&grid.Rows[e.RowIndex].Cells[0].Value is string s)OpenChart(s);};
         }
         foreach(var grid in new[]{marketIndices,marketSectors}){
             AddColumns(grid,[("Ticker",75),("Market",160),("Close",95),("Change %",95)]);
+            AddCopyMenu(grid,false,true);
+        }
+        foreach(var grid in new[]{marketTodayIndices,marketTodaySectors}){
+            AddColumns(grid,[("Ticker",70),("Market",135),("Price",85),("Change %",85),("Last UK",85),("Data",85)]);
             AddCopyMenu(grid,false,true);
         }
         AddColumns(marketCalendar,[("Ticker",70),("Period",90),("Calendar",155),("Up %",75),("Down %",75),("Flat %",68),("Mean %",75),("Samples",70),("History Bias",105)]);
@@ -38,6 +44,22 @@ internal sealed partial class MainForm
         previous.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));previous.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
         previous.Controls.Add(Section("Index ETFs — Previous US session",marketIndices),0,0);
         previous.Controls.Add(Section("Sector performance / industry ETFs",marketSectors),1,0);
+        var daily=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1};
+        daily.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));daily.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));
+        daily.Controls.Add(Section("Index ETFs — Today",marketTodayIndices),0,0);
+        daily.Controls.Add(Section("Sector performance / industry ETFs — Today",marketTodaySectors),1,0);
+        TabPage QuoteTab(string title,Control table,ThemeButton refresh,Label timing)
+        {
+            var tab=new TabPage(title);
+            var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=46,WrapContents=false,AutoScroll=true};
+            toolbar.Controls.AddRange([refresh,timing]);
+            tab.Controls.Add(table);tab.Controls.Add(toolbar);return tab;
+        }
+        var quoteTabs=new TabControl{Dock=DockStyle.Fill};
+        quoteTabs.TabPages.Add(QuoteTab("Today",daily,todayRefresh,todayTiming));
+        quoteTabs.TabPages.Add(QuoteTab("Yesterday (previous US session)",previous,yesterdayRefresh,yesterdayTiming));
+        todayRefresh.Click+=(_,_)=>{marketView.PumpToday(config,MarketAuto(),true);PaintMarketView();};
+        yesterdayRefresh.Click+=(_,_)=>{marketView.Pump(config,true);PaintMarketView();};
         var calendarPanel=Section("Calendar seasonality — approximately 10 years of completed periods",marketCalendar);
         var explanation=new Label{Dock=DockStyle.Bottom,Height=45,TextAlign=ContentAlignment.MiddleLeft,Text="Source: Yahoo daily adjusted closes. This Month = month of year; This Week = week number within the Monday's month; Today = weekday.\nUp/Down percentages are historical frequencies, not forecasts or trading signals. Weekends: weekday sample may be unavailable."};
         calendarPanel.Controls.Add(explanation);
@@ -51,9 +73,9 @@ internal sealed partial class MainForm
         marketDetails.TabPages.Add(calendarTab);marketDetails.TabPages.Add(streakTab);
         var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
         content.RowStyles.Add(new RowStyle(SizeType.Percent,55));content.RowStyles.Add(new RowStyle(SizeType.Percent,45));
-        content.Controls.Add(previous,0,0);content.Controls.Add(marketDetails,0,1);
+        content.Controls.Add(quoteTabs,0,0);content.Controls.Add(marketDetails,0,1);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};
-        marketRefresh.Click+=(_,_)=>{marketView.Pump(config,true);PaintMarketView();};
+        marketRefresh.Click+=(_,_)=>{RefreshBothMarketViews();};
         var historyFolder=new ThemeButton{Text="Open History Folder",AutoSize=true,Height=38};
         historyFolder.Click+=(_,_)=>{try{Directory.CreateDirectory(marketView.HistoryDirectory);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(marketView.HistoryDirectory){UseShellExecute=true});}
             catch(Exception ex){log.Write("WARN","Market history folder: "+ex.Message);MessageBox.Show(this,ex.Message,"Market history folder");}};
@@ -63,14 +85,19 @@ internal sealed partial class MainForm
         page.Controls.Add(content);page.Controls.Add(marketStreakSummary);page.Controls.Add(marketDate);page.Controls.Add(bar);
         return page;
     }
+    bool MarketAuto()=>!Backdate.Enabled(config)&&(scanner?.AutoScan??config.Bool("V2","AutoScan",true));
+    void RefreshBothMarketViews()
+    {
+        marketView.Pump(config,true);marketView.PumpToday(config,MarketAuto(),true);PaintMarketView();
+    }
     void PumpMarketView()
     {
-        marketView.Pump(config);
+        marketView.Pump(config);marketView.PumpToday(config,MarketAuto());
         if(marketRevision!=marketView.Revision){marketRevision=marketView.Revision;PaintMarketView();}
     }
     void RefreshMarketTheme()
     {
-        foreach(var grid in new[]{marketIndices,marketSectors,marketCalendar,marketStreak}){
+        foreach(var grid in new[]{marketIndices,marketSectors,marketCalendar,marketStreak,marketTodayIndices,marketTodaySectors}){
             grid.Font=Font;grid.RowTemplate.Height=Math.Max(36,Font.Height+10);
         }
         marketDate.ForeColor=theme.Accent;marketStreakSummary.ForeColor=theme.Accent;
@@ -79,8 +106,14 @@ internal sealed partial class MainForm
     void PaintMarketView()
     {
         if(marketView==null)return;
-        marketRefresh.Enabled=!marketView.Busy;
-        marketStatus.Text=marketView.Status;
+        marketRefresh.Enabled=!marketView.Busy&&!marketView.TodayBusy;
+        yesterdayRefresh.Enabled=!marketView.Busy;
+        todayRefresh.Enabled=!marketView.TodayBusy;
+        string UK(DateTimeOffset? at,string format)=>at.HasValue?TimeZoneInfo.ConvertTime(at.Value,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString(format):"N/A";
+        string Timing(DateTimeOffset? at,double? secs)=>$"Last scan: {UK(at,"dd MMM yyyy HH:mm:ss")} UK | Total: {Number(secs,"0.00")} s";
+        yesterdayTiming.Text=Timing(marketView.PriorLastScan,marketView.PriorSeconds)+" | "+marketView.Status;
+        todayTiming.Text=Timing(marketView.TodayLastScan,marketView.TodaySeconds)+" | "+marketView.TodayStatus;
+        marketStatus.Text="Yahoo data may be delayed | Today: available 1m candles vs prior close";
         string today=Backdate.Day(config);
         var data=marketView.Snapshot?.AsOf==today?marketView.Snapshot:null;
         marketDate.Text=data==null?"Previous US session: unavailable • no market data yet":
@@ -104,6 +137,26 @@ internal sealed partial class MainForm
         }
         PaintQuotes(marketIndices,data?.Rows.Where(r=>r.Group=="Index ETF")??[]);
         PaintQuotes(marketSectors,data==null?Enumerable.Empty<MarketQuote>():data.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
+        var intraday=marketView.TodaySnapshot?.AsOf==today?marketView.TodaySnapshot:null;
+        if(intraday!=null)todayTiming.Text+=$" | US date: {intraday.AsOf} | Prior close: {intraday.Session??"N/A"}";
+        void PaintToday(DataGridView grid,IEnumerable<MarketTodayQuote> values)
+        {
+            string? selected=grid.CurrentRow?.Cells[0].Value as string;
+            int scroll=grid.FirstDisplayedScrollingRowIndex;
+            grid.SuspendLayout();
+            try{
+                grid.Rows.Clear();
+                foreach(var q in values){
+                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Price,"0.00"),Number(q.ChangePct,Signed),UK(q.At,"HH:mm"),q.State);
+                    var row=grid.Rows[i];row.Height=grid.RowTemplate.Height;
+                    row.Cells["Change %"].Style.ForeColor=q.ChangePct>0?theme.Positive:q.ChangePct<0?theme.Negative:theme.Text;
+                    if(q.Symbol==selected)grid.CurrentCell=row.Cells[0];
+                }
+                if(scroll>=0&&scroll<grid.Rows.Count)grid.FirstDisplayedScrollingRowIndex=scroll;
+            }finally{grid.ResumeLayout();}
+        }
+        PaintToday(marketTodayIndices,intraday?.Rows.Where(r=>r.Group=="Index ETF")??[]);
+        PaintToday(marketTodaySectors,intraday==null?Enumerable.Empty<MarketTodayQuote>():intraday.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
         string Summary(MarketCurrentStreak s)
         {
             if(s.Side==null)return s.Symbol+": no valid current completed-session streak";

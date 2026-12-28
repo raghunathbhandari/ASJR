@@ -330,6 +330,76 @@ def run(as_of,history_dir):
             "Source":"Yahoo Finance / yfinance","Rows":rows,"Calendar":calendar,
             "Streaks":streaks,"CurrentStreaks":current_streaks,"Errors":errors}
 
+def read_minutes(path):
+    bars={}
+    if path.exists():
+        with path.open(newline="",encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    at=dt.datetime.fromisoformat(row["At"]).astimezone(dt.timezone.utc)
+                    values=[finite(row[k]) for k in ("Open","High","Low","Close")]
+                    volume=float(row["Volume"])
+                    if all(v is not None for v in values) and math.isfinite(volume) and volume>=0:
+                        bars[at]=dict(zip(("Open","High","Low","Close","Volume"),values+[volume]))
+                except (ValueError,TypeError,KeyError):continue
+    return bars
+
+def write_minutes(path,bars):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix(".tmp")
+    with tmp.open("w",newline="",encoding="utf-8") as f:
+        w=csv.DictWriter(f,fieldnames=["At","Open","High","Low","Close","Volume"])
+        w.writeheader()
+        for at,row in sorted(bars.items()):w.writerow({"At":at.isoformat(),**row})
+    tmp.replace(path)
+
+def download_minutes(symbol,start,end):
+    import yfinance as yf
+    frame=yf.Ticker(symbol).history(start=start,end=end,interval="1m",prepost=True,
+                                    auto_adjust=False,actions=False,timeout=15)
+    bars={}
+    for timestamp,row in frame.iterrows():
+        at=timestamp.to_pydatetime()
+        if at.tzinfo is None:continue
+        at=at.astimezone(dt.timezone.utc)
+        values=[finite(row.get(k)) for k in ("Open","High","Low","Close")]
+        try:volume=float(row.get("Volume"))
+        except (TypeError,ValueError):continue
+        if all(v is not None for v in values) and math.isfinite(volume) and volume>=0:
+            bars[at]=dict(zip(("Open","High","Low","Close","Volume"),values+[volume]))
+    return bars
+
+def today_quote(symbol,as_of,start,cutoff,history_dir,prior,download=download_minutes):
+    path=history_dir.parent/"Intraday"/symbol/(as_of.isoformat()+".csv")
+    minute=dt.timedelta(minutes=1)
+    cached={at:row for at,row in read_minutes(path).items() if start<=at<start+dt.timedelta(hours=25)}
+    visible=lambda bars:{at:row for at,row in bars.items() if start<=at and at+minute<=cutoff}
+    valid=visible(cached)
+    # Small overlap for corrections; keep existing history even when viewing an earlier cutoff.
+    request_start=max(start,max(valid)-2*minute) if valid else start
+    errors=[]; fresh={}
+    if request_start+minute<=cutoff:
+        try:fresh=visible(download(symbol,request_start,cutoff))
+        except Exception as e:errors.append(symbol+": "+str(e))
+    if fresh:
+        cached.update(fresh);write_minutes(path,cached)
+    valid=visible(cached)
+    at=max(valid) if valid else None
+    price=valid[at]["Close"] if at else None
+    prev=finite(load_daily(history_dir/(symbol+".csv")).get(prior,{}).get("Close")) if prior else None
+    return {"Symbol":symbol,"Name":ALL[symbol],"Group":"Index ETF" if symbol in INDEX else "Sector" if symbol in SECTORS else "Industry",
+            "Price":price,"ChangePct":100*(price/prev-1) if price is not None and prev is not None else None,
+            "At":at.isoformat() if at else None,"State":"Yahoo" if at in fresh else "Cached" if at else "Unavailable"},errors
+
+def run_today(as_of,history_dir,start,cutoff):
+    from concurrent.futures import ThreadPoolExecutor
+    prior=max((d for d in load_daily(history_dir/"SPY.csv") if d<as_of),default=None)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results=list(pool.map(lambda s:today_quote(s,as_of,start,cutoff,history_dir,prior),ALL))
+    return {"AsOf":as_of.isoformat(),"Session":prior.isoformat() if prior else None,
+            "FetchedAt":dt.datetime.now(dt.timezone.utc).isoformat(),"Source":"Yahoo Finance / yfinance",
+            "Rows":[row for row,_ in results],"Errors":[e for _,errors in results for e in errors]}
+
 def self_test():
     d=dt.date
     asof=d(2026,7,13)
@@ -396,13 +466,31 @@ def self_test():
             assert len(calls)==1 and calls[0][1]>min(short) and not issues and d(2026,5,4) in updated
             assert load_daily(sector)==updated
         finally:download_daily=original
-    print("Market calendar, streak and reusable history self-tests passed")
+        daily=Path(temp)/"Daily";save_daily(daily/"SPY.csv",old)
+        start=dt.datetime(2026,5,4,4,tzinfo=dt.timezone.utc)
+        minute=dt.timedelta(minutes=1)
+        bar={"Open":101,"High":103,"Low":100,"Close":102,"Volume":12}
+        calls=[]
+        def fake_minutes(symbol,a,b):
+            calls.append((a,b))
+            return {start-minute:bar,start:bar,start+minute:{**bar,"Close":104},start+2*minute:{**bar,"Close":999}}
+        q,_=today_quote("SPY",d(2026,5,4),start,start+2*minute,daily,d(2026,5,1),fake_minutes)
+        assert q["Price"]==104 and abs(q["ChangePct"]-100*(104/101-1))<1e-9
+        q,_=today_quote("SPY",d(2026,5,4),start,start+minute,daily,d(2026,5,1),lambda *a:{})
+        assert q["Price"]==102 and q["State"]=="Cached"
+        q,_=today_quote("SPY",d(2026,5,5),start+dt.timedelta(days=1),start+dt.timedelta(days=1,minutes=2),daily,d(2026,5,1),lambda *a:{})
+        assert q["Price"] is None and q["ChangePct"] is None
+    print("Market calendar, streak, reusable history and intraday cutoff self-tests passed")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--as-of")
     parser.add_argument("--history-dir",default="MarketHistory/Daily")
     parser.add_argument("--self-test",action="store_true")
+    parser.add_argument("--today",action="store_true")
+    parser.add_argument("--day-start")
+    parser.add_argument("--cutoff")
     args=parser.parse_args()
     if args.self_test:self_test()
+    elif args.today:print(json.dumps(run_today(dt.date.fromisoformat(args.as_of),Path(args.history_dir),dt.datetime.fromisoformat(args.day_start),dt.datetime.fromisoformat(args.cutoff)),allow_nan=False))
     else:print(json.dumps(run(dt.date.fromisoformat(args.as_of),Path(args.history_dir)),allow_nan=False))
