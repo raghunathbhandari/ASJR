@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.19 — MainChart uses Web V2.0.61 renderer
+- WinForms embeds one Microsoft WebView2 workspace with three independent Lightweight Charts instances. Original ASJR OrderFlow V2.0.61 chart-core.js and chart-panel.js reused (scanner-specific adapter changes are small and documented). Exact pinned Lightweight Charts 5.0.8 from V1 deployment notes, bundled locally with Apache license and notice; no CDN or remote server at runtime.
+- Original web scrolling, zoom and incremental tail renderer. Compact layout 1H/15m context and 1m main; full cache, independent timeframes, estimated full-calendar Yesterday/Today volume profiles behind candles; no new cache or historical tick requests. Scanner reference levels preserved, volume shown in candle readout; VWAP based on completed OHLCV.
+- Only one dotted price line with native axis tag: fresh L1 last where available, otherwise last completed close. Never alter cached OHLC or invent forming candles. L1 starts only after main renderer acknowledges actual candles. Local order lines remain preview-only, draggable on main chart; no broker submission enabled. If runtime unavailable, explicit native fallback. Reports remain independent.
+- WebView2 Runtime required; current Windows typically has it, otherwise install Microsoft Evergreen runtime. C# owns all data and broker lifecycle; WebView messaging is local-only, validates ticker token and accepts preview edits, never order actions.
+- Node core tests passed. Windows build/self-test via CI; actual Windows WebView2 rendering/scroll acceptance pending operator test. 
+
 ## Release 2.0.18 — Clear MainChart view and independent Reports menu
 
 - Removes the bottom account/report panel entirely from MainChart. Reports opens a separate window from the main scanner menu or the small MainChart Reports menu; no account requests merely from opening a chart. Existing Positions / Orders / Executions / History / Daily Summary and CSV preserved. Account marks are shown only for the currently subscribed exact conId.

@@ -1,0 +1,14 @@
+const assert=require("node:assert/strict");
+const core=require("./chart-core.js");global.ASJRChartCore=core;
+const panel=require("./chart-panel.js");
+const bars=[{time:1,open:100,high:103,low:99,close:101}];
+assert.equal(core.mark({scanner_workspace:true,bars,scanner_mark:102.5}).price,102.5);
+assert.equal(core.mark({scanner_workspace:true,bars,scanner_mark:null}).price,101);
+assert.equal(core.mark({scanner_workspace:true,bars,scanner_mark:null}).label,"CLOSE");
+assert.equal(bars[0].close,101);
+assert.equal(core.mark({bars}).price,101);
+assert.equal(panel.seriesChange(bars,bars),"none");
+assert.equal(panel.seriesChange(bars,[...bars,{time:2,open:101,high:104,low:101,close:103}]),"tail");
+const l={name:"PMH*",price:103,color:"#619bf1",lineStyle:2,lineWidth:1};
+assert.deepEqual(core.referenceLabels({scanner_workspace:true,session_summary:{scanner_levels:[l]}},core.paletteFor("dark","purple-green")),[l]);
+console.log("PASS: Web V2 market marker, unmodified cached candle, tail update, scanner levels");

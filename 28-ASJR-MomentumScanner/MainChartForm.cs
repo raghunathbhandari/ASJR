@@ -28,6 +28,8 @@ internal sealed class MainChartForm : Form
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     WorkspaceContract? selected;
     CachedCandleChartForm[] charts=[];
+    WebChartWorkspace? webChart;
+    bool webUnavailable;
     ChartOrderDraft? draft;
     bool? direction;
     bool updating,closed,started,subscribed,contextLost;
@@ -96,7 +98,7 @@ internal sealed class MainChartForm : Form
     void SetDirection(bool buy){ClearDraft();direction=buy;buyButton.BackColor=buy?Color.DarkGreen:Color.FromArgb(48,52,58);sellButton.BackColor=buy?Color.FromArgb(48,52,58):Color.Maroon;notice.Text="Select LIMIT or MARKET to create preview lines.";}
     void CreateDraft(bool market)
     {
-        if(selected==null||!direction.HasValue){notice.Text="Select ticker and BUY or SELL first.";return;}
+        if(selected==null||!direction.HasValue||webChart is {Rendered:false}){notice.Text="Wait for chart candles, then select BUY or SELL.";return;}
         var q=manager.ChartQuote;bool live=!historical&&subscribed&&q.Fresh(DateTimeOffset.UtcNow);
         double price=live?(direction.Value?q.Ask!.Value:q.Bid!.Value):manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow).Minute.LastOrDefault()?.Close??0;
         if(price<=0||!double.IsFinite(price)){notice.Text="No price available for preview.";return;}
@@ -107,7 +109,7 @@ internal sealed class MainChartForm : Form
     void ResetPercent(){if(draft!=null){draft=ChartOrderDraft.Create(draft.Buy,draft.Market,draft.Quantity,draft.Entry,(double)slPercent.Value,(double)tpPercent.Value);DisplayDraft();}}
     void ClearDraft(){
         draft=null;entry.Clear();stop.Clear();target.Clear();risk.Text="Risk —\nReward —\nR:R —";okButton.Enabled=false;
-        foreach(var chart in charts)chart.SetTradeLines([]);
+        foreach(var chart in charts)chart.SetTradeLines([]);webChart?.SetDraft([]);
         notice.Text="No pending preview; no broker orders changed.";
     }
     void DisplayDraft(){
@@ -117,7 +119,7 @@ internal sealed class MainChartForm : Form
             entry.ReadOnly=draft.Market;
             risk.Text=$"Risk  ${draft.Risk:N2}\nReward  ${draft.Reward:N2}\nR:R  {(draft.Risk>0?$"1:{draft.Reward/draft.Risk:0.00}":"—")}"+(draft.Valid?"":"\nInvalid bracket direction / prices");
             okButton.Enabled=draft.Valid;
-            for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(draft.Lines(i==2));
+            for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(draft.Lines(i==2));webChart?.SetDraft(draft.Lines(true));
         }finally{updating=false;}
     }
     void ReadDraftInputs(){
@@ -152,7 +154,7 @@ internal sealed class MainChartForm : Form
         if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
             ReloadSymbols(selected?.Symbol);return;
         }
-        if(selected?.Symbol==symbol&&charts.Length==3){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();return;}
+        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();return;}
         pendingTicker=symbol;manager.CancelWorkspaceLookup();
         var known=manager.WorkspaceContracts().SingleOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
         if(known!=null){pendingTicker=null;ChangeTicker(known);return;}
@@ -162,31 +164,46 @@ internal sealed class MainChartForm : Form
     void ChangeTicker(WorkspaceContract next)
     {
         if(!contextCurrent())return;
-        if(selected?.ConId==next.ConId&&charts.Length==3)return;
+        if(selected?.ConId==next.ConId&&(webChart!=null||charts.Length==3))return;
         ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);
-        foreach(var chart in charts)chart.Dispose();foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
         var data=manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow);
+        if(!webUnavailable){
+            if(webChart==null){
+                foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
+                webChart=new WebChartWorkspace(Path.GetDirectoryName(settingsPath)!){Dock=DockStyle.Fill};
+                webChart.DraftMoved+=(name,price)=>{if(draft!=null&&contextCurrent()){draft=draft.Move(name,price);DisplayDraft();}};
+                webChart.Failed+=reason=>{
+                    if(closed)return;
+                    webUnavailable=true;var old=webChart;webChart=null;
+                    // Defer disposal until the WebView event has returned.
+                    BeginInvoke(new Action(()=>{old?.Dispose();if(!closed&&selected!=null){BuildNativeCharts(selected,manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow));notice.Text="Web renderer unavailable; native fallback: "+reason;DisplayDraft();}}));
+                };
+                chartArea.Controls.Add(webChart);webChart.Start();
+            }
+            webChart?.NewTicker();webChart?.SetSnapshot(next.Symbol,data,openingMinutes);
+        }else BuildNativeCharts(next,data);
+        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
+        chartHasCandles=data.Minute.Length>0;
+        manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
+    }
+    void BuildNativeCharts(WorkspaceContract next,CachedChartSnapshot data)
+    {
+        foreach(var chart in charts)chart.Dispose();foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
         CachedChartSnapshot? Reload()=>contextCurrent()?manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow):null;
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,27));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,73));
         var small=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};small.RowStyles.Add(new RowStyle(SizeType.Percent,50));small.RowStyles.Add(new RowStyle(SizeType.Percent,50));
-        charts=new[]{60,15,1}.Select(n=>new CachedCandleChartForm(next.Symbol,n==1?"Main":"Context",data,Reload,openingMinutes,null,n,true){TopLevel=false,FormBorderStyle=FormBorderStyle.None,Dock=DockStyle.Fill}).ToArray();
+        charts=new[]{60,15,1}.Select(n=>new CachedCandleChartForm(next.Symbol,n==1?"Main (native fallback)":"Context (native fallback)",data,Reload,openingMinutes,null,n,true){TopLevel=false,FormBorderStyle=FormBorderStyle.None,Dock=DockStyle.Fill}).ToArray();
         small.Controls.Add(charts[0],0,0);small.Controls.Add(charts[1],0,1);layout.Controls.Add(small,0,0);layout.Controls.Add(charts[2],1,0);chartArea.Controls.Add(layout);
         foreach(var chart in charts)chart.Show();
         charts[2].TradeDragged+=(name,price)=>{if(draft!=null){draft=draft.Move(name,price);DisplayDraft();}};
-        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
-        chartHasCandles=data.Minute.Length>0;
-        manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
-        // Cold chart: wait until actual completed 1m data arrives. Warm chart: the
-        // child charts are already displayed, so the shared L1 request may start.
-        if(chartHasCandles&&!historical&&manager.ApiConnected){manager.BeginWorkspaceQuote(next);subscribed=true;}
     }
     void RefreshCharts(bool force){
         if(selected==null||!contextCurrent())return;
         var data=manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow);var last=data.Minute.LastOrDefault();chartHasCandles=data.Minute.Length>0;
         if(!force&&lastMinute==last?.At&&lastCount==data.Minute.Length&&lastDailyCount==data.Daily.Length&&lastClose==last?.Close&&lastVolume==last?.Volume)return;
         lastMinute=last?.At;lastCount=data.Minute.Length;lastDailyCount=data.Daily.Length;lastClose=last?.Close??0;lastVolume=last?.Volume??0;
-        foreach(var chart in charts)chart.RefreshSnapshot(data);
+        foreach(var chart in charts)chart.RefreshSnapshot(data);webChart?.SetSnapshot(selected.Symbol,data,openingMinutes);
     }
     void RefreshWorkspace(){
         if(closed)return;
@@ -199,7 +216,7 @@ internal sealed class MainChartForm : Form
             }
         }
         if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
-        if(chartHasCandles&&!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
+        if(chartHasCandles&&(webChart?.Rendered==true||charts.Length==3)&&!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
         var q=manager.ChartQuote;
         connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus);
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
@@ -208,7 +225,8 @@ internal sealed class MainChartForm : Form
             if(ChartOrderDraft.Round(mark)!=draft.Entry){draft=draft with{Entry=ChartOrderDraft.Round(mark)};DisplayDraft();}
         }
         UpdateDom(q);
-        foreach(var chart in charts)chart.SetLivePrice(!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null);
+        double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
+        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);
     }
     void CompactDom(){
         dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;

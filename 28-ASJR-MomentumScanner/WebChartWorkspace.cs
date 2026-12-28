@@ -1,0 +1,109 @@
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace ASJR.Scanner;
+
+// Desktop-only adapter. The original V2.0.61 JS renderer owns chart interaction;
+// C# owns all market data, preview validation and connection lifecycle.
+internal sealed class WebChartWorkspace : UserControl
+{
+    const string Origin="https://asjr-mainchart.local/index.html";
+    readonly WebView2 view=new(){Dock=DockStyle.Fill};
+    readonly Label loading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Text="Loading Web V2 charts…"};
+    readonly string profilePath;
+    readonly System.Windows.Forms.Timer startup=new(){Interval=15000};
+    string? pending;
+    bool ready,failed;
+    int token;
+    double? lastQuote;
+    public bool Rendered {get;private set;}
+    public event Action<string>? Failed;
+    public event Action<string,double>? DraftMoved;
+    public WebChartWorkspace(string home)
+    {
+        profilePath=Path.Combine(home,"WebView2");
+        Controls.Add(view);Controls.Add(loading);loading.BringToFront();
+        startup.Tick+=(_,_)=>Fail("Web chart startup timed out");
+    }
+    public async void Start()
+    {
+        try{
+            startup.Start();
+            string assets=Path.Combine(AppContext.BaseDirectory,"MainChartWeb");
+            if(!File.Exists(Path.Combine(assets,"lightweight-charts.standalone.production.js")))throw new FileNotFoundException("Web chart assets missing");
+            var environment=await CoreWebView2Environment.CreateAsync(null,profilePath);
+            if(IsDisposed||failed)return;
+            await view.EnsureCoreWebView2Async(environment);
+            if(IsDisposed||failed)return;
+            var core=view.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed=false;core.Settings.AreDevToolsEnabled=false;core.Settings.AreDefaultContextMenusEnabled=false;
+            core.SetVirtualHostNameToFolderMapping("asjr-mainchart.local",assets,CoreWebView2HostResourceAccessKind.DenyCors);
+            core.NavigationStarting+=(_,e)=>{if(e.Uri!=Origin)e.Cancel=true;};
+            core.NewWindowRequested+=(_,e)=>{e.Handled=true;if(e.IsUserInitiated&&e.Uri=="https://www.tradingview.com/")try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri){UseShellExecute=true});}catch{}};
+            core.NavigationCompleted+=(_,e)=>{if(!e.IsSuccess)Fail("Web chart navigation failed: "+e.WebErrorStatus);};
+            core.ProcessFailed+=(_,e)=>Fail("Web chart process failed: "+e.ProcessFailedKind);
+            core.WebMessageReceived+=Receive;
+            core.Navigate(Origin);
+        }catch(Exception e){Fail(e.Message);}
+    }
+    void Fail(string reason){if(IsDisposed||failed)return;failed=true;ready=false;Rendered=false;startup.Stop();Failed?.Invoke(reason);}
+    void Receive(object? sender,CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if(IsDisposed||failed||e.Source!=Origin)return;
+        try{
+            using var doc=JsonDocument.Parse(e.WebMessageAsJson);var m=doc.RootElement;
+            string? type=m.GetProperty("type").GetString();
+            if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;if(pending!=null)Post(pending);return;}
+            if(type=="error"){Fail(m.GetProperty("message").GetString()??"Web chart error");return;}
+            if(!m.TryGetProperty("token",out var t)||!t.TryGetInt32(out int value)||value!=token)return;
+            if(type=="rendered"){Rendered=true;return;}
+            if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
+                DraftMoved?.Invoke(n.GetString()!,price);
+        }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
+    }
+    void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
+    public void NewTicker(){token++;Rendered=false;lastQuote=null;pending=null;}
+    public void SetSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes)
+    {
+        if(failed||IsDisposed)return;
+        pending=BuildSnapshot(symbol,data,openingMinutes,token);Post(pending);
+    }
+    public void SetQuote(double? price)
+    {
+        if(!ready||!Rendered||price==lastQuote)return;lastQuote=price;
+        Post(JsonSerializer.Serialize(new{type="quote",token,price}));
+    }
+    public void SetDraft(ChartTradeLine[] lines)
+    {
+        Post(JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable})}));
+    }
+    internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
+    {
+        var frames=new Dictionary<string,object>();
+        foreach(int tf in new[]{1,5,15,30,60})foreach(bool rth in new[]{false,true}){
+            var days=CachedChartMath.Timeline(data,rth,tf,openingMinutes,true);
+            var bars=days.SelectMany(d=>d.Bars.Select(b=>new{time=b.At.ToUnixTimeSeconds(),open=b.Open,high=b.High,low=b.Low,close=b.Close,volume=b.Volume,period_day=d.Day.ToString("yyyy-MM-dd"),source="historical"})).ToArray();
+            // Align the VWAP point with the displayed aggregated candle time,
+            // using only observed completed minutes in that bucket.
+            var points=days.SelectMany(d=>{
+                var v=d.Vwap;int i=0;
+                return d.Bars.Select((b,j)=>{
+                    DateTimeOffset end=b.At.AddMinutes(tf);
+                    if(j+1<d.Bars.Length&&d.Bars[j+1].At<end)end=d.Bars[j+1].At;
+                    while(i+1<v.Length&&v[i+1].At<end)i++;
+                    return new{time=b.At.ToUnixTimeSeconds(),vwap=v.Length>0&&v[i].At<end?(double?)v[i].Price:null};
+                });
+            }).Where(x=>x.vwap.HasValue).ToArray();
+            frames[tf+(rth?"r":"a")]=new{timeframe=tf,bars,vwap_points=points};
+        }
+        var daysAll=CachedChartMath.Timeline(data,false,1,openingMinutes,true);
+        var levels=daysAll.ToDictionary(d=>d.Day.ToString("yyyy-MM-dd"),d=>new{scanner_levels=d.Levels.Select(l=>new{name=l.Name,price=l.Price,color=ColorTranslator.ToHtml(l.Color),lineWidth=1,lineStyle=2}),opening_range_minutes=openingMinutes});
+        var pair=CachedVolumeProfile.ForCutoff(data);
+        object? Prior(CachedVolumeProfile.Profile? p)=>p==null?null:new{bottom=p.Bins[0].Low,step=p.Bins[0].High-p.Bins[0].Low,rows=p.Bins.Select(b=>b.Volume)};
+        object? Current(CachedVolumeProfile.Profile? p)=>p==null?null:new{rows=p.Bins.Select(b=>new{price=b.Mid,volume=b.Volume})};
+        string Describe(string name,CachedVolumeProfile.Profile? p)=>p==null?name+" VP unavailable":$"{name} {p.Date:dd MMM}: POC {p.Poc:F2} VAH {p.Vah:F2} VAL {p.Val:F2} ({p.ObservedMinutes}m)";
+        return JsonSerializer.Serialize(new{type="snapshot",token,symbol,day=pair.CurrentDate.ToString("yyyy-MM-dd"),frames,levels,previous=Prior(pair.Previous),current=Current(pair.Current),summary=$"Cached OHLCV | {Describe("Yesterday",pair.Previous)} | {Describe("Today",pair.Current)} | Estimated 70% VA / VWAP"});
+    }
+    protected override void Dispose(bool disposing){if(disposing){startup.Stop();startup.Dispose();}base.Dispose(disposing);}
+}
