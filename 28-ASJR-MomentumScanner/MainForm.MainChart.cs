@@ -5,7 +5,7 @@ internal sealed partial class MainForm
     void OpenMainChart(string? symbol=null)
     {
         if(mainChart is {IsDisposed:false}){mainChart.Activate();return;}
-        if(scanner is not {ApiConnected:true} manager){MessageBox.Show(this,"Connect IBKR and run a scanner first.","MainChart");return;}
+        if(scanner is not {ApiConnected:true} manager){MessageBox.Show(this,"Connect IBKR first. You can then type a ticker in MainChart.","MainChart");return;}
         if(symbol==null&&v2Tabs.SelectedTab is { } selected){
             var key=V2.Lists.FirstOrDefault(k=>V2.Name(k)==selected.Text);
             if(key!=null&&v2Grids.TryGetValue(key,out var grid)&&grid.CurrentRow?.Tag is V2Item item)symbol=item.Item.Detail.Data.Symbol;

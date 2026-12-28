@@ -9,7 +9,7 @@ internal sealed class MainChartForm : Form
     readonly bool historical;
     readonly DateTimeOffset cutoff;
     readonly int openingMinutes;
-    readonly ComboBox tickers=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=130};
+    readonly ComboBox tickers=new(){DropDownStyle=ComboBoxStyle.DropDown,Width=130};
     readonly Label connection=new(){AutoSize=true,Padding=new Padding(7,7,0,0)};
     readonly Label reportStatus=new(){AutoSize=true,Padding=new Padding(6,5,0,0)};
     readonly Label ladderStatus=new(){Dock=DockStyle.Top,Height=56};
@@ -40,8 +40,10 @@ internal sealed class MainChartForm : Form
     CachedCandleChartForm[] charts=[];
     ChartOrderDraft? draft;
     bool? direction;
-    bool updating,closed,started,subscribed;
-    int reportRevision=-1;
+    bool updating,closed,started,subscribed,contextLost;
+    int reportRevision=-1,lookupRevision=-1,historyRevision=-1;
+    bool chartHasCandles;
+    string? pendingTicker;
     DateTimeOffset nextCache=DateTimeOffset.MinValue;
     DateTimeOffset? lastMinute;int lastCount=-1,lastDailyCount=-1;
     double lastClose,lastVolume;
@@ -55,7 +57,7 @@ internal sealed class MainChartForm : Form
         LoadPreferences();
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=40,WrapContents=false,Padding=new Padding(4)};
         toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,
-            Button("Refresh tickers",()=>ReloadSymbols(selected?.Symbol)),Button("Reload cache",()=>RefreshCharts(true)),
+            Button("Load ticker",LoadTypedTicker),Button("Refresh tickers",()=>ReloadSymbols(tickers.Text)),Button("Refresh candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
             Button("Show / Hide Trade",()=>trading.Visible=!trading.Visible),
             Button("Show / Hide DOM",()=>ladder.Visible=!ladder.Visible),
             Button("Show / Hide Reports",()=>reports.Visible=!reports.Visible),connection]);
@@ -65,10 +67,12 @@ internal sealed class MainChartForm : Form
         okButton.Enabled=false;okButton.Text="OK (preview)";
         notice.Text="Select direction and order type. Preview only — broker transmission disabled in this build.";
         ReloadSymbols(initialSymbol);
-        tickers.SelectedIndexChanged+=(_,_)=>{if(!updating&&started)ChangeTicker();};
-        Shown+=(_,_)=>{started=true;ChangeTicker();if(!historical)manager.RequestWorkspaceReports();timer.Start();};
+        chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load ticker."});
+        tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started)LoadTypedTicker();};
+        tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
+        Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();if(!historical)manager.RequestWorkspaceReports();timer.Start();};
         timer.Tick+=(_,_)=>RefreshWorkspace();
-        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();manager.StopWorkspaceQuote();manager.StopWorkspaceReports();SavePreferences();};
+        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();manager.StopWorkspaceReports();SavePreferences();};
     }
     static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=29};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
@@ -81,7 +85,7 @@ internal sealed class MainChartForm : Form
         var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(7)};
         trading.Controls.Add(panel);
         void Heading(string title)=>panel.Controls.Add(new Label{Text=title,AutoSize=true,Font=new Font(Font,FontStyle.Bold),Padding=new Padding(0,8,0,2)});
-        void Pair(Control a,Control b){var row=new FlowLayoutPanel{Width=232,Height=33,WrapContents=false,Margin=Padding.Empty};row.Controls.AddRange([a,b]);panel.Controls.Add(row);}
+        void Pair(Control a,Control b){var row=new FlowLayoutPanel{Width=232,Height=37,WrapContents=false,Margin=Padding.Empty};a.Height=b.Height=29;row.Controls.AddRange([a,b]);panel.Controls.Add(row);}
         void Field(string name,Control value){var row=new FlowLayoutPanel{Width=232,Height=32,WrapContents=false,Margin=Padding.Empty};row.Controls.Add(new Label{Text=name,Width=92,Padding=new Padding(0,6,0,0)});row.Controls.Add(value);panel.Controls.Add(row);}
         Heading("Order");Heading("Direction");Pair(buyButton,sellButton);Heading("Order type & quantity");Field("Qty",quantity);Pair(limitButton,marketButton);
         Heading("Default percentages");Field("SL %",slPercent);Field("TP %",tpPercent);Heading("Visual order");
@@ -142,23 +146,34 @@ internal sealed class MainChartForm : Form
     void ReloadSymbols(string? symbol)
     {
         var items=manager.WorkspaceContracts();
-        // Pin current resolved contract even if discovery refresh no longer lists it.
         if(selected!=null&&!items.Any(x=>x.ConId==selected.ConId))items=items.Append(selected).OrderBy(x=>x.Symbol).ToArray();
         updating=true;try{
             tickers.Items.Clear();tickers.Items.AddRange(items.Cast<object>().ToArray());
-            int idx=Array.FindIndex(items,x=>x.Symbol==symbol);if(items.Length>0)tickers.SelectedIndex=Math.Max(0,idx);
+            int idx=Array.FindIndex(items,x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
+            if(idx>=0)tickers.SelectedIndex=idx;else tickers.Text=symbol??"";
         }finally{updating=false;}
-        if(started&&selected?.ConId!=(tickers.SelectedItem as WorkspaceContract)?.ConId)ChangeTicker();
     }
-    void ChangeTicker()
+    void LoadTypedTicker()
     {
         if(!contextCurrent()){connection.Text="Scanner context changed — reopen MainChart";return;}
-        if(tickers.SelectedItem is not WorkspaceContract next){connection.Text="No resolved scanner ticker — refresh scan first";return;}
-        if(selected?.ConId==next.ConId&&charts.Length==3)return;
-        if(draft!=null&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
-            updating=true;try{for(int i=0;i<tickers.Items.Count;i++)if(((WorkspaceContract)tickers.Items[i]).ConId==selected?.ConId){tickers.SelectedIndex=i;break;}}finally{updating=false;}return;
+        string? symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
+        if(symbol==null){connection.Text="Enter a US stock or ETF ticker, e.g. ANT";return;}
+        // Only the user's explicit Enter/Load or dropdown selection changes ticker.
+        if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
+            ReloadSymbols(selected?.Symbol);return;
         }
-        ClearDraft();direction=null;manager.StopWorkspaceQuote();subscribed=false;selected=next;
+        if(selected?.Symbol==symbol&&charts.Length==3){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();return;}
+        pendingTicker=symbol;manager.CancelWorkspaceLookup();
+        var known=manager.WorkspaceContracts().SingleOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
+        if(known!=null){pendingTicker=null;ChangeTicker(known);return;}
+        connection.Text="Resolving "+symbol+" through IBKR";
+        manager.ResolveWorkspaceSymbol(symbol);
+    }
+    void ChangeTicker(WorkspaceContract next)
+    {
+        if(!contextCurrent())return;
+        if(selected?.ConId==next.ConId&&charts.Length==3)return;
+        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);
         foreach(var chart in charts)chart.Dispose();foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
         var data=manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow);
         CachedChartSnapshot? Reload()=>contextCurrent()?manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow):null;
@@ -170,23 +185,33 @@ internal sealed class MainChartForm : Form
         foreach(var chart in charts)chart.Show();
         charts[2].TradeDragged+=(name,price)=>{if(draft!=null){draft=draft.Move(name,price);DisplayDraft();}};
         lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol;
-        // On Shown and only after child charts are displayed. No historical tick requests.
-        if(!historical&&manager.ApiConnected){manager.BeginWorkspaceQuote(next);subscribed=true;}
+        chartHasCandles=data.Minute.Length>0;
+        manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
+        // Cold chart: wait until actual completed 1m data arrives. Warm chart: the
+        // child charts are already displayed, so the shared L1 request may start.
+        if(chartHasCandles&&!historical&&manager.ApiConnected){manager.BeginWorkspaceQuote(next);subscribed=true;}
     }
     void RefreshCharts(bool force){
         if(selected==null||!contextCurrent())return;
-        var data=manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow);var last=data.Minute.LastOrDefault();
+        var data=manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow);var last=data.Minute.LastOrDefault();chartHasCandles=data.Minute.Length>0;
         if(!force&&lastMinute==last?.At&&lastCount==data.Minute.Length&&lastDailyCount==data.Daily.Length&&lastClose==last?.Close&&lastVolume==last?.Volume)return;
         lastMinute=last?.At;lastCount=data.Minute.Length;lastDailyCount=data.Daily.Length;lastClose=last?.Close??0;lastVolume=last?.Volume??0;
         foreach(var chart in charts)chart.RefreshSnapshot(data);
     }
     void RefreshWorkspace(){
         if(closed)return;
-        if(!contextCurrent()){if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.StopWorkspaceReports();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;return;}
+        if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.StopWorkspaceReports();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
         if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote();subscribed=false;}
-        if(!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
+        if(manager.WorkspaceLookupRevision!=lookupRevision){
+            lookupRevision=manager.WorkspaceLookupRevision;
+            if(pendingTicker!=null&&manager.WorkspaceResolved is { } resolved&&string.Equals(resolved.Symbol,pendingTicker,StringComparison.OrdinalIgnoreCase)){
+                pendingTicker=null;ChangeTicker(resolved);
+            }
+        }
+        if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
+        if(chartHasCandles&&!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
         var q=manager.ChartQuote;
-        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | L1 last {Fmt(q.Last)}";
+        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus);
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
         if(draft?.Market==true&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
             double mark=draft.Buy?q.Ask!.Value:q.Bid!.Value;

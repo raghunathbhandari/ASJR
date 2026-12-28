@@ -6,6 +6,8 @@ internal static class SelfTest
     {
         var version=typeof(MainForm).Assembly.GetName().Version;
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
+        Check(ScannerManager.NormalizeWorkspaceSymbol(" ant ")=="ANT"&&ScannerManager.NormalizeWorkspaceSymbol("COHR")=="COHR","MainChart manual ticker normalization");
+        Check(ScannerManager.NormalizeWorkspaceSymbol("BRK B")=="BRK B"&&ScannerManager.NormalizeWorkspaceSymbol("")==null&&ScannerManager.NormalizeWorkspaceSymbol("ANT<script>")==null,"MainChart typed ticker validation");
         var longDraft=ChartOrderDraft.Create(true,false,10,150,1,2);
         Check(longDraft.Valid&&longDraft.Stop==148.5&&longDraft.Target==153&&longDraft.Risk==15&&longDraft.Reward==30,"MainChart long bracket preview");
         var shortDraft=ChartOrderDraft.Create(false,false,10,150,1,2);

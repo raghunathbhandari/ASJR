@@ -27,10 +27,10 @@ internal sealed partial class ScannerManager
     public WorkspaceOrder[] WorkspaceOrders=>workspaceOrders.Values.ToArray();
     public WorkspaceExecution[] WorkspaceExecutions=>workspaceExecutions.Values.Where(x=>WorkspaceAccounts.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).Contains(x.Account,StringComparer.Ordinal)).OrderByDescending(x=>x.Received).ToArray();
 
-    public WorkspaceContract[] WorkspaceContracts()=>results.Values.SelectMany(x=>x)
+    public WorkspaceContract[] WorkspaceContracts()=>manualChartContracts.Values.Concat(results.Values.SelectMany(x=>x).Select(x=>new WorkspaceContract(x.ConId,x.Symbol,x.Contract)))
        .GroupBy(x=>x.ConId).Select(g=>g.First()).GroupBy(x=>x.Symbol,StringComparer.OrdinalIgnoreCase)
        .Where(g=>g.Count()==1).Select(g=>g.First()).OrderBy(x=>x.Symbol)
-       .Select(x=>new WorkspaceContract(x.ConId,x.Symbol,x.Contract)).ToArray();
+       .ToArray();
     public CachedChartSnapshot ReadWorkspaceChart(WorkspaceContract contract,DateTimeOffset cutoff)
        =>new(cutoff,candles.Get(contract.ConId,false).Values.Where(b=>MarketMath.Completed(b.At,1,cutoff)).ToArray(),
         candles.Get(contract.ConId,true).Values.Where(b=>b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date).ToArray());

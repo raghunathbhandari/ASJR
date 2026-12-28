@@ -234,7 +234,7 @@ internal sealed partial class ScannerManager : IDisposable
     }
     void PumpSnapshots(DateTimeOffset now)
     {
-        if(scans.Count!=0||EtfInFlight>0||now<nextRequest||now<historyBackoff)return;
+        if(scans.Count!=0||EtfInFlight>0||WorkspaceHistoryInFlight>0||now<nextRequest||now<historyBackoff)return;
         int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
         foreach(int cid in CycleMembers()){
             foreach(int kind in HistoricalMode?RequiredKinds:new[]{1,0}){
@@ -285,7 +285,7 @@ internal sealed partial class ScannerManager : IDisposable
     void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Cycling=false;Report(message);FlushPendingCache();ib.Dispose();stocks.Clear();members=[];results.Clear();Revision++;}
     public void ChangeDate(Action change)
     {
-        SetAutoScan(false);CancelEtfs();change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
+        SetAutoScan(false);CancelEtfs();CancelWorkspaceLookup();StopWorkspaceHistory();change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
         if(ApiConnected)Rescan();
     }
     public bool Rescan(string? only=null)
@@ -344,7 +344,7 @@ internal sealed partial class ScannerManager : IDisposable
             if(!ApiConnected || !ib.Ready)return;
             if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
                 foreach(var id in scans.Keys.ToArray())CompleteScan(id,"Scan timed out",false);
-            if(Cycling && EtfInFlight==0 && legacyVolume && !HistoricalMode && now>=nextRequest && now>=historyBackoff){
+            if(Cycling && EtfInFlight==0 && WorkspaceHistoryInFlight==0 && legacyVolume && !HistoricalMode && now>=nextRequest && now>=historyBackoff){
                 int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
                 int count=Math.Min(config.Int("General","HistoryBatchSize",5),free);
                 var batch=(scans.Count==0?CycleMembers():Array.Empty<int>()).Where(id=>stocks.TryGetValue(id,out var stock)&&stock.HistoryId==0&&!historyErrors.ContainsKey(id)&&!legacyAttempted.Contains(id))
@@ -374,6 +374,7 @@ internal sealed partial class ScannerManager : IDisposable
                     log.Write("INFO",$"History batch: {batch.Length} dispatched | {historyStarted.Count} initial requests in flight");
                 }
             }
+            PumpWorkspaceHistory(now);
             PumpEtfs(now);
             if(Cycling)PumpSnapshots(now);
             foreach(var s in snapshots.ToArray())if(now-s.Value.Started>TimeSpan.FromSeconds(config.Int("Discovery","HistoryTimeoutSeconds",60))){log.Write("WARN","V2 snapshot timed out: "+s.Value.Stock.Symbol);EndSnapshot(s.Key,false);}
@@ -383,7 +384,7 @@ internal sealed partial class ScannerManager : IDisposable
             if(Cycling){
                 // Existing completed streaming histories need no new broker request.
                 if(legacyVolume&&!HistoricalMode&&scans.Count==0)foreach(int cid in CycleMembers())if(stocks[cid].HistoryId>0&&stocks[cid].HistoryReady&&!candleTiming.ContainsKey((cid,5)))Timing(cid,5).Route="stream";
-                if(EtfInFlight==0){PumpAnalysis(now);LogReadyTabs(DateTimeOffset.UtcNow);}
+                if(EtfInFlight==0&&WorkspaceHistoryInFlight==0){PumpAnalysis(now);LogReadyTabs(DateTimeOffset.UtcNow);}
             }
             if(Cycling && scans.Count==0 && CycleMembers().All(id=>analyzed.Contains(id)) && snapshots.Count==0 && EtfInFlight==0 && analysisTask==null){
                 Cycling=false;if(AutoScan && (!nextCycle.HasValue||nextCycle.Value<=now))nextCycle=now.AddSeconds(300);
@@ -478,7 +479,7 @@ internal sealed partial class ScannerManager : IDisposable
     {
         if(terminated)return;
         try{
-            if(HandleWorkspaceEvent(name,a))return;
+            if(HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
             switch(name) {
                 case "portOpen":
                     PortReachable=true;ConnectionState="PORT OPEN";Status="TCP port reachable — establishing IBKR API";log.Write("INFO",Status);break;
@@ -560,7 +561,9 @@ internal sealed partial class ScannerManager : IDisposable
                     }
                     if(failedId==workspaceQuoteId&&failedId>0&&errorCode is (200 or 321 or 354 or 10167 or 10168 or 10186)){InvalidateWorkspaceQuote();workspaceQuoteStatus=msg;}
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
-                        if(etfHistory.ContainsKey(failedId))EndEtfHistory(failedId,false);
+                        if(failedId==manualChartLookupId&&failedId>0)EndWorkspaceLookup(failedId,false);
+                        else if(failedId==workspaceHistoryId&&failedId>0)EndWorkspaceHistory(failedId,false);
+                        else if(etfHistory.ContainsKey(failedId))EndEtfHistory(failedId,false);
                         else if(etfLookups.ContainsKey(failedId))EndEtfLookup(failedId,false);
                         else if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
                         else if(snapshots.ContainsKey(failedId))EndSnapshot(failedId,false);
@@ -612,6 +615,7 @@ internal sealed partial class ScannerManager : IDisposable
         s.LegacySaved=completed[^1].At;
     }
     void FlushPendingCache(){
+        CancelWorkspaceLookup();StopWorkspaceHistory();
         CancelEtfs();
         foreach(var s in stocks.Values)PersistLegacy(s,DateTimeOffset.UtcNow,!s.HistoryReady&&s.HistoryId>0);
         foreach(int id in snapshots.Keys.ToArray())EndSnapshot(id,false);

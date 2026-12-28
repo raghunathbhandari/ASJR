@@ -127,7 +127,7 @@ internal sealed partial class ScannerManager
             if(EtfTodayBusy&&EtfTodayStatus!=todayStatus){EtfTodayStatus=todayStatus;EtfRevision++;}
             if(EtfPriorBusy&&EtfPriorStatus!=priorStatus){EtfPriorStatus=priorStatus;EtfRevision++;}
         }
-        if(Cycling){Status("Waiting for scanner cycle","Waiting for scanner cycle");return;}
+        if(Cycling||WorkspaceHistoryInFlight>0){Status("Waiting for scanner / chart requests","Waiting for scanner / chart requests");return;}
         Status("Loading IBKR 1m / daily","Loading IBKR daily");
         int free=InitialLimit-historyStarted.Count-snapshots.Count-EtfInFlight;
         bool minutePhase=EtfTodayBusy&&!EtfPriorBusy;

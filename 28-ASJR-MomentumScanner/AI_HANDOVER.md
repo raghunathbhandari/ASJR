@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+## Release 2.0.17 — Type a ticker directly in MainChart
+
+- MainChart symbol dropdown is editable. Type a US stock/ETF (e.g. ANT or COHR) and press Enter or Load ticker, without running Top Gainers or any other scanner. Select previously discovered tickers from the same dropdown. Blank and invalid input rejected; ambiguous broker contracts are not guessed.
+- Resolve manual symbols through existing IBKR SMART/USD stock contract-details request and preserve the exact returned conId. Known unique discovery/manual contracts can be reused. Async lookup uses shared pacing and request cap; late responses for superseded symbols cannot change the chart.
+- Display warm cache immediately. Cold or missing 1m/daily data requests use the same V2History and CandleCacheV2, selected live/backdate cutoff, shared pacing and cap. Chart history waits behind running scanner cycles; refreshed only when needed, while MainChart remains open. On close/switch stop chart-owned history, lookup intent and L1 subscription. L1 starts only after at least one completed minute is loaded; no tick backfill or new cache.
+- Improved order-panel button height. Broker order transmission remains disabled, as in 2.0.16. Offline tests validate ticker input; actual Gateway resolution/entitlements still require user verification.
+
 ## Release 2.0.16 — MainChart foundation (preview / read-only)
 
 - Adds MainChart menu and row context action in the existing scanner, with three independent cached charts (1H/15m/1m), shared ticker selection, optional trading panel, L1 DOM and bottom reports. No changes to scanner filters, historical date logic or candle-cache folders.
