@@ -44,6 +44,11 @@ internal sealed partial class MainForm
             AddColumns(grid,[("Ticker",82),("News Sentiment",112),("Rev YoY %",90),("Earnings",155),("Gain %",84),("Price",85),("Gap %",82),("Today Vol",90),("Avg Vol",90),("RVOL",72),("ATR",72),("5m %",76),("15m %",76),("30m %",76),("Data / Progress",155)]);
             AddColumns(grid,[("Qualification",160)]);
             grid.Columns["Gap %"]!.Visible=V2.Gap(k);
+            grid.Columns["Price"]!.HeaderCell.ToolTipText="Latest completed 1m close from the full US calendar date, including any extended/overnight prints.";
+            grid.Columns["Today Vol"]!.HeaderCell.ToolTipText="Sum of observed completed 1m volume across 00:00–24:00 ET; missing minutes are not filled.";
+            grid.Columns["Gain %"]!.HeaderCell.ToolTipText="Latest full-day 1m close versus prior regular daily close.";
+            grid.Columns["Gap %"]!.HeaderCell.ToolTipText="Actual 09:30 ET regular opening gap; unavailable before the open.";
+            grid.Columns["RVOL"]!.HeaderCell.ToolTipText="Optional legacy regular-session same-time relative volume only; not derived from full-day volume.";
             if(V2.Advanced(k))AddColumns(grid,[("Side",80),("Strength %",120),("Level",100),("Volume Spike",100),("Signal UK",100)]);
             if(k=="RTHBreakout"){
                 AddColumns(grid,[("PMH",90),("PML",90),("Signal Break %",110)]);
@@ -197,7 +202,7 @@ internal sealed partial class MainForm
             };
             string summary=$"{V2.Name(k)}  |  Price ${config.Get(k,"MinPrice")} – {max}  |  {strategy}  |  Candidates {config.ScanRows(k)}\n"+
                 $"Average volume {Vol(config.Num(k,"MinAverageVolume"))}  |  Today volume {Vol(config.Num(k,"MinTodayVolume"))}  |  RVOL ≥ {config.Get(k,"MinRVOL")}x  |  ATR ≥ ${config.Get(k,"MinATR")}\n"+
-                $"{config.DiscoveryCode(k)}  |  {(V2.NeedsLegacyVolume(config,[k])?"1m / 5m / daily + RVOL":"1m / daily • fast decision; RVOL optional")}  |  {(historical?"Backdate "+Backdate.Day(config)+" | Yahoo: latest available":"Auto 5m")}";
+                $"{config.DiscoveryCode(k)}  |  {(V2.NeedsLegacyVolume(config,[k])?"1m (24h) / 5m / daily + RTH RVOL":"1m (24h) / daily • RVOL optional")}  |  {(historical?"Backdate "+Backdate.Day(config)+" | Yahoo: latest available":"Auto 5m")+(k is "ORB" or "RTHBreakout"?" | RTH signals":" | 24h data")}";
             if(h.Text!=summary)h.Text=summary;
             v2Refresh[k].Enabled=scanner?.ApiConnected==true&&!scanner.Cycling;
             string info=scanner?.Cycling==true&&scanner.CycleLists.Contains(k)?scanner.ScanProgress(k)+" • "+scanner.CycleProgress:v2ScanInfo[k];
@@ -217,18 +222,19 @@ internal sealed partial class MainForm
             if(atr==null)return "ATR unavailable";
             if(atr<config.Num(k,"MinATR"))return "ATR below filter";
         }
-        if(r.Price==null)return "Session price unavailable";
+        if(r.Price==null)return "Current-date price unavailable";
         if(manager.HistoricalMode){
             if(r.Price<config.Num(k,"MinPrice")||(config.Num(k,"MaxPrice")>0&&r.Price>config.Num(k,"MaxPrice")))return "Price outside filter";
             if(config.Num(k,"MinTodayVolume")>0&&(r.TodayVol==null||r.TodayVol<config.Num(k,"MinTodayVolume")))return "Historical volume below/unavailable";
             if(config.Num(k,"MinAverageVolume")>0&&(r.AvgVol==null||r.AvgVol<config.Num(k,"MinAverageVolume")))return "Historical avg vol below/unavailable";
         }
         if(V2.Gap(k)){if(r.Gap==null)return "Opening gap unavailable";return (k=="GapUp"?r.Gap>=config.Num(k,"MinMovePercent"):r.Gap<=-config.Num(k,"MinMovePercent"))?"Candidate":"Gap below filter";}
-        if(k=="RTHBreakout"&&(r.Gain==null||r.Gain<config.Num(k,"MinGainPercent")))return "Gain below/unavailable";
         if(k=="RTHBreakout"){
-            if(signal!=null)return "Matched";
             var review=manager.RthReview(r.Symbol);
-            return review?.Confirmed!=null?"Earlier confirmed breakout (not recent)":review?.Reason??"Premarket/RTH data unavailable";
+            if(review?.LastCloseAt==null)return review?.Reason??"No completed RTH candles";
+            if(review.RthGain==null||review.RthGain<config.Num(k,"MinGainPercent"))return "RTH gain below/unavailable";
+            if(signal!=null)return "Matched";
+            return review.Confirmed!=null?"Earlier confirmed breakout (not recent)":review.Reason;
         }
         if(V2.Advanced(k))return signal!=null?"Matched":"No confirmed match";
         if(k=="Losers"||k=="Gainers"){

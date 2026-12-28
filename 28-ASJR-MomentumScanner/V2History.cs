@@ -52,9 +52,9 @@ internal sealed class V2History : IDisposable
         var et=MarketMath.ET(now);var day=et.Date;var start=RthStart(day);
         if(!Weekday(day)||now<start.AddMinutes(minutes)){
             start=RthStart(PreviousWeekday(day));
-            return start.AddMinutes(390-minutes);
+            return start.AddMinutes((MarketMath.RegularCloseHour(MarketMath.ET(start).Date)*60-570)-minutes);
         }
-        int elapsed=Math.Min(390,(int)(now-start).TotalMinutes);
+        int elapsed=Math.Min(MarketMath.RegularCloseHour(day)*60-570,(int)(now-start).TotalMinutes);
         return start.AddMinutes((elapsed/minutes-1)*minutes);
     }
     // Repair holes in the latest required regular session, including its
@@ -91,13 +91,15 @@ internal sealed class V2History : IDisposable
             return MarketMath.ET(stamp).Date!=MarketMath.ET(now).Date;
         }
         if(now-stamp<TimeSpan.FromMinutes(1))return false;
-        var et=MarketMath.ET(now);
-        // Extended trades are requested during the usual US extended session,
-        // but no overnight/weekend polling for nonexistent minute bars.
-        bool extended=Weekday(et.Date)&&et.TimeOfDay>=TimeSpan.FromHours(4)&&et.TimeOfDay<TimeSpan.FromHours(20);
-        var missing=MissingRth(bars.Keys,now,1);
-        if(!extended)return missing.HasValue&&MarketMath.ET(stamp).Date!=et.Date;
+        // Refresh irrespective of hours: the broker determines whether
+        // trades actually printed. A no-print minute is not a synthetic bar.
+        var missing=CurrentRthGap(bars.Keys,now);
         return missing.HasValue||bars.Last().Key.AddMinutes(2)<=now;
+    }
+    static DateTimeOffset? CurrentRthGap(IEnumerable<DateTimeOffset> keys,DateTimeOffset now)
+    {
+        var et=MarketMath.ET(now);
+        return Weekday(et.Date)&&et.TimeOfDay>=TimeSpan.FromHours(9.5).Add(TimeSpan.FromMinutes(1))?MissingRth(keys,now,1):null;
     }
     public string Duration(int id,bool daily,DateTimeOffset now,bool fast=false)
     {
@@ -109,7 +111,7 @@ internal sealed class V2History : IDisposable
             return Math.Min(45,days).ToString(CultureInfo.InvariantCulture)+" D";
         }
         var from=bars.Last().Key;
-        if(MissingRth(bars.Keys,now,1) is { } gap&&gap<from)from=gap;
+        if(CurrentRthGap(bars.Keys,now) is { } gap&&gap<from)from=gap;
         return TailDuration(from,now,2,fast?"1 D":"5 D");
     }
     string LegacyPath(int id)=>Path.Combine(folder,id+"-5minute-rth.json");
@@ -167,7 +169,7 @@ internal sealed class V2History : IDisposable
         bool observed=false;
         foreach(var b in received){
             if(!Valid(b))continue;
-            if(daily?b.At.UtcDateTime.Date>=MarketMath.ET(now).Date:b.At.AddMinutes(1)>now)continue;
+            if(daily?b.At.UtcDateTime.Date>=MarketMath.ET(now).Date:!MarketMath.Completed(b.At,1,now))continue;
             bars[b.At]=b;observed=true;
         }
         // An empty successful response is not evidence of a current session.
@@ -212,7 +214,7 @@ internal sealed class V2History : IDisposable
         =>HistoricalFilter(kind==5?GetLegacy(id).Values:Get(id,kind==0).Values,cutoff,kind)
             .Where(b=>kind==1?MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date:kind==0?b.At.UtcDateTime.Date>=MarketMath.ET(cutoff).Date.AddDays(-45):b.At>=cutoff.AddDays(-75)).ToArray();
     static V2.Candle[] HistoricalFilter(IEnumerable<V2.Candle> bars,DateTimeOffset cutoff,int kind)
-        =>bars.Where(b=>Valid(b)&&(kind==0?b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date:b.At.AddMinutes(kind)<=cutoff)).OrderBy(b=>b.At).ToArray();
+        =>bars.Where(b=>Valid(b)&&(kind==0?b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date:MarketMath.Completed(b.At,kind,cutoff))).OrderBy(b=>b.At).ToArray();
     public bool HistoricalNeeds(int id,DateTimeOffset cutoff,int kind,Ini config)
     {
         var bars=Historical(id,cutoff,kind);var day=MarketMath.ET(cutoff).Date;
@@ -222,11 +224,13 @@ internal sealed class V2History : IDisposable
         if(kind==1){
             // An explicit successful snapshot is reusable, including sparse premarket.
             if(Coverage(id).Any(at=>MarketMath.ET(at).Date==day&&at>=cutoff))return false;
-            var rth=current.Where(b=>MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)).ToArray();
-            return !current.Any(b=>MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(9.5))||rth.Length==0||rth[0].At!=RthStart(day)||rth.Where((b,i)=>b.At!=rth[0].At.AddMinutes(i)).Any()||rth[^1].At.AddMinutes(1)<cutoff.AddMinutes(-1);
+            // A prior RTH-only backdate does not establish full-day coverage.
+            return true;
         }
         int full=bars.Where(b=>MarketMath.ET(b.At).Date<day).GroupBy(b=>MarketMath.ET(b.At).Date).Count(g=>g.Count()==78);
-        return full<config.Int("Volume","AverageVolumeDays",20)||current[^1].At.AddMinutes(5)<cutoff.AddMinutes(-5);
+        var close=MarketMath.DayStart(day).AddHours(MarketMath.RegularCloseHour(day));
+        var rthEnd=cutoff<close?cutoff:close;
+        return full<config.Int("Volume","AverageVolumeDays",20)||current[^1].At.AddMinutes(5)<rthEnd.AddMinutes(-5);
     }
     public void CompleteHistorical(int id,DateTimeOffset cutoff,int kind,IEnumerable<V2.Candle> received,bool success)
     {
@@ -235,7 +239,7 @@ internal sealed class V2History : IDisposable
         var incoming=HistoricalFilter(received,cutoff,kind);
         foreach(var b in incoming)bars[b.At]=b;
         DateTimeOffset[]? coverage=null;
-        if(kind==1&&success&&bars.Values.Any(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&b.At.AddMinutes(1)<=cutoff)){
+        if(kind==1&&success&&bars.Values.Any(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.Completed(b.At,1,cutoff))){
             Coverage(id).Add(cutoff);coverage=Coverage(id).OrderBy(x=>x).ToArray();
         }
         // Historical writes must not advertise a fresh LIVE history request.

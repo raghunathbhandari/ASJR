@@ -18,6 +18,34 @@ internal static class MarketMath
 {
     static readonly TimeZoneInfo Eastern=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
     public static DateTimeOffset ET(DateTimeOffset t)=>TimeZoneInfo.ConvertTime(t,Eastern);
+    public static DateTimeOffset DayStart(DateTime date)
+    {
+        var local=DateTime.SpecifyKind(date.Date,DateTimeKind.Unspecified);
+        return new(local,Eastern.GetUtcOffset(local));
+    }
+    // Preserve the existing common early-close calendar heuristic for RTH
+    // strategies. Generic data use every observed minute of the ET date.
+    public static int RegularCloseHour(DateTime date)
+    {
+        date=date.Date;var thanksgiving=new DateTime(date.Year,11,1);
+        while(thanksgiving.DayOfWeek!=DayOfWeek.Thursday)thanksgiving=thanksgiving.AddDays(1);
+        thanksgiving=thanksgiving.AddDays(21);
+        return date==thanksgiving.AddDays(1)||(date.Month==12&&date.Day==24)||(date.Month==7&&date.Day==3)?13:16;
+    }
+    public static bool IsRth(DateTimeOffset at)
+    {
+        var t=ET(at);return t.TimeOfDay>=TimeSpan.FromHours(9.5)&&t.TimeOfDay<TimeSpan.FromHours(RegularCloseHour(t.Date));
+    }
+    public static bool IsPremarket(DateTimeOffset at)
+    {
+        var t=ET(at).TimeOfDay;return t>=TimeSpan.FromHours(4)&&t<TimeSpan.FromHours(9.5);
+    }
+    // An EOD backdate uses the last tick of the named ET date, so the minute
+    // ending exactly at next midnight belongs to that date, not the next one.
+    public static bool Completed(DateTimeOffset at,int minutes,DateTimeOffset cutoff)=>at.AddMinutes(minutes).AddTicks(-1)<=cutoff;
+    public static V2.Candle[] DayCandles(IEnumerable<V2.Candle> minute,DateTime day,DateTimeOffset cutoff,bool rthOnly=false)
+        =>minute.Where(b=>V2History.Valid(b)&&Completed(b.At,1,cutoff)&&ET(b.At).Date==day.Date&&(!rthOnly||IsRth(b.At)))
+            .GroupBy(b=>b.At).Select(g=>g.Last()).OrderBy(b=>b.At).ToArray();
     public static double? Pct(double? now,double? before)=>now is >0 && before is >0 ? (now.Value/before.Value-1)*100 : null;
     public static Row Read(Stock s,int rank,Ini c,DateTimeOffset now)
     {
@@ -52,23 +80,22 @@ internal static class MarketMath
         }
         return new(s.Symbol,Pct(price,prev),price,price-open,Pct(open,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,rvol,rank,state);
     }
-    // Fast V2 rows: do not derive same-time RVOL from daily volume.
-    // Require an observed contiguous opening prefix for cumulative volume,
-    // but permit exact timestamp momentum after an unrelated earlier gap.
+    // V2 day rows: all observed completed minutes, not a claim of complete
+    // exchange volume. Legacy same-time RTH RVOL is supplied separately.
     public static Row ReadMinute(string symbol,IEnumerable<V2.Candle> minute,IEnumerable<V2.Candle> daily,Ini c,DateTimeOffset cutoff,bool historical)
     {
         var day=ET(cutoff).Date;
-        var a=minute.Where(b=>V2History.Valid(b)&&b.At.AddMinutes(1)<=cutoff&&ET(b.At).Date==day&&ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&ET(b.At).TimeOfDay<TimeSpan.FromHours(16)).OrderBy(b=>b.At).ToArray();
+        var a=DayCandles(minute,day,cutoff);
         var previous=daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<day).OrderBy(b=>b.At).ToArray();
         int days=c.Int("Volume","AverageVolumeDays",20);
         double? avg=previous.Length>=days?previous.TakeLast(days).Average(b=>b.Volume):null;
         double? price=a.LastOrDefault()?.Close;
-        double? open=a.Length>0&&ET(a[0].At).TimeOfDay==TimeSpan.FromHours(9.5)?a[0].Open:null;
-        bool contiguous=open.HasValue&&a.Select((b,i)=>b.At==a[0].At.AddMinutes(i)).All(x=>x);
-        double? vol=contiguous?a.Sum(b=>b.Volume):null;
+        double? open=a.FirstOrDefault()?.Open;
+        double? rthOpen=a.FirstOrDefault(b=>ET(b.At).TimeOfDay==TimeSpan.FromHours(9.5))?.Open;
+        double? vol=a.Length>0?a.Sum(b=>b.Volume):null;
         double? Momentum(int n)=>a.Length>0?Pct(price,a.FirstOrDefault(b=>b.At==a[^1].At.AddMinutes(-n))?.Close):null;
         double? prev=previous.LastOrDefault()?.Close;
-        return new(symbol,Pct(price,prev),price,price-open,Pct(open,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,null,0,historical?"BACKDATE":"HIST / 1m");
+        return new(symbol,Pct(price,prev),price,price-open,Pct(rthOpen,prev),Momentum(5),Momentum(15),Momentum(30),vol,avg,null,0,historical?"BACKDATE / 24h":"HIST / 24h");
     }
     // Score is a count of met checks, not a calibrated probability. Missing inputs remain unknown.
     public sealed record Strength(int Met,int Known,bool Moving);

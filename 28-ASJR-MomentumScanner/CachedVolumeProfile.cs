@@ -22,7 +22,7 @@ internal static class CachedVolumeProfile
     {
         var date=MarketMath.ET(snapshot.Cutoff).Date;
         var prior=date.AddDays(-1);
-        // Always use the full extended session, regardless of the chart's RTH toggle.
+        // Always use the full ET calendar day, regardless of the chart's RTH toggle.
         var a=CachedChartMath.Session(snapshot,prior,false);
         var b=CachedChartMath.Session(snapshot,date,false);
         var positive=a.Concat(b).Where(c=>c.Volume>0).ToArray();

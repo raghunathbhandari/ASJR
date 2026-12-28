@@ -23,17 +23,16 @@ internal static class CachedChartMath
     }
     public static DateTimeOffset UKTime(DateTimeOffset at)=>TimeZoneInfo.ConvertTime(at,UK);
     public static V2.Candle[] Session(CachedChartSnapshot s,DateTime day,bool rthOnly)
-        =>s.Minute.Where(b=>V2History.Valid(b)&&b.At.AddMinutes(1)<=s.Cutoff&&MarketMath.ET(b.At).Date==day.Date
-            &&b.At>=At(day,rthOnly?9:4,rthOnly?30:0)&&b.At<At(day,rthOnly?16:20))
-            .GroupBy(b=>b.At).Select(g=>g.Last()).OrderBy(b=>b.At).ToArray();
+        =>MarketMath.DayCandles(s.Minute,day,s.Cutoff,rthOnly);
     public static V2.Candle[] Aggregate(V2.Candle[] minute,DateTime day,int tf)
     {
         if(tf==1)return minute;
         if(tf is not (5 or 15 or 30 or 60))throw new ArgumentOutOfRangeException(nameof(tf));
-        // Align to the three separate exchange sessions; never straddle the
-        // RTH open/close or invent missing/partial buckets.
+        // Full ET calendar day with fixed overnight, premarket, RTH and
+        // postmarket boundaries; never invent missing/partial buckets.
         var groups=new List<V2.Candle>();
-        foreach(var (start,end) in new[]{(At(day,4),At(day,9,30)),(At(day,9,30),At(day,16)),(At(day,16),At(day,20))}){
+        var close=At(day,MarketMath.RegularCloseHour(day));
+        foreach(var (start,end) in new[]{(At(day,0),At(day,4)),(At(day,4),At(day,9,30)),(At(day,9,30),close),(close,At(day,20)),(At(day,20),At(day.AddDays(1),0))}){
             foreach(var g in minute.Where(b=>b.At>=start&&b.At<end).GroupBy(b=>(int)((b.At-start).TotalMinutes/tf))){
                 var a=g.OrderBy(b=>b.At).ToArray();var expected=start.AddMinutes(g.Key*tf);
                 if(a.Length!=tf||expected.AddMinutes(tf)>end||a.Where((b,i)=>b.At!=expected.AddMinutes(i)).Any())continue;
@@ -50,7 +49,7 @@ internal static class CachedChartMath
     public static ChartDay[] Timeline(CachedChartSnapshot snapshot,bool rthOnly,int tf,int openingMinutes)
     {
         var days=new List<ChartDay>();double start=0;
-        foreach(var group in snapshot.Minute.Where(b=>V2History.Valid(b)&&b.At.AddMinutes(1)<=snapshot.Cutoff)
+        foreach(var group in snapshot.Minute.Where(b=>V2History.Valid(b)&&MarketMath.Completed(b.At,1,snapshot.Cutoff))
             .GroupBy(b=>MarketMath.ET(b.At).Date).OrderBy(g=>g.Key)){
             var local=snapshot with {Minute=group.ToArray()};
             var bars=Aggregate(Session(local,group.Key,rthOnly),group.Key,tf);
@@ -75,10 +74,10 @@ internal static class CachedChartMath
         var prior=s.Daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<day.Date&&b.At.UtcDateTime.Date<MarketMath.ET(s.Cutoff).Date).OrderBy(b=>b.At).LastOrDefault();
         var daily=ChartReferencePalette.Prior;var pre=ChartReferencePalette.Premarket;var opening=ChartReferencePalette.Opening;var rth=ChartReferencePalette.Session;
         if(prior!=null){string date=prior.At.ToString("dd MMM",CultureInfo.InvariantCulture);output.Add(new("PDH "+date,prior.High,daily));output.Add(new("PDL "+date,prior.Low,daily));}
-        var all=Session(s,day,false);var pm=all.Where(b=>b.At<At(day,9,30)).ToArray();
+        var all=Session(s,day,false);var pm=all.Where(b=>MarketMath.IsPremarket(b.At)).ToArray();
         if(pm.Length>0){output.Add(new("PMH*",pm.Max(b=>b.High),pre));output.Add(new("PML*",pm.Min(b=>b.Low),pre));}
-        var regular=all.Where(b=>b.At>=At(day,9,30)&&b.At<At(day,16)).ToArray();
-        if(regular.Length>0){output.Add(new("HOD*",regular.Max(b=>b.High),rth));output.Add(new("LOD*",regular.Min(b=>b.Low),rth));}
+        var regular=all.Where(b=>MarketMath.IsRth(b.At)).ToArray();
+        if(all.Length>0){output.Add(new("HOD*",all.Max(b=>b.High),rth));output.Add(new("LOD*",all.Min(b=>b.Low),rth));}
         var or=regular.Take(openingMinutes).ToArray();
         if(openingMinutes>0&&or.Length==openingMinutes&&or.Select((b,i)=>b.At==At(day,9,30).AddMinutes(i)).All(x=>x)){
             output.Add(new("ORH "+openingMinutes+"m",or.Max(b=>b.High),opening));output.Add(new("ORL "+openingMinutes+"m",or.Min(b=>b.Low),opening));
@@ -88,7 +87,7 @@ internal static class CachedChartMath
     public static (DateTimeOffset At,double Price)[] Vwap(CachedChartSnapshot s,DateTime day)
     {
         double vol=0,pv=0;
-        return Session(s,day,true).Select(b=>{
+        return Session(s,day,false).Select(b=>{
             vol+=b.Volume;pv+=(b.High+b.Low+b.Close)/3*b.Volume;
             return (b.At,vol>0?pv/vol:double.NaN);
         }).Where(x=>double.IsFinite(x.Item2)).ToArray();
@@ -148,7 +147,7 @@ internal sealed class CachedCandleChartForm : Form
         plot.SetProfiles(CachedVolumeProfile.ForCutoff(snapshot));
         plot.LoadBars(days,tf,signalDate,signal);
         ApplyOverlays();
-        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP / profiles ~ OHLCV estimates; Yesterday / Today 04:00–20:00 ET";
+        status.Text=$"Local cache • {days.Length} sessions • cutoff {CachedChartMath.UKTime(snapshot.Cutoff):dd MMM HH:mm} UK • drag / scrollbar to navigate • nights and uncached days compressed • * observed levels; VWAP / profiles ~ OHLCV estimates; Yesterday / Today 24h ET";
         if(days.Length==0)status.Text+=" • No complete candles for this view";
         else if(days[^1].Day!=MarketMath.ET(snapshot.Cutoff).Date)status.Text+=$" • Latest cached session {days[^1].Day:dd MMM yyyy} ET";
     }
@@ -266,7 +265,7 @@ internal sealed class CandlePlot : Control
             if(x2>x1){using var shade=new SolidBrush(Color.FromArgb(24,100,130,160));g.FillRectangle(shade,x1,priceRect.Top,x2-x1,volumeRect.Bottom-priceRect.Top);}
         }
         foreach(var d in visibleDays){
-            Shade(d,CachedChartMath.At(d.Day,4),CachedChartMath.At(d.Day,9,30));Shade(d,CachedChartMath.At(d.Day,16),CachedChartMath.At(d.Day,20));
+            Shade(d,CachedChartMath.At(d.Day,0),CachedChartMath.At(d.Day,9,30));Shade(d,CachedChartMath.At(d.Day,MarketMath.RegularCloseHour(d.Day)),CachedChartMath.At(d.Day.AddDays(1),0));
             if(d.Start>left){using var boundary=new Pen(Color.FromArgb(130,140,155),1.3f){DashStyle=DashStyle.Dash};float x=X(d.Start);g.DrawLine(boundary,x,priceRect.Top,x,volumeRect.Bottom);}
         }
         for(int i=0;i<=6;i++){double p=lo+(hi-lo)*i/6;float y=Y(p);g.DrawLine(border,priceRect.Left,y,priceRect.Right,y);g.DrawString(p.ToString("N2"),Font,text,priceRect.Right+lane+6,y-Font.Height/2f);}
@@ -275,7 +274,7 @@ internal sealed class CandlePlot : Control
         g.DrawString(peak.ToString("N0"),Font,text,volumeRect.Right+lane+6,volumeRect.Top);
         if(pair!=null){
             g.DrawString("Fixed full-session profiles ~  |  70% VA",Font,text,new RectangleF(priceRect.Left+5,4,priceRect.Width-10,Font.Height*2+4));
-            g.DrawString("04:00–20:00 ET  |  shared scale",Font,text,new RectangleF(priceRect.Left+5,4+Font.Height*2+4,priceRect.Width-10,Font.Height*2));
+            g.DrawString("00:00–24:00 ET  |  shared scale",Font,text,new RectangleF(priceRect.Left+5,4+Font.Height*2+4,priceRect.Width-10,Font.Height*2));
             double maxBin=Math.Max(pair.Previous?.Bins.Max(b=>b.Volume)??0,pair.Current?.Bins.Max(b=>b.Volume)??0);
             if(maxBin>0)maxBin=Math.Max(1,maxBin);
             DrawProfile(pair.Previous,pair.PreviousDate,"Yesterday",ChartReferencePalette.Opening,true);

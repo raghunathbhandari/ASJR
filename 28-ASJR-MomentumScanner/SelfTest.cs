@@ -102,8 +102,8 @@ internal static class SelfTest
         var opened=pre.Take(20).Append(new V2.Candle(session,102,104,102,103,3000)).ToArray();
         Check(V2.ReviewPremarket(opened,source,session.AddMinutes(1)).Confirmed==null&&V2.ReviewPremarket(opened,source,session.AddMinutes(1)).Distance>0,"opening already above trigger is not a post-open crossing");
         Check(V2.EvaluateLatest("RTHBreakout",pre,source,session.AddMinutes(7))==null&&V2.EvaluateSession("RTHBreakout",pre,source,session.AddMinutes(7))!=null,"live recent signal versus full historical session");
-        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,24)))=="20251224-18:00:00","Christmas Eve scheduled close");
-        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,23)))=="20251223-21:00:00","selected date regular close");
+        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,24)))=="20251225-05:00:00"&&MarketMath.RegularCloseHour(new DateTime(2025,12,24))==13,"Christmas Eve full date, early RTH close remains separate");
+        Check(Backdate.End(Backdate.Cutoff(new DateTime(2025,12,23)))=="20251224-05:00:00"&&MarketMath.ET(Backdate.Cutoff(new DateTime(2025,12,23))).Date==new DateTime(2025,12,23),"selected date includes end of calendar day");
         Check(!Backdate.Enabled(source)&&source.DiscoveryCode("GapUp")=="HIGH_OPEN_GAP"&&source.DiscoveryCode("GapDown")=="LOW_OPEN_GAP"&&source.DiscoveryCode("RTHBreakout")=="TOP_PERC_GAIN","gap and RTH discovery defaults");
         var lowBreak=bars.Take(5).Append(new V2.Candle(session.AddMinutes(5),100,100,97,98,3000)).ToArray();
         Check(V2.Evaluate("ORB",lowBreak,source,session.AddMinutes(6))?.Side=="Short","short ORB");
@@ -121,7 +121,21 @@ internal static class SelfTest
         var minuteRow=MarketMath.ReadMinute("TEST",bars,daily.Select(b=>b with {At=b.At.AddDays(-30)}),source,session.AddMinutes(6),true);
         Check(minuteRow.Price==bars[^1].Close&&minuteRow.TodayVol==bars.Sum(b=>b.Volume)&&minuteRow.Rvol==null&&minuteRow.M5.HasValue,"fast minute row and honest missing RVOL");
         var gapped=MarketMath.ReadMinute("TEST",bars.Where((b,i)=>i!=2),[],source,session.AddMinutes(6),true);
-        Check(gapped.TodayVol==null&&gapped.M5.HasValue&&gapped.Gain==null,"missing volume prefix and missing daily baseline not fabricated");
+        Check(gapped.TodayVol==bars.Where((b,i)=>i!=2).Sum(b=>b.Volume)&&gapped.M5.HasValue&&gapped.Gain==null,"observed volume excludes unavailable minute; missing daily baseline not fabricated");
+        // 24h rows and live signals: same inputs during overnight/premarket/postmarket.
+        var overnight=bars.Select(b=>b with {At=b.At.AddHours(-8)}).ToArray();
+        var overnightEnd=overnight[^1].At.AddMinutes(1);
+        var overnightRow=MarketMath.ReadMinute("TEST",overnight,daily.Select(b=>b with {At=b.At.AddDays(-30)}),source,overnightEnd,false);
+        Check(overnightRow.Price==102&&overnightRow.Gain.HasValue&&overnightRow.TodayVol==8000&&overnightRow.M5.HasValue&&overnightRow.Gap==null,"pre-04:00 metrics populated; true regular opening gap unavailable");
+        Check(V2.EvaluateLatest("HODLOD",overnight,source,overnightEnd)?.Side=="Long"&&V2.EvaluateLatest("VWAP",overnight,source,overnightEnd)?.Side=="Long","overnight HOD and VWAP signals");
+        Check(V2.Evaluate("ORB",overnight,source,overnightEnd)==null&&V2.Evaluate("RTHBreakout",overnight,source,overnightEnd)==null,"ORB and RTH breakout reject overnight");
+        var after=volume.Select(b=>b with {At=b.At.AddHours(8)}).ToArray();
+        Check(V2.Evaluate("VolumeBreakout",after,source,after[^1].At.AddMinutes(1))?.VolumeSpike==3,"after-hours volume breakout");
+        Check(V2.Evaluate("HODLOD",overnight.Where((b,i)=>i!=4),source,overnightEnd)==null,"24h signals never bridge missing adjacent candle");
+        Check(V2.Evaluate("HODLOD",overnight.Where((b,i)=>i!=2),source,overnightEnd)?.Side=="Long","unrelated earlier gap permits observed adjacent live breakout");
+        var endDate=new DateTime(2025,12,23);var end=Backdate.Cutoff(endDate);
+        var finalBar=new V2.Candle(MarketMath.DayStart(endDate.AddDays(1)).AddMinutes(-1),100,102,99,101,200);
+        Check(MarketMath.DayCandles([finalBar,finalBar with {At=finalBar.At.AddMinutes(1)}],endDate,end).Length==1,"23:59 ET completed bar included, next date excluded");
         // Cache viewer uses the same cutoff, only observed minutes, and complete
         // session-aligned aggregates. No broker dependency.
         var chartDay=MarketMath.ET(session).Date;
@@ -129,6 +143,9 @@ internal static class SelfTest
             new[]{new V2.Candle(session.AddDays(-1),98,104,97,100,1000),new V2.Candle(session,100,999,1,102,1000)});
         var chartMinutes=CachedChartMath.Session(chartSnapshot,chartDay,true);
         Check(chartMinutes.Length==6&&chartMinutes[^1].At==session.AddMinutes(5),"chart cutoff excludes incomplete minute");
+        var wholeSnapshot=chartSnapshot with {Minute=chartSnapshot.Minute.Concat(overnight).ToArray()};
+        Check(CachedChartMath.Session(wholeSnapshot,chartDay,false).Length==12&&CachedChartMath.Session(wholeSnapshot,chartDay,true).Length==6,"chart includes overnight unless RTH only");
+        Check(CachedChartMath.Vwap(wholeSnapshot,chartDay).Length==12&&CachedVolumeProfile.ForCutoff(wholeSnapshot).Current?.ObservedMinutes==12,"24h chart VWAP and profile use same raw minutes");
         var chartFive=CachedChartMath.Aggregate(chartMinutes,chartDay,5);
         Check(chartFive.Length==1&&chartFive[0].Volume==5000&&chartFive[0].At==session,"chart 5m aligned to opening; incomplete group excluded");
         Check(CachedChartMath.Aggregate(chartMinutes.Where((b,i)=>i!=2).ToArray(),chartDay,5).Length==0,"chart never fills missing minutes");
@@ -169,7 +186,7 @@ internal static class SelfTest
             .Append(new V2.Candle(session.AddDays(-1).AddHours(7),100,101,100,101,600))
             .Append(new V2.Candle(session.AddHours(7),100,101,100,101,600)).ToArray()};
         var full=CachedVolumeProfile.ForCutoff(withPm);
-        Check(full.Current?.ObservedMinutes==7&&full.Previous?.ObservedMinutes==6,"full extended-session profiles include premarket and prior after-hours, exclude candles after cutoff");
+        Check(full.Current?.ObservedMinutes==7&&full.Previous?.ObservedMinutes==6,"full 24h profiles include premarket and prior after-hours, exclude candles after cutoff");
         var weekend=CachedVolumeProfile.ForCutoff(twoDays with {Cutoff=CachedChartMath.At(chartDay.AddDays(4),20)});
         Check(weekend.PreviousDate==chartDay.AddDays(3)&&weekend.CurrentDate==chartDay.AddDays(4)&&weekend.Previous==null&&weekend.Current==null,"weekends or uncached exact dates do not roll back to an earlier session");
         var refPalette=new[]{ChartReferencePalette.Prior,ChartReferencePalette.Premarket,ChartReferencePalette.Opening,ChartReferencePalette.Session,ChartReferencePalette.Vwap,ChartReferencePalette.Signal,ChartReferencePalette.Last};
@@ -200,6 +217,8 @@ internal static class SelfTest
                 cache.SaveLegacy(456,five.Append(new V2.Candle(at,102,103,101,102,100)),at);
                 Check(cache.LegacyDuration(456,source,at)==null,"warm complete legacy cache skips request");
                 Check(cache.LegacyDuration(456,source,at.AddMinutes(5))=="600 S","warm legacy incremental request");
+                cache.Complete(457,false,overnight,overnightEnd);
+                Check(!cache.Needs(457,false,overnightEnd)&&cache.Needs(457,false,overnightEnd.AddMinutes(5)),"overnight cache refresh after stale tail");
                 cache.Complete(456,false,bars,session.AddMinutes(6));
                 Check(!cache.Needs(456,false,session.AddMinutes(6)),"warm minute skip");
                 Check(cache.Needs(456,false,session.AddMinutes(8))&&cache.Duration(456,false,session.AddMinutes(8))=="300 S","warm minute tail");

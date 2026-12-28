@@ -64,7 +64,7 @@ internal sealed partial class MainForm : Form
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
         var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
@@ -386,7 +386,7 @@ internal sealed partial class MainForm : Form
         var picker=new DateTimePicker{Format=DateTimePickerFormat.Short,Width=230,MaxDate=MarketMath.ET(DateTimeOffset.UtcNow).Date.AddDays(-1)};
         if(DateTime.TryParse(config.Get("V2","Backdate"),out var saved)&&saved<=picker.MaxDate&&saved>=picker.MinDate)picker.Value=saved;else{var d=picker.MaxDate;while(d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)d=d.AddDays(-1);picker.Value=d;}
         picker.Enabled=enabled.Checked;enabled.CheckedChanged+=(_,_)=>picker.Enabled=enabled.Checked;
-        var note=new Label{Text="US session date • premarket and RTH • automatic session close",AutoSize=true,MaximumSize=new Size(380,0)};
+        var note=new Label{Text="US calendar date • 24h observed data • past dates end at midnight ET",AutoSize=true,MaximumSize=new Size(380,0)};
         var apply=new ThemeButton{Text="Apply",AutoSize=true};var cancel=new ThemeButton{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
         var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(14)};
         var buttons=new FlowLayoutPanel{AutoSize=true};buttons.Controls.AddRange([apply,cancel]);flow.Controls.AddRange([enabled,picker,note,buttons]);dialog.Controls.Add(flow);dialog.CancelButton=cancel;theme.Apply(dialog);

@@ -168,23 +168,22 @@ internal sealed class ScannerManager : IDisposable
             var reviews=new Dictionary<int,V2.RthReview>();
             foreach(var pair in targets)foreach(int id in pair.Value){
                 if(pair.Key=="RTHBreakout"){
-                    var review=V2.ReviewPremarket(minute[id],settings,cutoff);reviews[id]=review;
+                    var review=V2.ReviewPremarket(minute[id],settings,cutoff);
+                    var rthLast=MarketMath.DayCandles(minute[id],MarketMath.ET(cutoff).Date,cutoff,true).LastOrDefault();
+                    var prevClose=daily[id].Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date).OrderBy(b=>b.At).LastOrDefault()?.Close;
+                    review=review with {RthGain=MarketMath.Pct(rthLast?.Close,prevClose)};reviews[id]=review;
                     var sig=review.Confirmed;signals[(pair.Key,id)]=historical||sig!=null&&sig.At>cutoff.AddMinutes(-5)?sig:null;
                 }else signals[(pair.Key,id)]=historical?V2.EvaluateSession(pair.Key,minute[id],settings,cutoff):V2.EvaluateLatest(pair.Key,minute[id],settings,cutoff);
             }
-            var rows=new Dictionary<int,Row>();
-            if(!legacy)foreach(int id in ids)rows[id]=MarketMath.ReadMinute(symbols[id],minute[id],daily[id],settings,cutoff,historical);
-            else if(historical)foreach(int id in ids){
+            var rows=ids.ToDictionary(id=>id,id=>MarketMath.ReadMinute(symbols[id],minute[id],daily[id],settings,cutoff,historical));
+            // Optional legacy RTH RVOL keeps its like-for-like RTH numerator
+            // and denominator; the primary price, volume and momentum stay 24h.
+            if(legacy&&historical)foreach(int id in ids){
                 var st=new Stock{Symbol=symbols[id]};
                 foreach(var b in five[id])st.Bars[b.At]=new(b.At,b.Open,b.Close,b.Volume);
                 double mult=settings.Num("Volume","HistoricalVolumeMultiplier",1);
-                if(mult>0)foreach(var b in V2.Aggregate(minute[id].Where(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)),5))st.Bars.TryAdd(b.At,new(b.At,b.Open,b.Close,b.Volume/mult));
-                var row=MarketMath.Read(st,0,settings,cutoff);var current=minute[id].Where(b=>MarketMath.ET(b.At).Date==MarketMath.ET(cutoff).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16)&&b.At.AddMinutes(1)<=cutoff).ToArray();
-                double? price=current.Length>0?current[^1].Close:row.Price;
-                double? open=current.Length>0&&MarketMath.ET(current[0].At).TimeOfDay==TimeSpan.FromHours(9.5)?current[0].Open:null;
-                double? prev=daily[id].LastOrDefault()?.Close;
-                // Daily close only from strictly earlier dates. No quote or future bar.
-                rows[id]=row with {Price=price,Gain=MarketMath.Pct(price,prev)??row.Gain,Gap=MarketMath.Pct(open,prev)??row.Gap,Change=price-open,State="BACKDATE"};
+                if(mult>0)foreach(var b in V2.Aggregate(MarketMath.DayCandles(minute[id],MarketMath.ET(cutoff).Date,cutoff,true),5))st.Bars.TryAdd(b.At,new(b.At,b.Open,b.Close,b.Volume/mult));
+                rows[id]=rows[id] with {Rvol=MarketMath.Read(st,0,settings,cutoff).Rvol};
             }
             var ranges=minute.ToDictionary(p=>p.Key,p=>V2.PremarketRange(p.Value,cutoff));
             return new Analysis(atr,signals,rows,ranges,reviews,System.Diagnostics.Stopwatch.GetElapsedTime(workStart).TotalSeconds);
@@ -255,6 +254,12 @@ internal sealed class ScannerManager : IDisposable
         if(!snapshots.Remove(id,out var s))return;
         RecordEnd(s.Stock.ConId,s.Kind,success,success&&s.Bars.Count==0);
         try{if(HistoricalMode)candles.CompleteHistorical(s.Stock.ConId,effectiveTime,s.Kind,s.Bars,success);else candles.Complete(s.Stock.ConId,s.Kind==0,s.Bars,DateTimeOffset.UtcNow,success);}catch(Exception ex){log.Write("WARN","V2 cache: "+ex.Message);}
+        if(s.Kind==1&&success){
+            var limit=HistoricalMode?effectiveTime:DateTimeOffset.UtcNow;
+            var a=MarketMath.DayCandles(s.Bars,MarketMath.ET(limit).Date,limit);
+            if(a.Length>0)log.Write("INFO",$"V2 minute received: {s.Stock.Symbol} | {a.Length} completed current-date bars | {MarketMath.ET(a[0].At):HH:mm}–{MarketMath.ET(a[^1].At):HH:mm} ET | 24h observed");
+            else log.Write("INFO",$"V2 minute received: {s.Stock.Symbol} | no completed current-date bars (broker returned {s.Bars.Count})");
+        }
         if(!success){ExpectCancel(id);try{ib.CancelHistory(id);}catch{}}
         Revision++;
     }
@@ -308,7 +313,7 @@ internal sealed class ScannerManager : IDisposable
             try{discoveryRequests++;ib.Scan(id,list,config.DiscoveryCode(list),config);log.Write("INFO",$"Scan requested: {list} / {config.DiscoveryCode(list)} (request {id}) | rows {config.ScanRows(list)} | min price {config.Get(list,"MinPrice")} | max price {config.Get(list,"MaxPrice")} | today vol {config.Get(list,"MinTodayVolume")} | {string.Join(", ",config.ScannerTags(list).Select(t=>t.Key+"="+t.Value))}");}
             catch(Exception ex){CompleteScan(id,"Failed: "+ex.GetBaseException().Message,false);}
         }
-        log.Write("INFO",$"Decision history mode: {(legacyVolume?"legacy RVOL / 1m / daily":"fast 1m / daily; no RVOL history")} | pacing {PacingMs}ms | initial cap {InitialLimit}");
+        log.Write("INFO",$"Decision history mode: {(legacyVolume?"legacy RTH RVOL / 24h 1m / daily":"fast 24h 1m / daily; no RVOL history")} | pacing {PacingMs}ms | initial cap {InitialLimit}");
         Status="Discovery cycle running";Revision++;return true;
     }
     void CompleteScan(int id,string? failure=null,bool accept=true)
@@ -404,7 +409,7 @@ internal sealed class ScannerManager : IDisposable
         var matches=raw.Where(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase)).Select(x=>x.ConId).Distinct().ToArray();
         if(matches.Length!=1)return null;
         int id=matches[0];
-        return new(cutoff,candles.Get(id,false).Values.Where(b=>b.At.AddMinutes(1)<=cutoff).ToArray(),
+        return new(cutoff,candles.Get(id,false).Values.Where(b=>MarketMath.Completed(b.At,1,cutoff)).ToArray(),
             candles.Get(id,true).Values.Where(b=>b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date).ToArray());
     }
     public string ChartSymbol(string symbol)
@@ -452,18 +457,13 @@ internal sealed class ScannerManager : IDisposable
         var items=members.Select((id,i)=>{
             var st=stocks.GetValueOrDefault(id);
             var symbol=results.Values.SelectMany(x=>x).First(x=>x.ConId==id).Symbol;
-            if(HistoricalMode){var historical=analysis?.Rows.GetValueOrDefault(id);return new Detailed(historical??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"BACKDATE"),sources[id],st==null?"Subscription limit":historical?.Price.HasValue==true?"Historical "+MarketMath.ET(effectiveTime).ToString("yyyy-MM-dd"):analyzed.Contains(id)?"No selected-session candles":"Fetching historical candles",false);}
-            if(!legacyVolume){
-                var fast=analysis?.Rows.GetValueOrDefault(id);
-                var latest=st==null||fast?.Price.HasValue!=true?null:candles.Get(id,false).Values.LastOrDefault(b=>b.At.AddMinutes(1)<=now&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date&&MarketMath.ET(b.At).TimeOfDay>=TimeSpan.FromHours(9.5)&&MarketMath.ET(b.At).TimeOfDay<TimeSpan.FromHours(16));
-                bool minuteFresh=fast?.Price.HasValue==true&&latest!=null&&now-latest.At.AddMinutes(1)<=TimeSpan.FromMinutes(2);
-                return new Detailed(fast??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A"),sources[id],st==null?"Subscription limit":fast?.Price.HasValue==true?(minuteFresh?"1m snapshot":"1m / stale"):analyzed.Contains(id)?"No current-session candles":"Fetching minute / daily",minuteFresh);
-            }
-            var row=st!=null && HasTodayCandle(st,now)?MarketMath.Read(st,i,config,now):new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A");
-            string progress=st==null?"Subscription limit":historyErrors.ContainsKey(id)?"History unavailable":st.HistoryReady?(HasTodayCandle(st,now)?row.State:"No current-session candles"):st.HistoryId==0?"Queued":"Fetching";
-            if(quoteErrors.ContainsKey(id) && st?.HistoryReady==true && HasTodayCandle(st,now))progress+=" / Quote unavailable";
-            bool fresh=st!=null && st.HistoryReady && !historyErrors.ContainsKey(id) && st.Bars.Values.Any(b=>b.Volume>=0 && MarketMath.ET(b.Start).Date==MarketMath.ET(now).Date && b.Start.AddMinutes(5)<=now && now-b.Start.AddMinutes(5)<=TimeSpan.FromMinutes(10));
-            return new Detailed(row,sources[id],progress,fresh);
+            if(HistoricalMode){var historical=analysis?.Rows.GetValueOrDefault(id);return new Detailed(historical??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"BACKDATE"),sources[id],st==null?"Subscription limit":historical?.Price.HasValue==true?"Historical "+MarketMath.ET(effectiveTime).ToString("yyyy-MM-dd"):analyzed.Contains(id)?"No selected-date candles":"Fetching historical candles",false);}
+            var fast=analysis?.Rows.GetValueOrDefault(id);
+            var latest=st==null||fast?.Price.HasValue!=true?null:candles.Get(id,false).Values.LastOrDefault(b=>MarketMath.Completed(b.At,1,now)&&MarketMath.ET(b.At).Date==MarketMath.ET(now).Date);
+            bool minuteFresh=fast?.Price.HasValue==true&&latest!=null&&now-latest.At.AddMinutes(1)<=TimeSpan.FromMinutes(2);
+            var row=fast??new Row(symbol,null,null,null,null,null,null,null,null,null,null,i,"N/A");
+            if(legacyVolume&&st!=null&&st.HistoryReady)row=row with {Rvol=MarketMath.Read(st,i,config,now).Rvol};
+            return new Detailed(row,sources[id],st==null?"Subscription limit":fast?.Price.HasValue==true?(minuteFresh?"24h minute snapshot":"24h minute / stale"):analyzed.Contains(id)?"No current-date candles":"Fetching minute / daily",minuteFresh);
         });
         return config.Get("Discovery","Sort") switch {
             "GainDesc"=>items.OrderByDescending(x=>x.Data.Gain.HasValue).ThenByDescending(x=>x.Data.Gain).ToArray(),
