@@ -120,6 +120,11 @@ internal sealed class MainChartForm : Form
             if(contextCurrent()&&selected?.ConId==c.ConId&&draft==null)notice.Text=manager.BeginPaperClose(c,account,orderId);
             return;
         }
+        if(manager.PaperCanCancelRecovered(c.ConId,orderId)){
+            if(MessageBox.Show(this,$"PAPER {c.Symbol}: cancel recovered working order #{orderId}? This may remove position protection or cancel linked exits. Verify remaining orders in IBKR.","Confirm recovered order cancellation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(contextCurrent()&&selected?.ConId==c.ConId&&draft==null)notice.Text=manager.CancelRecoveredPaperOrder(c,account,orderId);
+            return;
+        }
         if(!manager.PaperCanCancelLeg(c.ConId,leg,orderId))return;
         string warning=leg==0?"Cancel this unfilled entry? A fill can race cancellation; verify attached exits.":"Cancel this working protective order? The linked sibling may also cancel. The position can remain open without protection. Verify both exits in Gateway/TWS.";
         if(MessageBox.Show(this,$"PAPER {c.Symbol} {name} #{orderId}\n"+warning,"Confirm paper cancellation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
