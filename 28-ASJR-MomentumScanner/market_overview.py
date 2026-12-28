@@ -273,16 +273,17 @@ def fetch(symbol, start, as_of, adjusted):
             out[day]=price
     return out
 
-def run(as_of,history_dir):
+def run(as_of,history_dir,seasonality_only=False):
     from concurrent.futures import ThreadPoolExecutor
     bars,adjusted,errors={},{},[]
+    symbols=("SPY","QQQ") if seasonality_only else ALL
     def get(symbol):
         history,issues=cached_history(symbol,as_of,history_dir,3700 if symbol in ("SPY","QQQ") else 20)
         if not history:issues.append(symbol+": no price history")
         return symbol,history,issues
     with ThreadPoolExecutor(max_workers=3) as pool:
         histories={}
-        for symbol,history,issues in pool.map(get,ALL):
+        for symbol,history,issues in pool.map(get,symbols):
             histories[symbol]=history
             errors.extend(issues)
     # All market-view instruments trade US sessions. Use known SPY/QQQ
@@ -315,11 +316,12 @@ def run(as_of,history_dir):
         except Exception as e:
             return symbol,history,[symbol+": gap repair failed: "+str(e)]
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for symbol,history,issues in pool.map(repair,ALL):
+        for symbol,history,issues in pool.map(repair,symbols):
             bars[symbol]={d:r["Close"] for d,r in history.items() if d>=as_of-dt.timedelta(days=20)}
             if symbol in ("SPY","QQQ"):adjusted[symbol]={d:r["AdjClose"] for d,r in history.items()}
             errors.extend(issues)
     session,rows=previous_rows(bars,as_of)
+    if seasonality_only:rows=[]
     calendar=[r for s in ("SPY","QQQ") for r in seasonal(s,adjusted.get(s,{}),as_of)]
     expected=set().union(*(set(values) for values in adjusted.values()))
     streaks,current_streaks=[],[]
@@ -435,6 +437,7 @@ def self_test():
     assert stale["Watch"]=="Unavailable"
     assert streak_watch(1,{"Samples":50,"UpPct":42,"DownPct":58},{"Samples":100,"UpPct":55,"DownPct":45})=="Sell-off watch"
     assert streak_watch(-1,{"Samples":50,"UpPct":65,"DownPct":35},{"Samples":100,"UpPct":55,"DownPct":45})=="Rebound watch"
+    global cached_history
     import tempfile
     with tempfile.TemporaryDirectory() as temp:
         path=Path(temp)/"SPY.csv"
@@ -480,6 +483,17 @@ def self_test():
         assert q["Price"]==102 and q["State"]=="Cached"
         q,_=today_quote("SPY",d(2026,5,5),start+dt.timedelta(days=1),start+dt.timedelta(days=1,minutes=2),daily,d(2026,5,1),lambda *a:{})
         assert q["Price"] is None and q["ChangePct"] is None
+        # Application's Yahoo worker now fetches only the seasonality symbols.
+        original_cached=cached_history
+        history_calls=[]
+        def fake_cached(symbol,date,folder,days):
+            history_calls.append(symbol)
+            return old,[]
+        cached_history=fake_cached
+        try:
+            result=run(d(2026,5,4),daily,seasonality_only=True)
+            assert sorted(history_calls)==["QQQ","SPY"] and not result["Rows"] and len(result["Calendar"])==6
+        finally:cached_history=original_cached
     print("Market calendar, streak, reusable history and intraday cutoff self-tests passed")
 
 if __name__=="__main__":
@@ -488,9 +502,10 @@ if __name__=="__main__":
     parser.add_argument("--history-dir",default="MarketHistory/Daily")
     parser.add_argument("--self-test",action="store_true")
     parser.add_argument("--today",action="store_true")
+    parser.add_argument("--seasonality-only",action="store_true")
     parser.add_argument("--day-start")
     parser.add_argument("--cutoff")
     args=parser.parse_args()
     if args.self_test:self_test()
     elif args.today:print(json.dumps(run_today(dt.date.fromisoformat(args.as_of),Path(args.history_dir),dt.datetime.fromisoformat(args.day_start),dt.datetime.fromisoformat(args.cutoff)),allow_nan=False))
-    else:print(json.dumps(run(dt.date.fromisoformat(args.as_of),Path(args.history_dir)),allow_nan=False))
+    else:print(json.dumps(run(dt.date.fromisoformat(args.as_of),Path(args.history_dir),args.seasonality_only),allow_nan=False))

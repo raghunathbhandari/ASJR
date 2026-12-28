@@ -1,6 +1,6 @@
 using System.Globalization;
 namespace ASJR.Scanner;
-internal sealed class ScannerManager : IDisposable
+internal sealed partial class ScannerManager : IDisposable
 {
     readonly Ini config;readonly string path;readonly IBConnection ib;readonly AppLog log;readonly ScanHistory history;
     readonly DateTimeOffset connectStarted=DateTimeOffset.UtcNow;
@@ -105,6 +105,7 @@ internal sealed class ScannerManager : IDisposable
         AutoScan=enabled&&!HistoricalMode;
         enabled=AutoScan;
         if(!enabled){
+            StopEtfs();
             nextCycle=null;
             // No additional scanner/history requests until an explicit refresh.
             if(Cycling){
@@ -233,7 +234,7 @@ internal sealed class ScannerManager : IDisposable
     }
     void PumpSnapshots(DateTimeOffset now)
     {
-        if(scans.Count!=0||now<nextRequest||now<historyBackoff)return;
+        if(scans.Count!=0||EtfInFlight>0||now<nextRequest||now<historyBackoff)return;
         int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
         foreach(int cid in CycleMembers()){
             foreach(int kind in HistoricalMode?RequiredKinds:new[]{1,0}){
@@ -284,7 +285,7 @@ internal sealed class ScannerManager : IDisposable
     void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Cycling=false;Report(message);FlushPendingCache();ib.Dispose();stocks.Clear();members=[];results.Clear();Revision++;}
     public void ChangeDate(Action change)
     {
-        SetAutoScan(false);change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
+        SetAutoScan(false);CancelEtfs();change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
         if(ApiConnected)Rescan();
     }
     public bool Rescan(string? only=null)
@@ -343,7 +344,7 @@ internal sealed class ScannerManager : IDisposable
             if(!ApiConnected || !ib.Ready)return;
             if(Cycling && now-cycleStart>TimeSpan.FromSeconds(config.Int("Discovery","ScanTimeoutSeconds",30)))
                 foreach(var id in scans.Keys.ToArray())CompleteScan(id,"Scan timed out",false);
-            if(Cycling && legacyVolume && !HistoricalMode && now>=nextRequest && now>=historyBackoff){
+            if(Cycling && EtfInFlight==0 && legacyVolume && !HistoricalMode && now>=nextRequest && now>=historyBackoff){
                 int free=Math.Max(0,InitialLimit-historyStarted.Count-snapshots.Count);
                 int count=Math.Min(config.Int("General","HistoryBatchSize",5),free);
                 var batch=(scans.Count==0?CycleMembers():Array.Empty<int>()).Where(id=>stocks.TryGetValue(id,out var stock)&&stock.HistoryId==0&&!historyErrors.ContainsKey(id)&&!legacyAttempted.Contains(id))
@@ -373,6 +374,7 @@ internal sealed class ScannerManager : IDisposable
                     log.Write("INFO",$"History batch: {batch.Length} dispatched | {historyStarted.Count} initial requests in flight");
                 }
             }
+            PumpEtfs(now);
             if(Cycling)PumpSnapshots(now);
             foreach(var s in snapshots.ToArray())if(now-s.Value.Started>TimeSpan.FromSeconds(config.Int("Discovery","HistoryTimeoutSeconds",60))){log.Write("WARN","V2 snapshot timed out: "+s.Value.Stock.Symbol);EndSnapshot(s.Key,false);}
             foreach(var pair in historyStarted.ToArray()){
@@ -381,9 +383,9 @@ internal sealed class ScannerManager : IDisposable
             if(Cycling){
                 // Existing completed streaming histories need no new broker request.
                 if(legacyVolume&&!HistoricalMode&&scans.Count==0)foreach(int cid in CycleMembers())if(stocks[cid].HistoryId>0&&stocks[cid].HistoryReady&&!candleTiming.ContainsKey((cid,5)))Timing(cid,5).Route="stream";
-                PumpAnalysis(now);LogReadyTabs(DateTimeOffset.UtcNow);
+                if(EtfInFlight==0){PumpAnalysis(now);LogReadyTabs(DateTimeOffset.UtcNow);}
             }
-            if(Cycling && scans.Count==0 && CycleMembers().All(id=>analyzed.Contains(id)) && snapshots.Count==0 && analysisTask==null){
+            if(Cycling && scans.Count==0 && CycleMembers().All(id=>analyzed.Contains(id)) && snapshots.Count==0 && EtfInFlight==0 && analysisTask==null){
                 Cycling=false;if(AutoScan && (!nextCycle.HasValue||nextCycle.Value<=now))nextCycle=now.AddSeconds(300);
                 lastCycleDuration=now-cycleStart;CompletedCycleId=CycleId;CompletedCycleAt=now;
                 Status=$"Discovery cycle complete in {lastCycleDuration.Value.TotalSeconds:0.0}s";log.Write("INFO",Status);LogCyclePerformance(DateTimeOffset.UtcNow);Revision++;
@@ -488,6 +490,10 @@ internal sealed class ScannerManager : IDisposable
                     PortReachable=true;ConnectionState="CONNECTED";LastError="";Status="IBKR connected • API handshake confirmed";log.Write("INFO",Status);ib.MarkReady(config.Int("Connection","MarketDataType",1));
                     if(AutoScan||HistoricalMode)Rescan();
                     break;
+                case "contractDetails":
+                    EtfContractDetails(Convert.ToInt32(a[0]),a[1]!);break;
+                case "contractDetailsEnd":
+                    EndEtfLookup(Convert.ToInt32(a[0]),true);break;
                 case "scannerParameters":
                     File.WriteAllText(Path.Combine(path,"scanner-parameters.xml"),Convert.ToString(a[0]));log.Write("INFO","Scanner parameters received and saved.");break;
                 case "scannerData":
@@ -511,6 +517,10 @@ internal sealed class ScannerManager : IDisposable
                 case "historicalData":
                 case "historicalDataUpdate":
                     int historyId=Convert.ToInt32(a[0]);
+                    if(etfHistory.TryGetValue(historyId,out var etf)){
+                        if(V2History.Parse(a[1]!,etf.Kind==0,config.Num("Volume","HistoricalVolumeMultiplier",1)) is { } candle)etf.Bars.Add(candle);
+                        break;
+                    }
                     if(snapshots.TryGetValue(historyId,out var snap)){
                         if(V2History.Parse(a[1]!,snap.Kind==0,snap.Kind==5?1:config.Num("Volume","HistoricalVolumeMultiplier",1)) is { } candle)snap.Bars.Add(candle);
                         break;
@@ -528,6 +538,7 @@ internal sealed class ScannerManager : IDisposable
                     if(h.HistoryReady&&observed>=h.LegacySaved.AddMinutes(10))PersistLegacy(h,observed);
                     break;
                 case "historicalDataEnd":
+                    if(etfHistory.ContainsKey(Convert.ToInt32(a[0]))){EndEtfHistory(Convert.ToInt32(a[0]),true);break;}
                     if(snapshots.ContainsKey(Convert.ToInt32(a[0]))){EndSnapshot(Convert.ToInt32(a[0]),true);break;}
                     if(historyIds.TryGetValue(Convert.ToInt32(a[0]),out var done)){done.HistoryReady=true;RecordEnd(done.ConId,5,true);historyStarted.Remove(done.HistoryId);PersistLegacy(done,DateTimeOffset.UtcNow,true);log.Write("INFO",$"History ready: {done.Symbol} ({done.Bars.Count} bars)");Revision++;}break;
                 case "connectionClosed":
@@ -547,7 +558,9 @@ internal sealed class ScannerManager : IDisposable
                         log.Write("WARN","History pacing response: paused new history requests for 15 seconds; no immediate retries.");
                     }
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
-                        if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
+                        if(etfHistory.ContainsKey(failedId))EndEtfHistory(failedId,false);
+                        else if(etfLookups.ContainsKey(failedId))EndEtfLookup(failedId,false);
+                        else if(scans.ContainsKey(failedId))CompleteScan(failedId,"Scanner unavailable: "+errorCode,false);
                         else if(snapshots.ContainsKey(failedId))EndSnapshot(failedId,false);
                         else if(historyIds.TryGetValue(failedId,out var hfailed)&&!hfailed.HistoryReady)FailHistory(hfailed,msg);
                         else if(quoteIds.TryGetValue(failedId,out var qfailed)){quoteErrors[qfailed.ConId]=msg;Revision++;}
@@ -597,6 +610,7 @@ internal sealed class ScannerManager : IDisposable
         s.LegacySaved=completed[^1].At;
     }
     void FlushPendingCache(){
+        CancelEtfs();
         foreach(var s in stocks.Values)PersistLegacy(s,DateTimeOffset.UtcNow,!s.HistoryReady&&s.HistoryId>0);
         foreach(int id in snapshots.Keys.ToArray())EndSnapshot(id,false);
     }

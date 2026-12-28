@@ -10,7 +10,9 @@ internal sealed partial class MainForm
     readonly ThemeButton marketRefresh=new(){Text="Refresh Market View",AutoSize=true,Height=38};
     readonly Label marketStatus=new(){AutoSize=true,Padding=new Padding(10,9,0,0)};
     readonly Label marketDate=new(){Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft};
-    int marketRevision=-1;
+    int marketRevision=-1,marketEtfRevision=-1;
+    ScannerManager? marketScanner;
+    string? marketConnectionState;
     TabPage BuildMarketPage()
     {
         var page=new TabPage("Market View"){Padding=new Padding(12)};
@@ -58,8 +60,8 @@ internal sealed partial class MainForm
         var quoteTabs=new TabControl{Dock=DockStyle.Fill};
         quoteTabs.TabPages.Add(QuoteTab("Today",daily,todayRefresh,todayTiming));
         quoteTabs.TabPages.Add(QuoteTab("Yesterday (previous US session)",previous,yesterdayRefresh,yesterdayTiming));
-        todayRefresh.Click+=(_,_)=>{marketView.PumpToday(config,MarketAuto(),true);PaintMarketView();};
-        yesterdayRefresh.Click+=(_,_)=>{marketView.Pump(config,true);PaintMarketView();};
+        todayRefresh.Click+=(_,_)=>{scanner?.ScheduleEtfs(MarketAuto(),today:true);PaintMarketView();};
+        yesterdayRefresh.Click+=(_,_)=>{scanner?.ScheduleEtfs(MarketAuto(),prior:true);PaintMarketView();};
         var calendarPanel=Section("Calendar seasonality — approximately 10 years of completed periods",marketCalendar);
         var explanation=new Label{Dock=DockStyle.Bottom,Height=45,TextAlign=ContentAlignment.MiddleLeft,Text="Source: Yahoo daily adjusted closes. This Month = month of year; This Week = week number within the Monday's month; Today = weekday.\nUp/Down percentages are historical frequencies, not forecasts or trading signals. Weekends: weekday sample may be unavailable."};
         calendarPanel.Controls.Add(explanation);
@@ -88,12 +90,15 @@ internal sealed partial class MainForm
     bool MarketAuto()=>!Backdate.Enabled(config)&&(scanner?.AutoScan??config.Bool("V2","AutoScan",true));
     void RefreshBothMarketViews()
     {
-        marketView.Pump(config,true);marketView.PumpToday(config,MarketAuto(),true);PaintMarketView();
+        marketView.Pump(config,true);scanner?.ScheduleEtfs(MarketAuto(),today:true,prior:true);PaintMarketView();
     }
     void PumpMarketView()
     {
-        marketView.Pump(config);marketView.PumpToday(config,MarketAuto());
-        if(marketRevision!=marketView.Revision){marketRevision=marketView.Revision;PaintMarketView();}
+        marketView.Pump(config);scanner?.ScheduleEtfs(MarketAuto());
+        int etfRevision=scanner?.EtfRevision??-1;
+        if(marketRevision!=marketView.Revision||marketEtfRevision!=etfRevision||marketScanner!=scanner||marketConnectionState!=scanner?.ConnectionState){
+            marketRevision=marketView.Revision;marketEtfRevision=etfRevision;marketScanner=scanner;marketConnectionState=scanner?.ConnectionState;PaintMarketView();
+        }
     }
     void RefreshMarketTheme()
     {
@@ -106,19 +111,21 @@ internal sealed partial class MainForm
     void PaintMarketView()
     {
         if(marketView==null)return;
-        marketRefresh.Enabled=!marketView.Busy&&!marketView.TodayBusy;
-        yesterdayRefresh.Enabled=!marketView.Busy;
-        todayRefresh.Enabled=!marketView.TodayBusy;
+        bool connected=scanner?.ApiConnected==true;
+        marketRefresh.Enabled=!marketView.Busy&&scanner?.EtfTodayBusy!=true&&scanner?.EtfPriorBusy!=true;
+        yesterdayRefresh.Enabled=connected&&scanner?.EtfPriorBusy!=true;
+        todayRefresh.Enabled=connected&&scanner?.EtfTodayBusy!=true;
         string UK(DateTimeOffset? at,string format)=>at.HasValue?TimeZoneInfo.ConvertTime(at.Value,TimeZoneInfo.FindSystemTimeZoneById("GMT Standard Time")).ToString(format):"N/A";
         string Timing(DateTimeOffset? at,double? secs)=>$"Last scan: {UK(at,"dd MMM yyyy HH:mm:ss")} UK | Total: {Number(secs,"0.00")} s";
-        yesterdayTiming.Text=Timing(marketView.PriorLastScan,marketView.PriorSeconds)+" | "+marketView.Status;
-        todayTiming.Text=Timing(marketView.TodayLastScan,marketView.TodaySeconds)+" | "+marketView.TodayStatus;
-        marketStatus.Text="Yahoo data may be delayed | Today: available 1m candles vs prior close";
         string today=Backdate.Day(config);
         var data=marketView.Snapshot?.AsOf==today?marketView.Snapshot:null;
-        marketDate.Text=data==null?"Previous US session: unavailable • no market data yet":
-            $"Previous US session: {data.Session??"Unavailable"} | Calendar date (US): {data.AsOf} | {data.Source}"+
-            (data.AsOf!=today?" | STALE CACHE":"");
+        var prior=scanner?.EtfPrior?.AsOf==today?scanner.EtfPrior:null;
+        var intraday=scanner?.EtfToday?.AsOf==today?scanner.EtfToday:null;
+        string ibStatus(string? status)=>connected?status??"Waiting for IBKR":"IBKR disconnected — connect to refresh";
+        yesterdayTiming.Text=Timing(prior?.FetchedAt,prior?.ScanSeconds)+" | "+ibStatus(scanner?.EtfPriorStatus);
+        todayTiming.Text=Timing(intraday?.FetchedAt,intraday?.ScanSeconds)+" | "+ibStatus(scanner?.EtfTodayStatus);
+        marketStatus.Text="ETF prices: IBKR | Seasonality: Yahoo — "+marketView.Status;
+        marketDate.Text=$"Previous US session (IBKR): {prior?.Session??intraday?.Session??"Unavailable"} | Calendar date (US): {today}";
         void PaintQuotes(DataGridView grid,IEnumerable<MarketQuote> values)
         {
             string? selected=grid.CurrentRow?.Cells[0].Value as string;
@@ -135,9 +142,9 @@ internal sealed partial class MainForm
                 if(scroll>=0&&scroll<grid.Rows.Count)grid.FirstDisplayedScrollingRowIndex=scroll;
             }finally{grid.ResumeLayout();}
         }
-        PaintQuotes(marketIndices,data?.Rows.Where(r=>r.Group=="Index ETF")??[]);
-        PaintQuotes(marketSectors,data==null?Enumerable.Empty<MarketQuote>():data.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
-        var intraday=marketView.TodaySnapshot?.AsOf==today?marketView.TodaySnapshot:null;
+        PaintQuotes(marketIndices,prior?.Rows.Where(r=>r.Group=="Index ETF")??[]);
+        PaintQuotes(marketSectors,prior==null?Enumerable.Empty<MarketQuote>():prior.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
+        if(prior!=null)yesterdayTiming.Text+=$" | US session: {prior.Session??"N/A"}";
         if(intraday!=null)todayTiming.Text+=$" | US date: {intraday.AsOf} | Prior close: {intraday.Session??"N/A"}";
         void PaintToday(DataGridView grid,IEnumerable<MarketTodayQuote> values)
         {

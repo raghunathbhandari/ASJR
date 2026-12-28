@@ -70,6 +70,12 @@ internal sealed class IBConnection : IDisposable
         return list;
     }
     public void MarkReady(int dataType){Ready=true;client!.reqMarketDataType(dataType);client.reqScannerParameters();}
+    public void LookupEtf(int id,string symbol)
+    {
+        dynamic c=Activator.CreateInstance(Type("Contract"))!;
+        c.Symbol=symbol;c.SecType="STK";c.Exchange="SMART";c.Currency="USD";
+        client!.reqContractDetails(id,c);
+    }
     public void Scan(int id,string group,string code,Ini c)
     {
         dynamic sub=Activator.CreateInstance(Type("ScannerSubscription"))!;

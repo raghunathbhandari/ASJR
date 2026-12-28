@@ -6,6 +6,21 @@ internal static class SelfTest
     {
         var version=typeof(MainForm).Assembly.GetName().Version;
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
+        // Market overview shares raw IBKR bars, never substitutes a different
+        // date or uses an unfinished minute or today's provisional daily close.
+        Check(MarketEtfMath.Instruments.Length==17&&MarketEtfMath.Instruments.Select(x=>x.Symbol).Distinct().Count()==17,"ETF universe");
+        var etfDay=new DateTime(2026,12,28);
+        var etfStart=MarketMath.DayStart(etfDay);
+        var etfFirst=etfStart.AddHours(4);
+        V2.Candle EtfBar(DateTimeOffset at,double close)=>new(at,close,close,close,close,100);
+        var etfDaily=new[]{EtfBar(new DateTimeOffset(2026,12,23,0,0,0,TimeSpan.Zero),100),EtfBar(new DateTimeOffset(2026,12,24,0,0,0,TimeSpan.Zero),104),EtfBar(new DateTimeOffset(2026,12,28,0,0,0,TimeSpan.Zero),999)};
+        var completedEtfDaily=MarketEtfMath.Daily(etfDaily,etfDay);
+        Check(completedEtfDaily.Length==2&&completedEtfDaily[^1].Close==104,"ETF prior session excludes selected date");
+        Check(MarketEtfMath.Close(completedEtfDaily,new DateTime(2026,12,25))==null,"ETF missing exact prior session");
+        Check(Math.Abs(MarketEtfMath.Change(104,100)!.Value-4)<1e-8&&MarketEtfMath.Change(104,null)==null,"ETF signed prior-close change");
+        var etfMinute=new[]{EtfBar(etfFirst.AddDays(-1),99),EtfBar(etfFirst,105),EtfBar(etfFirst.AddMinutes(1),106)};
+        Check(MarketEtfMath.Last(etfMinute,etfFirst.AddMinutes(1))?.Close==105,"ETF excludes unfinished minute");
+        Check(MarketEtfMath.Last(etfMinute,etfStart.AddHours(3))==null,"ETF no stale prior date substitution");
         static double Luminance(Color color){
             static double Linear(byte b){double f=b/255d;return f<=.04045?f/12.92:Math.Pow((f+.055)/1.055,2.4);}
             return .2126*Linear(color.R)+.7152*Linear(color.G)+.0722*Linear(color.B);
