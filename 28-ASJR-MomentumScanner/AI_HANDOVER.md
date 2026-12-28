@@ -1,5 +1,107 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+**Current baseline (28 December 2026, UK): Release 2.0.23.** Application-source commit `196e2b113f226018df36efb2b43af58754bff71f`; [Windows CI run 52379909839](https://github.com/raghunathbhandari/ASJR/actions/runs/52379909839) completed successfully (Release build, C# deterministic self-tests, offline Python market/calendar checks). Node chart/core and live-minute merge tests and real Chromium synthetic-fixture rendering/scroll/ticker-switch/order-line tests passed. The owner previously confirmed that the corrected 2.0.22 chart looked good; 2.0.23 Windows UI acceptance and actual Gateway order-lifecycle validation remain pending. Development tests submitted no broker orders; the live route is disabled.
+
+## Resume here — read first
+
+- Project: `28-ASJR-MomentumScanner`; owner's existing checkout `D:\Projects\ASJR`, repo `raghunathbhandari/ASJR`, branch `feature/momentum-scanner-v2`, [draft PR #9](https://github.com/raghunathbhandari/ASJR/pull/9). Do not merge, force-push, deploy VPS changes, clone a second checkout or touch other projects.
+- Latest application milestone is chart-first 2.0.23 with paper-only bracket management. User has said they will test paper now; no actual test outcomes received yet. Keep the app version unchanged for documentation-only commits; increment the csproj version for future code releases.
+- Read [README](README.md), [Learning](LEARNING.md), [OrderFlow V2.0.61 review](ORDERFLOW_V2061_LEARNING.md), [daily data contract](MarketHistory/Daily/README.md) and [repository Git safety handoff](../21-Documentation/GIT_SAFETY_HANDOFF.md). Inspect branch head, source and latest CI before any change. Previous release paragraphs below describe historical milestones, not current behavior.
+
+## Owner requirements / locked design
+
+- MainChart default, same three-chart web renderer and compact Monk/Dark UI; no context-chart trade overlays, no bottom order/report grid, no large controls taking candle space. User operates orders manually by drag + OK, not from scanner signals. Paper only now; user ultimately wants the same configured account workflow, but no live enablement without a separate validated release.
+- Scanner remains its own page: Market View (nested Today/Yesterday), Top Gainers, Top Losers, Gap Up, Gap Down, Most Active, RTH Session Breakout, ORB, VWAP, HOD / LOD, Extreme Reversal, Volume Breakout; retain original V1 boards and existing row eye/links.
+- Keep per-tab settings, raw IBKR discovery first, progressive detail rows including unavailable/unqualified, three-level sorting, themes, copy/link actions, status and UK logs. Global auto cadence 300s, manual refresh per tab, never overlap cycles; Stop keeps displayed results. AutoConnect and AutoScan remain independent.
+- Keep shared candles and latest Yahoo enrichment. No files copied per selected date, no new tick history, no fabricated prices/volume/delta or missing data. No automatic orders. Fast breakout/reversal decision priority; RVOL optional and enrichment lazy-loaded.
+
+## MainChart and data workflow
+
+- Default screen is MainChart. The Scanner menu returns to the existing scanner, whose MainChart menu reopens the chart. Existing AutoConnect setting controls whether the connection starts. Last successfully resolved ticker is saved as `MainChart.lastTicker.txt` and restored on the next open; if connecting, its lookup waits for handshake. Type a US stock/ETF directly or select a unique discovered ticker; no scan prerequisite.
+- One WinForms-hosted WebView2 workspace, local Lightweight Charts 5.0.8 / reused ASJR OrderFlow V2.0.61 renderer; 1H and 15m context panes plus 1m main by default, independent timeframe controls (1/5/15/30/60m), chart scroll/zoom and Latest. Context panes are analysis-only. The main chart has Candle/Line/Renko, levels/labels, VWAP, fixed VP, RTH filter, resizable independent Volume and Volume Delta panels and no historical gold dot markers. Renko hides time-based volume/delta. L1 DOM only (best bid/ask; blank depth unknown), no Level 2, footprint, balloon or historical CVD.
+- Solid Entry/SL/TP lines run from the latest visible candle to the right axis, only in MainChart; no full-width trade lines in context charts. Dotted L1/close mark stays separate. Profile bars are gold Yesterday (exact previous ET calendar date) and blue Today; both have a common cached price grid/height, shared maximum volume width, and overlay the candle plot. The separate Reports window is available from both menus; Trade and DOM panels may be shown or hidden.
+- L1 bid/ask/last and one live Last tick-by-tick subscription start after the chart renders candles; zero tick backfill, cancel on ticker switch/close/disconnect. All three chart panes merge observed live forming minutes with authoritative completed cache data. No historical volume/delta invented: observed buy minus sell at a fresh spread is a partial classified delta; unknown trades count only toward observed volume. The VP/VWAP estimates still use completed 1m OHLCV.
+
+## Order management — implemented, paper verification pending
+
+- **Connection gate:** current-date mode, connected/ready API, IB Gateway port 4002, exactly one broker-reported DU account (DU followed by digits), resolved SMART/USD STK conId, matching real-time bid/ask no older than 15 seconds, valid quantity/price sides. No live transmission or Backdate trading. The configured port alone is not sufficient.
+- **Order flow:** Choose BUY/SELL, quantity, LIMIT/MARKET, SL/TP percentages. Preview or drag Entry/SL/TP on the main chart only; Market entry is a moving, non-draggable quote reference. OK opens an explicit confirmation; C# revalidates selection, account and price. No order is transmitted by a chart drag or scanner match.
+- **IBKR bracket:** reserve three contiguous order IDs at or above the broker nextValidId and above observed order/request high-water marks. Construct all legs before sending: DAY parent (LMT or MKT); opposite-side GTC target LMT and stop STP, both attached by ParentId, transmit flags false/false/true, OutsideRth=false. The final leg triggers bracket transmission. OrderRef is ASJR-PAPER-{parentId}. Market fills can differ from the preview. The full contract market-rule/minTick is not yet queried; the app rounds to cents and the broker may reject a price not valid for that contract.
+- **Acknowledgement:** correlate openOrder by account, conId, client ID, parent/child identity, action and reserved order ID; orderStatus updates broker state and filled quantity. Beep only after all legs have confirmed broker callbacks or a confirmed price modification; acknowledgement is not fill. Order-specific errors and missing/incomplete acknowledgements (30s while status is evaluated) block further submission, with explicit uncertainty and no automatic retry. Inspect Reports and Gateway/TWS.
+- **Modify / cancel:** use Modify working order, change exactly one price, then OK again. Uses the original broker order ID and callback order object; entry modification requires an unfilled working limit entry. SL/TP edits require working unfilled legs and fresh spread validation. Before entry fills, exits must bracket the entry; after fill a stop may move through entry if it remains valid against live spread/target. Cancel unfilled entry explicitly requests cancellation of the confirmed parent only; a fill can race cancellation, so verify attached exits. Cancel (preview) simply clears the draft. No automatic cancellation of protective exits.
+- **Current limits:** one tracked bracket per connection, with no durable order adoption/reconstruction after restart or reconnect; no automatic entries, no independent exit cancellation, no manual/partial position-close command, no full broker market-rule validation or mock transport lifecycle suite yet. Existing broker orders/positions and uncertain/partial-fill cases must be checked through Gateway/TWS and independent reports. A bracket with incomplete/Inactive child status may remain blocked rather than allow another submission; no blind retry or automatic release of the guard. Live remains disabled until deliberate later development and verified paper acceptance.
+
+## Source map
+
+| File | Responsibility |
+| --- | --- |
+| MainForm.cs / MainForm.MainChart.cs / MainForm.V2.cs / MainForm.MarketView.cs | Startup, chart/scanner navigation, menus, tables/tabs, data context and reports window |
+| MainChartForm.cs / MainChartModel.cs | Chart workspace, saved ticker and percentages, manual draft, confirmation, working-order editing, L1 DOM |
+| WebChartWorkspace.cs / MainChartWeb/* | WebView2 local message/token bridge, chart renderer, forming candle merge, VP and volume/delta panels; JS never transmits broker orders |
+| CachedCandleChart.cs / CachedVolumeProfile.cs | Standalone cached viewer/native fallback, 1m aggregation, levels, estimated volume profile and VWAP |
+| ScannerManager.MainChart.cs / ScannerManager.MainChartHistory.cs | Exact US symbol lookup, shared cache/history, chart quote/trade subscriptions, read-only account reporting and execution journal |
+| ScannerManager.PaperOrders.cs / IBConnection.cs / ScannerManager.cs | Paper guard, broker bracket IDs, callbacks/state, submission/modification/cancellation, existing connection and shared event pump |
+| ScannerManager.MarketEtfs.cs / MainForm.MarketView.cs | IBKR ETF contract resolution, Today/Yesterday price tables, shared history pacing and refresh timing |
+| V2.cs / V2History.cs / MarketModel.cs / Backdate.cs | Scan definitions, session/cutoff, signal heuristics, shared contract cache and metrics |
+| Ini.cs / SetupForm.cs / ASJR.ini / BoardSort.cs / Theme.cs | Settings, migration/backups, sorting and themes |
+| YahooWorker.cs / yahoo_enrichment.py / sentiment-config.json | Independent current enrichment and caching |
+| MarketViewWorker.cs / market_overview.py | Yahoo daily SPY/QQQ research, calendar/streak summaries and reusable historical CSV |
+| AccountReportsForm.cs / AppLog.cs / ScanHistory.cs | Separate account-level snapshot/CSV, UK logs and append-only research archives |
+| SelfTest.cs / test_webchart_render.py / MainChartWeb/test-core.cjs / ASJR.Scanner.csproj | Deterministic tests, synthetic browser regression, Windows packaging and release version |
+
+## Runtime data and performance
+
+- Store all runtime files under `%LOCALAPPDATA%\ASJR\MomentumScanner`: ASJR.ini and backups, configured SDK path, Logs/, ScanHistory/, CandleCacheV2/, enrichment/market caches, MarketHistory/Daily/, MainChart.preferences.json (SL/TP percentages), MainChart.lastTicker.txt, and MainChartExecutions.json (observed executions/commissions, not order-state recovery). Keep them across updates. No separate backdate candle folder.
+- Scanner and chart use one contract-ID-indexed cache (minute/daily; optional legacy 5m RTH). Initial best-effort 5 D minute/45 D daily, retained minute five observed ET dates and daily 30 completed sessions. Read cache first, skip sufficient coverage, use overlapping tails or repair gaps. Completed candles are authoritative; no fabricated no-trade bars. Chart uses local frame aggregation and shares broker pacing.
+- Default fast decision history is 1m/daily, no legacy RVOL calls unless enabled or required by an active MinRVOL filter. Shipped General RequestIntervalMs=500, HistoryBatchSize=5, MaxInitialHistoryInFlight=5. Code enforces at least 500 ms for fast paper 4002 and 1000 ms for non-paper/legacy; initial cap max 5 fast and 3 legacy. Actual settings can be more conservative. Async independent IBKR history requests, not a multi-symbol history endpoint. Shared analysis across duplicate contracts, render before Yahoo enrichment completes.
+- Backdate controls effective ET candle date/cutoff only (full selected calendar day, capped at now for current date); current IBKR discovery and latest Yahoo news/revenue/earnings remain current, so this is not a point-in-time universe/fundamental backtest. Auto scans disabled in Backdate; order route/L1 and account reports disabled there. All primary live candle metrics use observed full 24h ET date; ORB and RTH Session Breakout retain their RTH/premarket boundaries. PDH/PDL use official preceding daily session.
+- Logs include per-tab and full-cycle discovery/cache/history/analysis/data-ready times, cold vs reused tickers, attempts/failures, and actual completion timestamps (UK). Shared ticker work may be counted across tabs; do not sum individual durations. Order logs contain paper IDs/acknowledgements/errors, not proof of execution.
+
+Market View Today/Yesterday use IBKR for the 17 index/sector/industry ETFs; Today compares latest completed 1m price to the preceding completed SPY-session daily close for that ETF, Yesterday compares the two previous completed SPY sessions. Yahoo is for historical SPY/QQQ calendar/streak research and company enrichment. Existing older provider CSVs remain; do not republish licensed price data. MainChart profiles use exact literal Yesterday/Today ET calendar dates, unlike Market View's previous completed trading session. Research evidence is descriptive, not a predictive trading signal.
+
+## Update and run on owner's Windows PC
+
+Close the scanner gracefully first; inspect any working orders at the broker. Closing the application does not guarantee broker orders are cancelled. Preserve local modifications; never reset/stash automatically. Run PowerShell:
+
+```powershell
+$ErrorActionPreference = "Stop"
+Set-Location "D:\Projects\ASJR"
+if (git status --porcelain) { throw "Local changes detected. Commit or preserve them first." }
+git fetch origin
+if ($LASTEXITCODE -ne 0) { throw "Git fetch failed" }
+git switch feature/momentum-scanner-v2
+if ($LASTEXITCODE -ne 0) { throw "Branch switch failed" }
+git pull --ff-only origin feature/momentum-scanner-v2
+if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
+Set-Location "28-ASJR-MomentumScanner"
+dotnet build -c Release
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+Start-Process ".\bin\Release\net8.0-windows\ASJR.Scanner.exe"
+```
+
+Install Windows .NET 8 SDK/Desktop Runtime, Microsoft Edge WebView2 Evergreen Runtime, locally installed compatible IBKR C# API DLL, Python 3 and yfinance (`python -m pip install -U yfinance`). Set the correct DLL and Python executable in Setup. Do not store SDK binaries or credentials in Git.
+
+## Next session — owner acceptance checklist (not yet completed)
+
+- [ ] Close the old scanner gracefully; verify any existing working orders in Gateway/TWS. Update the existing Git checkout using the PowerShell block in this handover. No cache deletion or duplicate checkout.
+- [ ] Launch with paper Gateway 4002, correct unique client ID and official SDK; confirm the broker displays a single DU account, current date, fresh L1, and readable candles. Verify last ticker restore across restart, Scanner navigation, typed ticker and scanner refresh.
+- [ ] Verify three independent frames, candle/mark sync, volume/Δ show-hide/resize, chart scroll/zoom/latest and common-grid VP. Confirm context charts never show trading lines.
+- [ ] In paper only, test a manually confirmed BUY and SELL limit bracket (entry plus two child IDs), then a market bracket after the prior bracket is terminal. Compare exact quantity, prices, account/conId, parent IDs, TIF/transmit/working statuses in Gateway/TWS and Reports; acknowledge beep is not a fill.
+- [ ] Modify one working limit entry (only if unfilled), then SL and TP separately, checking unchanged IDs and actual broker acknowledgement. Cancel a confirmed unfilled parent and verify children. Test exit fill/sibling cancellation, partial fill, rejected/closed/stale/delayed quotes, disconnect and missing acknowledgement. For uncertainty, inspect broker and never blindly retry.
+- [ ] Verify live-port/backdate/no-verified-account blocks without placing orders; no live execution test. Reconnect/restart has no order adoption; check positions/orders at broker, do not infer cleared orders.
+- [ ] Verify raw scanner discovery, candidate qualification, historical date cutoff, current Yahoo enrichment, market ETF data, UK timestamps, manual scan and auto scheduling, cold/warm cache timings, logs/history and responsiveness. Record timestamps, code version, observed behavior, order IDs/error codes where appropriate without account identifiers or credentials. Do not mark paper execution or live release accepted until owner provides actual results.
+
+## Evidence and unresolved work
+
+- Windows build/self-test/offline calendar suite and browser fixture passed at the application-source commit above. They do not exercise a real SDK call, account permissions, callback status timing, broker rejection, venue market-rule handling, or paper fills.
+- Prior operator observations (28 Dec): 30-second discovery timeout with zero history requests recovered after IB Gateway relogin; this was not candle-fetch latency. Owner confirmed earlier chart rendering/volume profile looked good, then requested main-chart-only solid trade lines and matching profile styles. 2.0.23 browser fixtures verify the changes, but owner retest remains pending.
+- Future release gates: deterministic mock transport/lifecycle tests, durable order ownership and reconciliation on reconnect, partial-fill and cancellation-race verification, verified market rules, audited close/partial-close behavior, and explicit approval before any live order transport. No automatic order strategy or tick backfill.
+- On every change: preserve local data and user's workflow, scope to project 28, avoid force-push, verify new code and commit, update handover/README/learning and capture real test results separately from plans. Documentation-only changes do not need a new app release.
+
+---
+
+## Historical release ledger (superseded by the current baseline above)
+
 ## Release 2.0.22 — MainChart ticker-change price-scale reset
 - A manually dragged vertical scale disabled autoscale and could retain the old ticker's price range after switching symbols, even while new OHLCV and volume loaded correctly.
 - Reset automatic right-price scaling in the existing chart clear/fit path on ticker/timeframe change, first nonempty data, and explicit Latest. Ordinary live updates preserve the user's manual zoom.
@@ -120,92 +222,6 @@ Live and backdated scans use the same existing CandleCacheV2 folder and the same
 - Logs wrap long lines; Follow latest can be disabled to inspect older text without auto-scroll. Current daily raw log file unchanged.
 - Windows CI tests deterministic opening-range/premarket/date rules plus existing checks; real Gateway availability, historical candles, and UI need local validation.
 
-
-Last updated: 27 December 2026 (UK). This is the current handover for project 28 only; the VPS, OrderFlow, Analyst and other strategies are out of scope.
-
-## Resume here
-
-- Repository: `raghunathbhandari/ASJR`; branch `feature/momentum-scanner-v2`; [draft PR #9](https://github.com/raghunathbhandari/ASJR/pull/9) into main.
-- Last tested application-source commit: `71ca0496b89ab2a7457b0bc09a7869cefe38ea25`. [Windows CI](https://github.com/raghunathbhandari/ASJR/actions/runs/52095921596) passed Release build (0 errors, 0 warnings), C# self-tests and offline Python calendar/streak/history tests. These are not live Gateway or UI tests.
-- Status: implementation ready for owner testing, **not production-approved**. No live orders were submitted. Keep PR draft until the owner validates Paper Gateway and UI.
-- Read [README](README.md), [Learning](LEARNING.md), [daily data contract](MarketHistory/Daily/README.md), and [repository Git safety handoff](../21-Documentation/GIT_SAFETY_HANDOFF.md) before changing code. Inspect current branch and source; this snapshot may become outdated.
-
-## Owner requirements (preserve on every change)
-
-1. Market View first, then Top Gainers, Top Losers, Most Active, ORB, VWAP, HOD / LOD, Extreme Reversal, Volume Breakout; keep the original V1 boards accessible via View.
-2. Each scanner has its own settings, three readable summary lines and persistent three-level sorting; Ticker first, chosen priority columns next. First table is raw broker-ranked tickers immediately after discovery; second table retains every candidate with progressive metric enrichment and explicit status, including failures/loading. Sorting must not alter qualification.
-3. Default one startup scan after handshake when auto is enabled; global 300-second cadence, per-tab manual refresh, global Start/Stop Auto Scan, no overlapping cycles. Stop releases scanner subscriptions and retains displayed rows; manual refresh stays possible.
-4. Keep Segoe UI, spacious 38px rows, Monk (maroon/gold), Dark, Bright and Blue/Purple themes; preserve semantic cell colours at selection, copy ticker/row, Ctrl+C/Ctrl+Shift+C, TradingView **web** double-click, news/financials/earnings links, market heatmap/sector links, logs and connection display.
-5. Read-only discovery: user trades through DeepChart/IBKR separately. Paper Gateway 4002, unique client ID (owner has used 20); no orders or live order testing from this scanner. Avoid interfering with the trading client. Do not increase pacing blindly.
-6. No fabricated prices, matches, news, seasonality, or backtest outcomes. Use completed bars, show N/A/failed/stale, label UK times and compute RTH in US Eastern time.
-
-## Source map
-
-| File | Responsibility |
-| --- | --- |
-| MainForm.cs, MainForm.V2.cs, MainForm.MarketView.cs | Legacy/V2 views, raw/detail tables, links/copy, themes, sorting, Market View |
-| ScannerManager.cs, IBConnection.cs | Connection/proxy callbacks, grouped broker discovery, request IDs, history/stream lifecycle, scan scheduler, throttling and background evaluation |
-| V2.cs, V2History.cs | Independent profiles, qualification heuristics, aggregation, ATR; contract-level persistent minute/daily cache |
-| MarketModel.cs, BoardSort.cs | Shared candle/legacy metrics and stable sort logic |
-| Ini.cs, SetupForm.cs, ASJR.ini, Theme.cs | Settings, migration/backups, local configuration and presentation |
-| YahooWorker.cs, yahoo_enrichment.py, sentiment-config.json | Shared provider enrichment/cache; keyword sentiment and financial/earnings data |
-| MarketViewWorker.cs, market_overview.py | Independent background daily market/sector snapshot, calendar and historical streak statistics, reusable daily CSVs |
-| AppLog.cs, ScanHistory.cs | Local UK-time diagnostics and append-only research archive |
-| SelfTest.cs, ASJR.Scanner.csproj | Deterministic tests, .NET 8 Windows project and sidecar packaging |
-
-## Runtime data and performance
-
-Runtime root: `%LOCALAPPDATA%/ASJR/MomentumScanner/`. Keep ASJR.ini (and backups), SDK/lib path, scanner-parameters.xml, Logs/, ScanHistory/, CandleCacheV2/, Yahoo cache, market-view-cache.json and MarketHistory/Daily/ intact across builds. CandleCacheV2 is keyed by IBKR contract ID, retains up to five distinct Eastern minute session dates and 30 completed daily sessions. Initial history is 5 D minute / 45 D daily best-effort, not guaranteed complete. Locally aggregate completed 5/15/30/60-minute bars; legacy 5-minute feed still supports V1 RVOL/baseline. Identical scanner queries share discovery; one initial-history budget, capped at three concurrent requests, conservative default 1.5 s spacing. Cache reads, bounded pump and legacy metrics remain on the UI thread; technical evaluation and cache writes are background work. CSV daily history uses independent Yahoo requests, not IBKR. Read the data contract for reuse and permissions.
-
-
-## Cache-first candle requests (all sources)
-
-At startup and on every scanner cycle, read existing disk candles by contract ID/timeframe before asking the provider. Existing IBKR files in `%LOCALAPPDATA%/ASJR/MomentumScanner/CandleCacheV2/` remain compatible: `<conId>-minute.json` (up to five observed session dates), `<conId>-daily.json` (30 completed daily candles), and new `<conId>-5minute-rth.json` (legacy raw-volume RTH OHLCV, up to 75 calendar days so V1's volume baseline survives restarts). A new contract or insufficient configured baseline may require a full initial/backfill request; otherwise use the existing candles, skip the request when coverage is sufficient, or request only the missing tail/current-session gap plus a small overlap. Daily requests use missing recent date span plus overlap rather than 45 D routinely. The existing five-minute live history subscription is retained when one is already active; if a cached five-minute series is complete, no new history subscription is required until a later scan finds missing data. Merge by timestamp; exclude incomplete bars on disk; persist completed responses and received completed partial bars on cancellation where available. The raw five-minute volume is normalized only at metric calculation. Local higher-timeframe aggregation does not require provider requests. Logs identify cache hits and request duration. No extra request concurrency is added.
-
-Yahoo Market View now writes daily OHLCV CSVs for every supported index and sector/industry ETF, not only SPY/QQQ. SPY/QQQ retain the approximately ten-year research window; the other 15 instruments initially request about 20 calendar days and retain accumulated rows. A complete recent cache can skip downloads, tails update with a small overlap, and a bounded repair window checks known internal date gaps against observed SPY/QQQ session dates. Corporate actions/revised adjusted closes can require a full refresh. No provider CSVs are committed to Git automatically.
-
-Limitations: IBKR duration requests are continuous windows (may include some existing candles); there is no guarantee of exact per-minute holes-only retrieval, since IBKR can omit no-trade bars and there is no independent exchange holiday/early-close calendar. The planner checks the latest RTH session for holes; prior-date gaps/insufficient coverage may require wider backfill. Cache misses, invalid contents, a changed adjustment base, delayed/empty results and expired coverage can still require larger requests. Fresh broker discovery and quotes are independent; the cached data does not replace live market data or prove scan speed. Real cold-vs-warm performance and SDK duration compatibility need paper Gateway 4002 testing.
-
-## Market View / research
-
-Prior US session, strictly earlier than the current Eastern date; SPY/QQQ/DIA/IWM, all 11 SPDR sectors, SMH/IGV industry ETFs. Calendar: roughly 10 years of adjusted SPY/QQQ close returns for month, Monday-based week of month and weekday; only completed periods. Streak Outlook: exact 1–5 and 6+ daily same-direction streaks, all/strong subsets (historical 75th percentile absolute compounded return, last six for 6+), next-session up/down/flat frequencies, baseline, mean, N. Watch only with N ≥ 30 and directional frequency ≥ baseline + 5 percentage points. Not expert predictions, statistical significance or trade entries; "Sell-off watch" means potential negative close-to-close day, not necessarily a large decline.
-
-Reusable daily CSVs for all Market View instruments are local, not committed to public Git. User requested reuse by other ASJR projects: use the same documented schema and `ASJR_MARKET_HISTORY_DIR` to point to an authorized shared directory. Git contains code and schema; vendor redistribution rights remain unverified. Do not silently publish data.
-
-## Update and run on owner's Windows PC
-
-Close the scanner first. Preserve local modifications; never reset/stash automatically. Run PowerShell:
-
-```powershell
-Set-Location "D:\Projects\ASJR"
-if (git status --porcelain) { throw "Local changes detected. Commit or preserve them first." }
-git fetch origin
-if ($LASTEXITCODE -ne 0) { throw "Git fetch failed" }
-git switch feature/momentum-scanner-v2
-if ($LASTEXITCODE -ne 0) { throw "Branch switch failed" }
-git pull --ff-only origin feature/momentum-scanner-v2
-if ($LASTEXITCODE -ne 0) { throw "Git pull failed" }
-Set-Location "28-ASJR-MomentumScanner"
-dotnet build -c Release
-if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-Start-Process ".\bin\Release\net8.0-windows\ASJR.Scanner.exe"
-```
-
-Install Windows .NET 8 SDK/Desktop Runtime, locally installed compatible IBKR C# API DLL, Python 3 and yfinance (`python -m pip install -U yfinance`). Set the correct DLL and Python executable in Setup. Do not store SDK binaries or credentials in Git.
-
-## Next session: acceptance checklist
-
-- [ ] Windows UI: first tab, three lines, table sizing, independent sorting/settings, V1 and all four themes; verify copy/column links/heatmap in web browser.
-- [ ] Market View: first real Yahoo fetch, prior actual session/sector alignment, CSV creation/reuse and error/stale display; sample-check SPY/QQQ rows and calendar/streak figures independently.
-- [ ] Paper 4002: read-only enabled, distinct client ID, handshake and scanner-parameters.xml; verify scan codes, filter support, data permissions and SDK callbacks.
-- [ ] RTH: raw ticker list first; all enriched candidates retained; compare 1m history, ORB/VWAP/HOD/LOD/reversal/volume rules and ATR/RVOL against DeepChart, check no stale or incomplete matches.
-- [ ] Time cold startup versus warm restart (same tickers); verify cache-hit logs, small tail requests and deliberately missing completed candles; time whole cycle/individual refresh; test no duplicate requests when >300s, Stop during scan, manual refresh while stopped, restart, reconnect, cache reuse, no subscription leakage and no duplicate archives.
-- [ ] Confirm trading client remains responsive with scanner running; use paper only and no order placement as part of scanner tests. Record timestamps, counts, errors, latency and version; do not claim zero interference based on CI.
-- [ ] Assess legacy 5m/V2 1m feed consolidation and UI-pump/cache read overhead after measurements; monitor disk size and entitlement/pacing issues.
-- [ ] Update this handover, learning, README and PR with actual results. Do not merge until acceptance checks pass.
-
-For each change: inspect source and Git state, preserve V1 and user runtime data, scope changes to this project, build/test, document observed results separately from assumptions, and avoid force-push or production/VPS changes.
-
 ## Release 2.0.1 — 27 December 2026
 
 First numbered V2 test release. The main application title displays the assembly's three-part release version (ASJR Trading — Momentum Scanner V2 | Release 2.0.1); increment the single `Version` property in ASJR.Scanner.csproj for each subsequent release. Enabled and disabled buttons use readable theme-aware colours across all four themes; the disabled state retains non-interactive behavior. Market View moves History Bias and Historical Watch to the first **display** column, preserving ticker cell indexes, chart links, keyboard copy and context actions. No scanner/market calculations or cache behavior changed. Windows visual confirmation remains with the owner; draft PR #9 remains open for paper testing.
@@ -213,4 +229,3 @@ First numbered V2 test release. The main application title displays the assembly
 ## Release 2.0.2 — 27 December 2026
 
 Single project folder, `28-ASJR-MomentumScanner`, updated in place. No separate V1/V2 project folders or duplicate Git checkout. Previous versions remain in Git history; the legacy V1 view is still available from View. Version is displayed in the application title. Default sort/display priorities: Top Gainers Gain % descending, News descending, Today Vol descending; Top Losers Gain % ascending, News ascending, Today Vol descending; Most Active Today Vol, RVOL, ATR descending; ORB/VWAP/HOD/LOD/Extreme Reversal Strength %, RVOL, Volume Spike descending; Volume Breakout Volume Spike, RVOL, Strength % descending. Ticker always leads, technical Side, Level, Price, Signal UK follow the three priorities. Strategy-specific visible labels retain stable internal column names/copy/web links. One-time migration updates exact old defaults, preserves valid custom priorities and backs up INI. New `[UI] Browser` accepts System Default, Chrome, Edge or Firefox; explicit choices open that installed browser, not another silently. Set Chrome in Setup → UI to use the signed-in Chrome browser. No thresholds, candidate universe, technical calculations, caches or auto-scan timing changed. Gap Up/Down tabs remain proposed, not implemented. Test release on the existing feature branch; paper Gateway/Windows visual confirmation still pending.
-

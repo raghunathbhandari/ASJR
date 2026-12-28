@@ -1,5 +1,19 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+**Current baseline (28 December 2026, UK): Release 2.0.23.** Application-source commit `196e2b113f226018df36efb2b43af58754bff71f`; [Windows CI run 52379909839](https://github.com/raghunathbhandari/ASJR/actions/runs/52379909839) completed successfully (Release build, C# deterministic self-tests, offline Python market/calendar checks). Node chart/core and live-minute merge tests and real Chromium synthetic-fixture rendering/scroll/ticker-switch/order-line tests passed. The owner previously confirmed that the corrected 2.0.22 chart looked good; 2.0.23 Windows UI acceptance and actual Gateway order-lifecycle validation remain pending. Development tests submitted no broker orders; the live route is disabled.
+
+## Release 2.0.23 — chart-first and paper order lifecycle lessons
+
+- Separate UI intent from broker state. The scanner discovers/qualifies, JS draws and edits local proposals, C# validates and requires explicit operator confirmation before broker calls. Solid line style is not evidence of accepted/fill state; use the broker notice and independent reports. One tracked bracket, no auto send/retry, no historical tick reconstruction.
+- Read the [OrderFlow V2.0.61 migration notes](ORDERFLOW_V2061_LEARNING.md) for the exact route and unresolved production gates. Test with the real local paper Gateway and compatible C# SDK before asserting success; CI verifies a build and fixture arithmetic, not outcomes.
+- Shared-bin volume profile: uniform distribution of completed 1m bar volume over observed high-low ranges proportional to bin overlap, zero-range volume goes into one bin. POC = largest estimated bin (lower tie); contiguous 70% VA expands by the larger adjacent bin (lower tie). Exact ET calendar Yesterday/Today, target 48 rows with at least 1-cent step, shared max width and consistent row heights in the main chart. The visual similarity to a third-party profile is anecdotal, not proof of actual volume-at-price accuracy. Missing data stays missing.
+- Live volume/delta: one post-render IBKR Last tick stream, no backfill. Observe price and trade size, classify at a fresh bid/ask (inside/locked/stale spread unknown); signed observed buy minus sell, not complete aggressor data. Completed cache bars supersede captured OHLCV without double counting. Context charts show candles/levels but no trade preview/working overlays.
+- Start with last resolved ticker in MainChart; direct ticker lookup and Scanner reuse the same manager/cache. Preserve rapid decision history first (1m/daily, RVOL optional, Yahoo enrichment lazy), full ET-date metrics except ORB and premarket/RTH breakout rules. Backdate is a candle-based review with current discovery and current enrichment, not a historically unbiased universe.
+- Distinguish Market View Previous US session from chart literal Yesterday calendar date; IBKR ETF price tables use completed minute/daily candles, Yahoo SPY/QQQ research remains separate. Do not substitute another date or fabricate 24h prints.
+- Evidence still needed: actual paper acknowledgement, fills, child activation/rejection, entry/SL/TP modification, cancellation race, reconnect and SDK compatibility. No profitability inference or live order approval. The [AI handover](AI_HANDOVER.md) contains operator test steps.
+
+## Earlier release history (historical milestones; superseded where 2.0.23 differs)
+
 ## Release 2.0.22 — MainChart ticker-change price-scale reset
 - A manually dragged vertical scale disabled autoscale and could retain the old ticker's price range after switching symbols, even while new OHLCV and volume loaded correctly.
 - Reset automatic right-price scaling in the existing chart clear/fit path on ticker/timeframe change, first nonempty data, and explicit Latest. Ordinary live updates preserve the user's manual zoom.
@@ -121,11 +135,11 @@ Live and backdated scans use the same existing CandleCacheV2 folder and the same
 - Windows CI tests deterministic opening-range/premarket/date rules plus existing checks; real Gateway availability, historical candles, and UI need local validation.
 
 
-Last updated: 27 December 2026 (UK). Read alongside [AI handover](AI_HANDOVER.md) and [README](README.md). These notes capture the design lessons and research definitions, not validated profitable trading strategies.
+Last updated: 28 December 2026 (UK). Read alongside [AI handover](AI_HANDOVER.md) and [README](README.md). These notes capture the design lessons and research definitions, not validated profitable trading strategies.
 
 ## Trading workflow
 
-Market → Sector → Leaders → Direction → Location → Aggression. Market View gives context before scanning; the stock scanners generate candidates, not orders. A raw IBKR ranking is a discovery input; technical qualification is a separate completed-candle check. This supports the owner's later US-session trading schedule and research into afternoon reversals without assuming a reversal must occur.
+Market → Sector → Leaders → Direction → Location → Aggression. Market View gives context before scanning; the stock scanners generate candidates, not orders. MainChart is the separate operator-confirmed paper order workspace. A raw IBKR ranking is a discovery input; technical qualification is a separate completed-candle check. This supports the owner's later US-session trading schedule and research into afternoon reversals without assuming a reversal must occur.
 
 ## Scanner research
 
@@ -183,13 +197,13 @@ Example (illustrative only, **not actual SPY/QQQ data**): if a four-day strong-u
 
 ## Evidence ledger
 
-As of source commit `8c43f5abf63a4be14abaf8b54e18725d4c02c15c`, [CI run](https://github.com/raghunathbhandari/ASJR/actions/runs/52089235164) passed Windows .NET 8 Release build (0 errors/warnings), C# deterministic tests and Python offline tests. This verifies software/arithmetic using fixtures, not actual prices, predictive value, Windows interaction, real IBKR permissions or timing. Real sample counts and frequencies are populated on the owner's PC when verified data is fetched. No live orders placed. Keep this evidence ledger current after actual paper and visual tests.
+**Current baseline (28 December 2026, UK): Release 2.0.23.** Application-source commit `196e2b113f226018df36efb2b43af58754bff71f`; [Windows CI run 52379909839](https://github.com/raghunathbhandari/ASJR/actions/runs/52379909839) completed successfully (Release build, C# deterministic self-tests, offline Python market/calendar checks). Node chart/core and live-minute merge tests and real Chromium synthetic-fixture rendering/scroll/ticker-switch/order-line tests passed. The owner previously confirmed that the corrected 2.0.22 chart looked good; 2.0.23 Windows UI acceptance and actual Gateway order-lifecycle validation remain pending. Development tests submitted no broker orders; the live route is disabled. Keep this evidence ledger current after actual paper and visual tests.
 
 ## Cache-first update
 
-All source candle series are persistent, including legacy 5-minute raw OHLCV and all Yahoo Market View ETFs. Prefer complete cached data, small overlapping tail/gap requests, timestamp deduplication and atomic writes. Cache age alone does not prove coverage; inspect completed timestamps and reject incomplete or missing technical data. IBKR requests cover contiguous duration windows (some overlap is necessary); session holiday/early-close/no-trade gaps cannot always be distinguished from missing data. Test actual first-run vs repeated-run latency and request counts on paper Gateway 4002 before asserting a speed improvement.
+The contract candle cache is common across live/backdate/Market View/MainChart; optional legacy 5-minute raw RTH OHLCV is persistent. Old Yahoo ETF CSVs are retained, but the current ETF price tables use IBKR; Yahoo refreshes the SPY/QQQ research data. Prefer complete cached data, small overlapping tail/gap requests, timestamp deduplication and atomic writes. Cache age alone does not prove coverage; inspect completed timestamps and reject incomplete or missing technical data. IBKR requests cover contiguous duration windows (some overlap is necessary); session holiday/early-close/no-trade gaps cannot always be distinguished from missing data. Test actual first-run vs repeated-run latency and request counts on paper Gateway 4002 before asserting a speed improvement.
 
-Latest cache-first application-source commit `71ca0496b89ab2a7457b0bc09a7869cefe38ea25`: [Windows CI run 52095921596](https://github.com/raghunathbhandari/ASJR/actions/runs/52095921596) passed Release build (0 warnings/errors), C# cache/restart/gap tests and offline Python incremental CSV tests. Live data and scan timing are still pending paper/Windows validation.
+Historical cache-first application-source commit `71ca0496b89ab2a7457b0bc09a7869cefe38ea25`: (earlier milestone, not current release) [Windows CI run 52095921596](https://github.com/raghunathbhandari/ASJR/actions/runs/52095921596) passed Release build (0 warnings/errors), C# cache/restart/gap tests and offline Python incremental CSV tests. Live data and scan timing are still pending paper/Windows validation.
 
 ## Release 2.0.1 — 27 December 2026
 
