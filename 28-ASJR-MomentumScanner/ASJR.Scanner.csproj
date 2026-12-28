@@ -19,5 +19,11 @@
     <None Update="market_overview.py" CopyToOutputDirectory="PreserveNewest" />
     <None Update="sentiment-config.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The SDK imports WPF as well as WinForms; this project uses no WPF. -->
+  <Target Name="RemoveUnusedWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>
 

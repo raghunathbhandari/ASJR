@@ -177,9 +177,9 @@ internal static class SelfTest
         Check(CachedChartMath.Session(wholeSnapshot,chartDay,false).Length==12&&CachedChartMath.Session(wholeSnapshot,chartDay,true).Length==6,"chart includes overnight unless RTH only");
         Check(CachedChartMath.Vwap(wholeSnapshot,chartDay).Length==12&&CachedVolumeProfile.ForCutoff(wholeSnapshot).Current?.ObservedMinutes==12,"24h chart VWAP and profile use same raw minutes");
         using(var packet=System.Text.Json.JsonDocument.Parse(WebChartWorkspace.BuildSnapshot("TEST",wholeSnapshot,5,7))){
-            var root=packet.RootElement;var frames=root.GetProperty("frames");
-            Check(root.GetProperty("token").GetInt32()==7&&frames.GetProperty("1a").GetProperty("bars").GetArrayLength()==12&&frames.GetProperty("1r").GetProperty("bars").GetArrayLength()==6,"Web chart common full-session cache and RTH toggle");
-            Check(!root.TryGetProperty("scanner_mark",out _),"Web chart snapshot does not fabricate tick prices");
+            var webRoot=packet.RootElement;var frames=webRoot.GetProperty("frames");
+            Check(webRoot.GetProperty("token").GetInt32()==7&&frames.GetProperty("1a").GetProperty("bars").GetArrayLength()==12&&frames.GetProperty("1r").GetProperty("bars").GetArrayLength()==6,"Web chart common full-session cache and RTH toggle");
+            Check(!webRoot.TryGetProperty("scanner_mark",out _),"Web chart snapshot does not fabricate tick prices");
             Check(File.Exists(Path.Combine(AppContext.BaseDirectory,"MainChartWeb","lightweight-charts.standalone.production.js")),"Bundled exact chart engine asset");
         }
 
