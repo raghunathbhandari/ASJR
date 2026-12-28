@@ -193,10 +193,10 @@ internal sealed partial class ScannerManager
             case "orderStatus":
                 if(a.Length>=9){
                     int oid=Convert.ToInt32(a[0]),clientId=Convert.ToInt32(a[8]);
-                    var key=OrderKey(clientId,oid,Convert.ToInt32(a[5]));
+                    var statusKey=OrderKey(clientId,oid,Convert.ToInt32(a[5]));
                     string status=Convert.ToString(a[1])??"";
-                    if(workspaceOrders.TryGetValue(key,out var o)){workspaceOrders[key]=o with{Status=status};WorkspaceReportRevision++;}
-                    if(chartBrokerOrders.TryGetValue(key,out var co))chartBrokerOrders[key]=co with{Status=status};
+                    if(workspaceOrders.TryGetValue(statusKey,out var o)){workspaceOrders[statusKey]=o with{Status=status};WorkspaceReportRevision++;}
+                    if(chartBrokerOrders.TryGetValue(statusKey,out var co))chartBrokerOrders[statusKey]=co with{Status=status};
                 }return true;
             case "execDetails":
                 if(a.Length<3)return true;
