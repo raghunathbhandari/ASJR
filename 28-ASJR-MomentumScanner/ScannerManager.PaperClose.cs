@@ -13,7 +13,7 @@ internal sealed partial class ScannerManager
     }
     PaperClose? paperClose;
     readonly Dictionary<int,PaperClose> closeOrders=new();
-    bool PaperCloseBusy=>paperClose is {Done:false,Failed:false};
+    bool PaperCloseBusy=>paperClose is {Done:false,Failed:false}||recoveredClose!=null;
     static double RemainingPaper(PaperBracket p)=>p.Filled[0]-p.Filled[1]-p.Filled[2];
     public bool PaperCanClosePosition(int conId,int id)=>!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&p.States[0]=="Filled"&&RemainingPaper(p)>0;
     public string BeginPaperClose(WorkspaceContract c,string account,int id){
@@ -58,6 +58,7 @@ internal sealed partial class ScannerManager
         qty=(int)remaining;return true;
     }
     void PumpPaperClose(DateTimeOffset now){
+        if(recoveredClose!=null){PumpRecoveredClose(now);return;}
         if(paperClose is not {Done:false,Failed:false} c)return;
         var p=c.Bracket;
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=p.Account||p.Failed||now>c.Deadline){CloseFail(c,"Connection, acknowledgement or verification unavailable.");return;}
@@ -114,5 +115,61 @@ internal sealed partial class ScannerManager
             else if(state is "Cancelled" or "ApiCancelled" or "Inactive" or "Filled")CloseFail(c,"Market exit cancelled, inactive or fill quantity mismatch.");
         }
         return true;
+    }
+    const int RecoveredPositionActionId=int.MaxValue;
+    sealed class RecoveredClose(WorkspaceContract contract,string account,double quantity){
+        public WorkspaceContract Contract=contract;
+        public string Account=account;
+        public double Quantity=quantity;
+        public DateTimeOffset Deadline=DateTimeOffset.UtcNow.AddSeconds(60),Snapshot;
+        public int Stage,ExitId;
+        public HashSet<int> Cancelled=new();
+    }
+    RecoveredClose? recoveredClose;
+    readonly HashSet<(string,int)> uncertainRecoveredCloses=new();
+    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
+    public string BeginRecoveredClose(WorkspaceContract c,string account,int id){
+        if(PaperAccount!=account||!PaperCanCloseRecovered(c.ConId,id)||!MarketMath.IsRth(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=c.ConId||!ChartQuote.Fresh(DateTimeOffset.UtcNow))return "Verified recovered position, regular session and fresh quote required.";
+        recoveredClose=new(c,account,chartBrokerPositions[(account,c.ConId)].Quantity);
+        return paperMessage="Recovered market close: verifying broker position and exits.";
+    }
+    void FailRecoveredClose(RecoveredClose c,string reason){
+        uncertainRecoveredCloses.Add((c.Account,c.Contract.ConId));recoveredClose=null;
+        paperMessage="Recovered close stopped: "+reason+" Check IBKR immediately; do not resend.";
+        log.Write("WARN",paperMessage);
+    }
+    void PumpRecoveredClose(DateTimeOffset now){
+        if(recoveredClose is not { } c)return;
+        if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=c.Account||now>c.Deadline){FailRecoveredClose(c,"Connection or acknowledgement unavailable.");return;}
+        try{
+            if(c.Snapshot==default){
+                if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
+                RequestWorkspaceReports(false,true);c.Snapshot=workspaceReportStart;return;
+            }
+            if(workspaceReportStart!=c.Snapshot||!positionsDone||!ordersDone||!executionsDone||workspaceReportCompleted<c.Snapshot)return;
+            double actual=workspacePositions.TryGetValue((c.Account,c.Contract.ConId),out var pos)?pos.Quantity:0;
+            var working=workspaceOrders.Values.Where(o=>o.ConId==c.Contract.ConId&&(o.Account==c.Account||string.IsNullOrWhiteSpace(o.Account))&&!IsTerminal(o.Status)).ToArray();
+            if(c.Stage==2){
+                if(actual==0&&working.Length==0){recoveredClose=null;paperMessage="Recovered position flat, confirmed by IBKR.";return;}
+                c.Snapshot=default;return;
+            }
+            if(actual!=0&&(Math.Sign(actual)!=Math.Sign(c.Quantity)||Math.Abs(actual)>Math.Abs(c.Quantity)||actual!=Math.Truncate(actual))){FailRecoveredClose(c,"Position changed unexpectedly.");return;}
+            int client=config.Int("Connection","ClientId");
+            if(working.Any(o=>o.Account!=c.Account||o.ClientId!=client||o.Id<=0||o.Action!=(c.Quantity>0?"SELL":"BUY")||o.Type is not ("LMT" or "STP")||o.Quantity>Math.Abs(c.Quantity))){FailRecoveredClose(c,"Unrelated or unverified working orders.");return;}
+            if(working.Length>0){
+                var next=working.FirstOrDefault(o=>!c.Cancelled.Contains(o.Id));
+                if(next!=null&&working.All(o=>!c.Cancelled.Contains(o.Id))&&next.Status is ("Submitted" or "PreSubmitted")){
+                    c.Cancelled.Add(next.Id);ib.CancelPaperOrder(next.Id);
+                }
+                c.Snapshot=default;return;
+            }
+            if(actual==0){recoveredClose=null;paperMessage="Position already flat.";return;}
+            if(!MarketMath.IsRth(now)||WorkspaceQuoteConId!=c.Contract.ConId||!ChartQuote.Fresh(now)||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8){FailRecoveredClose(c,"Market session, quote or order ID unavailable.");return;}
+            int id=Math.Max(nextBrokerOrderId,requestId+1);
+            var order=ib.BuildPaperMarketClose(id,c.Account,actual<0,(int)Math.Abs(actual),0);
+            requestId=id;nextBrokerOrderId=id+1;c.ExitId=id;c.Stage=2;c.Snapshot=default;c.Deadline=now.AddSeconds(60);
+            paperMessage=$"Recovered market exit #{id} submitted; awaiting broker position.";
+            ib.PlacePaperOrder(id,c.Contract.Contract,order);
+        }catch(Exception ex){FailRecoveredClose(c,ex.GetBaseException().Message);}
     }
 }
