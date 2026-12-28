@@ -39,13 +39,15 @@ internal sealed partial class ScannerManager
         if(PaperCloseBusy)return "A confirmed market close is being reconciled; wait for its result.";
         if(ActivePapers(conId,account).Any(p=>p.Failed||!p.Confirmed||p.EditLeg>=0||p.CancelPending))return "An order for this ticker is unresolved; inspect broker before adding another.";
         if(ActivePapers(conId,account).Any(p=>p.Draft.Buy!=buy))return "Opposite bracket on same ticker would net against another trade; close it first.";
-        if(workspacePositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy)return "Reported position is opposite to proposed entry; refresh Reports and reconcile first.";
+        if(!papers.Values.Any(p=>p.Contract.ConId==conId&&p.Account==account)&&workspacePositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy)return "Reported position is opposite to proposed entry; refresh Reports and reconcile first.";
         return null;
     }
     static bool IsTerminal(string s)=>s is "Filled" or "Cancelled" or "ApiCancelled";
     public ChartTradeLine[] PaperDisplay(int conId){
         var active=ActivePapers(conId,PaperAccount).ToArray();
         if(active.Length==0){
+            // A retained pre-exit account snapshot must not resurrect a tracked closed line.
+            if(papers.Values.Any(p=>p.Contract.ConId==conId&&p.Account==PaperAccount))return [];
             if(PaperAccount is { } account&&workspacePositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&position.Average>0)
                 return [new("Entry",position.Average,position.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:"Position avg (snapshot)")];
             return [];

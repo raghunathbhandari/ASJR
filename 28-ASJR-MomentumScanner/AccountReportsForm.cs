@@ -71,7 +71,7 @@ internal sealed class AccountReportsForm : Form
         reportTabs.SuspendLayout();
         try{
             reportTabs.TabPages.Clear();
-            reportTabs.TabPages.AddRange(portfolio?[allTabs[0]]:allTabs);
+            reportTabs.TabPages.AddRange(portfolio ? new[]{allTabs[0]} : allTabs);
             allTabs[0].Text=portfolio?"Portfolio — IBKR positions":"Positions";
             Text=portfolio?"ASJR Trading | Portfolio (read-only)":"ASJR Trading | Account Reports";
             from.Visible=to.Visible=!portfolio;
