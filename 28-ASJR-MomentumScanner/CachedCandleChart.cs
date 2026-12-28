@@ -108,13 +108,13 @@ internal sealed class CachedCandleChartForm : Form
     readonly Label status=new(){AutoSize=false,Dock=DockStyle.Bottom,Height=34,TextAlign=ContentAlignment.MiddleLeft};
     readonly Dictionary<int,ThemeButton> buttons=new();
     int tf=1;bool syncingScroll;
-    public CachedCandleChartForm(string symbol,string strategy,CachedChartSnapshot snapshot,Func<CachedChartSnapshot?> reload,int openingMinutes,V2.Signal? signal)
+    public CachedCandleChartForm(string symbol,string strategy,CachedChartSnapshot snapshot,Func<CachedChartSnapshot?> reload,int openingMinutes,V2.Signal? signal,int initialFrame=1,bool compact=false)
     {
-        this.snapshot=snapshot;this.reload=reload;this.openingMinutes=openingMinutes;this.signal=signal;
+        this.snapshot=snapshot;this.reload=reload;this.openingMinutes=openingMinutes;this.signal=signal;tf=initialFrame;
         signalDate=MarketMath.ET(snapshot.Cutoff).Date;
         Text=$"ASJR Candle Viewer | {symbol} | {strategy}";Width=1360;Height=850;MinimumSize=new Size(850,530);
-        Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterParent;
-        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=75,Padding=new Padding(8,4,8,4),WrapContents=true,AutoScroll=true};
+        if(compact){MinimumSize=Size.Empty;Font=new Font("Segoe UI",8);}else Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterParent;
+        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=compact?70:75,Padding=new Padding(8,4,8,4),WrapContents=true,AutoScroll=true};
         toolbar.Controls.Add(new Label{Text=symbol+"  |  "+strategy,AutoSize=true,Padding=new Padding(0,8,8,0),Font=new Font(Font,FontStyle.Bold)});
         foreach(int n in new[]{1,5,15,30,60}){
             int frame=n;var button=Button(n==60?"1H":n+"m",()=>{tf=frame;ShowHistory();});
@@ -133,6 +133,10 @@ internal sealed class CachedCandleChartForm : Form
         ShowHistory();
     }
     ThemeButton Button(string text,Action action){var b=new ThemeButton{Text=text,AutoSize=true,Height=30,Margin=new Padding(3,1,3,1)};b.Click+=(_,_)=>action();return b;}
+    internal void RefreshSnapshot(CachedChartSnapshot next){snapshot=next;ShowHistory();}
+    internal void SetTradeLines(ChartTradeLine[] lines)=>plot.SetTradeLines(lines);
+    internal void SetLivePrice(double? price)=>plot.SetLivePrice(price);
+    internal event Action<string,double>? TradeDragged {add=>plot.TradeDragged+=value;remove=>plot.TradeDragged-=value;}
     void Reload()
     {
         try{
@@ -168,6 +172,8 @@ internal sealed class CachedCandleChartForm : Form
     }
 }
 
+internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false);
+
 internal sealed class CandlePlot : Control
 {
     // DeepChart-inspired green/purple hollow bodies, OrderFlow V2 dark base.
@@ -178,6 +184,11 @@ internal sealed class CandlePlot : Control
     CachedVolumeProfile.Pair? fixedProfiles;
     bool showLabels=true,showLevels=true,showVwap=true,showProfiles=true,dragging;float dragX;double dragStart,left,right=1;
     Point? cursor;
+    double? livePrice;
+    internal void SetLivePrice(double? value){if(livePrice!=value){livePrice=value;Invalidate();}}
+    ChartTradeLine[] tradeLines=[];string? draggedTrade;double axisLow,axisHigh,dragLow,dragHigh;
+    internal event Action<string,double>? TradeDragged;
+    internal void SetTradeLines(ChartTradeLine[] lines){tradeLines=lines;Invalidate();}
     RectangleF priceRect,volumeRect;
     internal event Action<V2.Candle?>? Selected;
     internal event Action? ViewChanged;
@@ -255,7 +266,9 @@ internal sealed class CandlePlot : Control
                 if(occupied.Length>0){lo=Math.Min(lo,occupied[0].Low);hi=Math.Max(hi,occupied[^1].High);}
             }
         }
+        foreach(var order in tradeLines.Where(x=>double.IsFinite(x.Price)&&x.Price>0)){lo=Math.Min(lo,order.Price);hi=Math.Max(hi,order.Price);}
         double pad=Math.Max((hi-lo)*.1,Math.Max(.01,Math.Abs(hi)*.0005));lo-=pad;hi+=pad;
+        if(draggedTrade!=null){lo=dragLow;hi=dragHigh;}axisLow=lo;axisHigh=hi;
         float Y(double p)=>priceRect.Bottom-(float)((p-lo)/(hi-lo)*priceRect.Height);
         double peak=Math.Max(1,visible.Max(b=>b.Volume));
         float body=Math.Clamp(priceRect.Width/(float)(right-left)*tf*.65f,1,26);
@@ -383,6 +396,11 @@ internal sealed class CandlePlot : Control
                 g.DrawString(label,labelFont,brush,x+6,y+1);
             }
         }
+        foreach(var order in (livePrice.HasValue?tradeLines.Append(new ChartTradeLine("L1 Last",livePrice.Value,ChartReferencePalette.Last,false,true)):tradeLines.AsEnumerable())){
+            if(order.Price<lo||order.Price>hi||!double.IsFinite(order.Price))continue;
+            float y=Y(order.Price);using var pen=new Pen(order.Color,2){DashStyle=order.Confirmed?DashStyle.Solid:DashStyle.Dash};using var brush=new SolidBrush(order.Color);using var bg=new SolidBrush(Bg);
+            g.DrawLine(pen,priceRect.Left,y,priceRect.Right,y);string name=order.Name+" "+order.Price.ToString("0.####");var size=g.MeasureString(name,Font);float x=Math.Max(priceRect.Left,priceRect.Right-size.Width-6);g.FillRectangle(bg,x,y-Font.Height/2f,size.Width+6,Font.Height+2);g.DrawString(name,Font,brush,x+3,y-Font.Height/2f);
+        }
         int ticks=Math.Max(2,Math.Min(6,(int)(priceRect.Width/155)));
         for(int i=0;i<=ticks;i++){
             double t=left+Span*i/ticks;var d=visibleDays.LastOrDefault(day=>day.Start<=t)??visibleDays[0];
@@ -399,15 +417,19 @@ internal sealed class CandlePlot : Control
         double next=Math.Clamp(span*(e.Delta>0?.76:1.32),Math.Min(Total,tf*12),Total);
         double anchor=left+span*ratio;SetWindow(anchor-next*ratio,next);
     }
-    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left&&bars.Length>0&&priceRect.Width>0){Focus();dragging=true;Capture=true;dragX=e.X;dragStart=left;}}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left&&bars.Length>0&&priceRect.Width>0){Focus();
+        var line=tradeLines.Where(x=>x.Movable&&axisHigh>axisLow&&priceRect.Contains(e.Location)).OrderBy(x=>Math.Abs(priceRect.Bottom-(x.Price-axisLow)/(axisHigh-axisLow)*priceRect.Height-e.Y)).FirstOrDefault();
+        if(line!=null&&Math.Abs(priceRect.Bottom-(line.Price-axisLow)/(axisHigh-axisLow)*priceRect.Height-e.Y)<=8){draggedTrade=line.Name;dragLow=axisLow;dragHigh=axisHigh;Capture=true;return;}
+        dragging=true;Capture=true;dragX=e.X;dragStart=left;}}
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);if(bars.Length==0||priceRect.Width<=0)return;cursor=e.Location;
+        if(draggedTrade!=null){double price=dragLow+(priceRect.Bottom-Math.Clamp(e.Y,priceRect.Top,priceRect.Bottom))/priceRect.Height*(dragHigh-dragLow);TradeDragged?.Invoke(draggedTrade,price);Invalidate();return;}
         if(dragging){ScrollTo(dragStart-(e.X-dragX)/priceRect.Width*Span);}
         else if(e.X>=priceRect.Left&&e.X<=priceRect.Right){double t=left+(e.X-priceRect.Left)/priceRect.Width*(right-left);int i=Array.BinarySearch(positions,t);if(i<0)i=~i-1;if(i>=0&&i<bars.Length&&t<positions[i]+tf&&i!=selected)SelectIndex(i,false);}
         Invalidate();
     }
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;Capture=false;}
-    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture)dragging=false;}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;draggedTrade=null;Capture=false;Invalidate();}
+    protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=false;draggedTrade=null;Invalidate();}}
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);cursor=null;Invalidate();}
 }

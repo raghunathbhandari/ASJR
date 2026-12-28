@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.16 — MainChart foundation (preview / read-only)
+
+- Adds MainChart menu and row context action in the existing scanner, with three independent cached charts (1H/15m/1m), shared ticker selection, optional trading panel, L1 DOM and bottom reports. No changes to scanner filters, historical date logic or candle-cache folders.
+- Uses existing IBKR connection and one workspace Level 1 watchlist request after charts load; cancel on switch/close, no historical tick request, no market depth. Delayed, unknown and stale data identified; cached OHLCV is not changed by quote ticks. Existing scanner scans refresh candle cache.
+- Local long/short market/limit bracket preview with persisted SL/TP percentages, price edits and draggable entry/SL/TP lines; market reference follows fresh quote. OK checks the local draft only. **No real order submission, modification, cancellation, or execution beep in this release**. The V1 web executor is paper-only and requires a separate validated order lifecycle migration; see [ORDERFLOW_V2061_LEARNING.md](ORDERFLOW_V2061_LEARNING.md).
+- Read-only broker positions/open-order/execution requests; reported P&L and commissions retained per account/execution ID where available, observed receipt-date report/CSV. Reports are not complete trade reconstruction or guaranteed historical executions. Backdate never connects the workspace to current L1 or account reporting.
+- Deterministic tests cover draft sides, valid/invalid prices, local dragging, stale/delayed quotes, unset SDK numeric sentinel and CSV escaping. Actual Gateway data and chart UI need Windows/paper validation. Existing standalone chart remains unchanged except shared overlay support.
+
 ## Release 2.0.15 — IBKR ETF Market View
 
 - Today and Yesterday tables both use IBKR for the existing 17 index, sector and industry ETFs. Resolve SMART/USD stock contract identities through IBKR contract details (or reuse matching discovery contracts); ambiguous/unavailable contracts produce N/A, not guessed IDs. Resolve once per connection. Today uses latest completed 1m close from the effective full New York date, including available extended hours, relative to the exact previous completed SPY regular daily session's close for that ETF. Yesterday compares two previous completed SPY session dates. Missing exact daily baseline or missing selected-date minute gives N/A. Actual latest candle timestamp in UK time and IBKR/cache state shown; broker permissions and availability determine coverage. No Yahoo fallback into ETF quote tables.

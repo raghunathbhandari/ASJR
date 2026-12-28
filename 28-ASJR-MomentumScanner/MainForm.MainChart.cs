@@ -1,0 +1,20 @@
+namespace ASJR.Scanner;
+internal sealed partial class MainForm
+{
+    MainChartForm? mainChart;
+    void OpenMainChart(string? symbol=null)
+    {
+        if(mainChart is {IsDisposed:false}){mainChart.Activate();return;}
+        if(scanner is not {ApiConnected:true} manager){MessageBox.Show(this,"Connect IBKR and run a scanner first.","MainChart");return;}
+        if(symbol==null&&v2Tabs.SelectedTab is { } selected){
+            var key=V2.Lists.FirstOrDefault(k=>V2.Name(k)==selected.Text);
+            if(key!=null&&v2Grids.TryGetValue(key,out var grid)&&grid.CurrentRow?.Tag is V2Item item)symbol=item.Item.Detail.Data.Symbol;
+        }
+        bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;
+        bool SameContext()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff);
+        try{
+            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5));
+            mainChart=chart;chart.FormClosed+=(_,_)=>{if(ReferenceEquals(mainChart,chart))mainChart=null;};chart.Show(this);
+        }catch(Exception ex){log.Write("WARN","MainChart: "+ex.GetBaseException().Message);MessageBox.Show(this,ex.GetBaseException().Message,"MainChart");}
+    }
+}

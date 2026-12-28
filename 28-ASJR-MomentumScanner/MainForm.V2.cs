@@ -329,6 +329,7 @@ internal sealed partial class MainForm
         // Mouse click once; double-click must not create two windows.
         grid.CellMouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left&&e.RowIndex>=0&&e.ColumnIndex==eye.Index)OpenCachedChart(k,grid.Rows[e.RowIndex]);};
         grid.KeyDown+=(_,e)=>{if(grid.CurrentCell?.ColumnIndex==eye.Index&&(e.KeyCode is Keys.Enter or Keys.Space)&&grid.CurrentRow!=null){OpenCachedChart(k,grid.CurrentRow);e.Handled=true;e.SuppressKeyPress=true;}};
+        grid.ContextMenuStrip?.Items.Add("Open MainChart",null,(_,_)=>{if(grid.CurrentRow?.Tag is V2Item item)OpenMainChart(item.Item.Detail.Data.Symbol);});
         grid.ContextMenuStrip?.Items.Add("View cached candle chart",null,(_,_)=>{if(grid.CurrentRow!=null)OpenCachedChart(k,grid.CurrentRow);});
     }
     readonly Dictionary<(string Tab,string Symbol,DateTime Date,bool Historical),CachedCandleChartForm> openCandleCharts=new();

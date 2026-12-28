@@ -478,6 +478,7 @@ internal sealed partial class ScannerManager : IDisposable
     {
         if(terminated)return;
         try{
+            if(HandleWorkspaceEvent(name,a))return;
             switch(name) {
                 case "portOpen":
                     PortReachable=true;ConnectionState="PORT OPEN";Status="TCP port reachable — establishing IBKR API";log.Write("INFO",Status);break;
@@ -547,8 +548,8 @@ internal sealed partial class ScannerManager : IDisposable
                 case "error":
                     var msg=string.Join(" | ",a.Select(x=>Convert.ToString(x,CultureInfo.InvariantCulture)));
                     int errorCode=0;if(a.Length>=4)int.TryParse(Convert.ToString(a[a.Length>=5?2:1]),out errorCode);
-                    if(errorCode==1100){ConnectionState="DEGRADED";Status="IBKR upstream connection lost";log.Write("WARN",Status);}
-                    if(errorCode==1101){ConnectionState="DEGRADED";Status="IBKR restored; reconnect to restore subscriptions";log.Write("WARN",Status);}
+                    if(errorCode==1100){InvalidateWorkspaceQuote();ConnectionState="DEGRADED";Status="IBKR upstream connection lost";log.Write("WARN",Status);}
+                    if(errorCode==1101){InvalidateWorkspaceQuote();ConnectionState="DEGRADED";Status="IBKR restored; reconnect to restore subscriptions";log.Write("WARN",Status);}
                     if(errorCode==1102 && ib.Ready){ConnectionState="CONNECTED";Status="IBKR upstream restored";LastError="";log.Write("INFO",Status);}
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
                     int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
@@ -557,6 +558,7 @@ internal sealed partial class ScannerManager : IDisposable
                         historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);
                         log.Write("WARN","History pacing response: paused new history requests for 15 seconds; no immediate retries.");
                     }
+                    if(failedId==workspaceQuoteId&&failedId>0&&errorCode is (200 or 321 or 354 or 10167 or 10168 or 10186)){InvalidateWorkspaceQuote();workspaceQuoteStatus=msg;}
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
                         if(etfHistory.ContainsKey(failedId))EndEtfHistory(failedId,false);
                         else if(etfLookups.ContainsKey(failedId))EndEtfLookup(failedId,false);

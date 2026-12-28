@@ -64,14 +64,14 @@ internal sealed partial class MainForm : Form
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
         var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery and MainChart (order preview only; no transmission).\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
         var dateMenu=new ToolStripMenuItem("Date",null,(_,_)=>EditBackdate());
-        menu.Items.AddRange([file,connection,settings,dateMenu,logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
+        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
@@ -399,8 +399,8 @@ internal sealed partial class MainForm : Form
         foreach(var k in v2Grids.Keys){v2Rows[k]=[];v2ScanInfo[k]="Date changed — waiting for calculation";PaintV2Rows(k);v2DetailHeadings[k].Text="Ticker details • waiting for selected date";}
         RefreshBothMarketViews();Render();RefreshStatus();RefreshV2Status();
     }
-    void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
-    void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
+    void Connect(){mainChart?.Close();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
+    void Disconnect(){mainChart?.Close();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
         try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}

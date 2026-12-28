@@ -6,6 +6,19 @@ internal static class SelfTest
     {
         var version=typeof(MainForm).Assembly.GetName().Version;
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
+        var longDraft=ChartOrderDraft.Create(true,false,10,150,1,2);
+        Check(longDraft.Valid&&longDraft.Stop==148.5&&longDraft.Target==153&&longDraft.Risk==15&&longDraft.Reward==30,"MainChart long bracket preview");
+        var shortDraft=ChartOrderDraft.Create(false,false,10,150,1,2);
+        Check(shortDraft.Valid&&shortDraft.Stop==151.5&&shortDraft.Target==147,"MainChart short bracket preview");
+        Check(!longDraft.Move("SL",151).Valid,"MainChart invalid stop side blocks OK");
+        Check(longDraft.Move("Entry",151).Entry==151&&longDraft.Entry==150,"drag creates local draft only");
+        Check(ChartOrderDraft.Create(true,true,10,150,1,2).Move("Entry",151).Entry==150,"market preview entry not draggable");
+        var quoteNow=DateTimeOffset.UtcNow;
+        Check(new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow,quoteNow,quoteNow).Fresh(quoteNow),"fresh L1 bid ask");
+        Check(!new WorkspaceQuote(149,150,149.5,1,2,3,quoteNow,quoteNow,quoteNow).Fresh(quoteNow)&&!WorkspaceQuote.Empty.Fresh(quoteNow),"delayed / unknown quote not live");
+        Check(!new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow.AddSeconds(-16),quoteNow,quoteNow).Fresh(quoteNow),"stale side not fresh");
+        Check(ScannerManager.BrokerNumber(double.MaxValue)==null&&ScannerManager.BrokerNumber("0")==0,"SDK unset sentinel distinct from zero");
+        Check(WorkspaceCsv.Cell("=1+1")=="\"'=1+1\""&&WorkspaceCsv.Cell("x,y")=="\"x,y\"","CSV escape and formula guard");
         // Market overview shares raw IBKR bars, never substitutes a different
         // date or uses an unfinished minute or today's provisional daily close.
         Check(MarketEtfMath.Instruments.Length==17&&MarketEtfMath.Instruments.Select(x=>x.Symbol).Distinct().Count()==17,"ETF universe");

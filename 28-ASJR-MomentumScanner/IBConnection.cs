@@ -89,6 +89,11 @@ internal sealed class IBConnection : IDisposable
     }
     public void CancelScan(int id){if(Ready)client!.cancelScannerSubscription(id);}
     public void CancelHistory(int id){if(Ready)client!.cancelHistoricalData(id);}
+    public void CancelQuote(int id){if(Ready)client!.cancelMktData(id);}
+    public void ReadPositions()=>client!.reqPositions();
+    public void StopPositions(){if(Ready)client!.cancelPositions();}
+    public void ReadOrders()=>client!.reqAllOpenOrders();
+    public void ReadExecutions(int id){dynamic filter=Activator.CreateInstance(Type("ExecutionFilter"))!;client!.reqExecutions(id,filter);}
     public void Quote(int id,object contract)=>client!.reqMktData(id,(dynamic)contract,"",false,false,(dynamic)Tags());
     public void History(int id,object contract,Ini c,string duration)=>client!.reqHistoricalData(id,(dynamic)contract,"",duration,c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
     public void SnapshotHistory(int id,object contract,string duration,bool daily)
