@@ -63,7 +63,7 @@ internal sealed partial class ScannerManager
             if(tracked.Length>0&&chartPositionsAt<tracked.Max(p=>p.LastUpdate))continue;
             double qty=active.Where(p=>p.Account==pos.Account&&!p.ClosedAtMarket).Sum(p=>(p.Draft.Buy?1:-1)*RemainingPaper(p));
             if(Math.Abs(qty-pos.Quantity)<.000001)continue;
-            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}"));
+            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}",OrderId:RecoveredPositionActionId,CanCancel:PaperCanCloseRecovered(conId,RecoveredPositionActionId),ClosePosition:true));
         }
         int client=config.Int("Connection","ClientId");
         foreach(var order in chartBrokerOrders.Values.Where(o=>o.ConId==conId&&managed.Contains(o.Account)&&!IsTerminal(o.Status))){
