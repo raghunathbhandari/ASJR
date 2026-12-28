@@ -44,6 +44,7 @@ internal sealed partial class ScannerManager
     readonly Dictionary<(int,int,int),WorkspaceOrder> workspaceOrders=new();
     readonly Dictionary<(string,int),WorkspacePosition> chartBrokerPositions=new();
     readonly Dictionary<(int,int,int),WorkspaceOrder> chartBrokerOrders=new();
+    readonly Dictionary<(int,int,int),(object Contract,object Order)> recoveredOrderObjects=new();
     DateTimeOffset chartPositionsAt,chartOrdersAt;
     bool fullReportsPending,reportIncludesExecutions;
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
@@ -116,7 +117,7 @@ internal sealed partial class ScannerManager
         if(workspaceReportsActive)try{ib.StopPositions();}catch{}
         workspaceReportsActive=true;positionsDone=ordersDone=false;executionsDone=!includeExecutions;reportIncludesExecutions=includeExecutions;
         workspaceReportStart=DateTimeOffset.UtcNow;
-        workspacePositions.Clear();workspaceOrders.Clear();workspaceExecRequest=includeExecutions?Id():0;WorkspaceReportRevision++;
+        workspacePositions.Clear();workspaceOrders.Clear();recoveredOrderObjects.Clear();workspaceExecRequest=includeExecutions?Id():0;WorkspaceReportRevision++;
         try{ib.ReadPositions();ib.ReadOrders();if(includeExecutions)ib.ReadExecutions(workspaceExecRequest);}
         catch(Exception ex){log.Write("WARN","MainChart account reports: "+ex.GetBaseException().Message);}
     }
@@ -187,6 +188,7 @@ internal sealed partial class ScannerManager
                 // Unbound manual orders share order ID 0; permanent ID distinguishes them.
                 if(id==0&&perm<=0)return true;
                 workspaceOrders[orderKey]=observed;
+                recoveredOrderObjects[orderKey]=(contract,order);
                 if(ordersDone||!workspaceReportsActive)chartBrokerOrders[orderKey]=observed;
                 WorkspaceReportRevision++;return true;
             case "openOrderEnd":chartBrokerOrders.Clear();foreach(var o in workspaceOrders)chartBrokerOrders[o.Key]=o.Value;chartOrdersAt=DateTimeOffset.UtcNow;ordersDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
