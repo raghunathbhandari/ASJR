@@ -28,6 +28,11 @@ internal static class SelfTest
         var liveMinute=WorkspaceLiveMinute.First(120,100,10,1).Add(121,102,5,-1).Add(122,99,7,0);
         Check(liveMinute.Open==100&&liveMinute.High==102&&liveMinute.Low==99&&liveMinute.Close==99&&liveMinute.Volume==22&&liveMinute.Buy-liveMinute.Sell==5&&liveMinute.Unknown==7,"live trade OHLC/size and unknown delta");
         Check(WorkspaceLiveMinute.Side(WorkspaceQuote.Empty,quoteNow,100)==0,"no quote no inferred aggressor");
+        Check(PortfolioAccount.Money(0,"USD",true)=="0.00 USD"&&PortfolioAccount.Money(null,"USD")=="—"&&PortfolioAccount.Money(-1.25,"GBP",true)=="-1.25 GBP","account card zero differs from unavailable; broker currency preserved");
+        var externalOrder=new WorkspaceOrder("DU123",7,0,9876,101,"TEST","SELL","STP LMT",1,149.5,150,"Submitted");
+        var brokerLines=ScannerManager.BrokerOrderLines(externalOrder);
+        Check(brokerLines.Length==2&&brokerLines.Any(x=>x.Price==150)&&brokerLines.Any(x=>x.Price==149.5)&&brokerLines.All(x=>!x.CanCancel&&!x.Movable&&x.Caption!.Contains("9876")),"external stop-limit lines use actual prices and permanent order ID, not editable");
+        Check(ScannerManager.BrokerOrderLines(externalOrder with{Status="Filled"}).Length==0&&ScannerManager.BrokerOrderLines(externalOrder with{Type="MKT"}).Length==0,"terminal or price-less orders do not invent price lines");
         Check(ScannerManager.BrokerNumber(double.MaxValue)==null&&ScannerManager.BrokerNumber("0")==0,"SDK unset sentinel distinct from zero");
         Check(WorkspaceCsv.Cell("=1+1")=="\"'=1+1\""&&WorkspaceCsv.Cell("x,y")=="\"x,y\"","CSV escape and formula guard");
         // Market overview shares raw IBKR bars, never substitutes a different

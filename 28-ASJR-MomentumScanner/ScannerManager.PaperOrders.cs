@@ -18,7 +18,7 @@ internal sealed partial class ScannerManager
         public int EditLeg=-1,CancelLeg=-1;
         public double?[] AvgFill=new double?[3];
         public double EditPrice;
-        public DateTimeOffset Sent=DateTimeOffset.UtcNow;
+        public DateTimeOffset Sent=DateTimeOffset.UtcNow,LastUpdate=DateTimeOffset.UtcNow;
     }
     readonly Dictionary<int,PaperBracket> papers=new();
     internal static T? FindBracket<T>(IReadOnlyDictionary<int,T> ids,int id) where T:class=>ids.TryGetValue(id,out var p)?p:ids.TryGetValue(id-1,out p)?p:ids.TryGetValue(id-2,out p)?p:null;
@@ -39,27 +39,53 @@ internal sealed partial class ScannerManager
         if(PaperCloseBusy)return "A confirmed market close is being reconciled; wait for its result.";
         if(ActivePapers(conId,account).Any(p=>p.Failed||!p.Confirmed||p.EditLeg>=0||p.CancelPending))return "An order for this ticker is unresolved; inspect broker before adding another.";
         if(ActivePapers(conId,account).Any(p=>p.Draft.Buy!=buy))return "Opposite bracket on same ticker would net against another trade; close it first.";
-        if(!papers.Values.Any(p=>p.Contract.ConId==conId&&p.Account==account)&&workspacePositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy)return "Reported position is opposite to proposed entry; refresh Reports and reconcile first.";
+        if(chartPositionsAt==default||chartOrdersAt==default||DateTimeOffset.UtcNow-chartPositionsAt>TimeSpan.FromSeconds(45)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(45))return "Wait for a fresh IBKR position and working-order snapshot.";
+        if(chartBrokerPositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy)return "Reported position is opposite to proposed entry; refresh Reports and reconcile first.";
         return null;
     }
     static bool IsTerminal(string s)=>s is "Filled" or "Cancelled" or "ApiCancelled";
     public ChartTradeLine[] PaperDisplay(int conId){
+        if(HistoricalMode||!ApiConnected)return [];
         var active=ActivePapers(conId,PaperAccount).ToArray();
-        if(active.Length==0){
-            // A retained pre-exit account snapshot must not resurrect a tracked closed line.
-            if(papers.Values.Any(p=>p.Contract.ConId==conId&&p.Account==PaperAccount))return [];
-            if(PaperAccount is { } account&&workspacePositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&position.Average>0)
-                return [new("Entry",position.Average,position.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:"Position avg (snapshot)")];
-            return [];
-        }
-        return active.SelectMany(p=>{
+        var lines=active.SelectMany(p=>{
             bool openPosition=!p.ClosedAtMarket&&RemainingPaper(p)>0;
             return p.Draft.Lines(false).Where(x=>!IsTerminal(p.States[LineLeg(x.Name)])||(x.Name=="Entry"&&openPosition))
                 .Select(x=>{
                     int leg=LineLeg(x.Name),id=p.First+leg;bool filledEntry=leg==0&&p.Filled[0]>0;
                     return x with{Price=filledEntry?p.AvgFill[0]??double.NaN:x.Price,Caption=(leg==0?(p.Draft.Buy?"BUY":"SELL")+(filledEntry?" filled":" entry"):x.Name)+" #"+p.First,Confirmed=p.Confirmed,Movable=PaperCanMoveLeg(conId,leg,id),CanCancel=PaperCanCancelLeg(conId,leg,id)||(leg==0&&PaperCanClosePosition(conId,id)),OrderId=id,ClosePosition=leg==0&&filledEntry};
                 }).Where(x=>double.IsFinite(x.Price));
-        }).ToArray();
+        }).ToList();
+        // The connected broker is the source of recovered orders and net positions.
+        // No local journal or saved order rows are consulted for recovery.
+        var managed=ManagedAccountIds().ToHashSet(StringComparer.Ordinal);
+        foreach(var pos in chartBrokerPositions.Values.Where(p=>p.ConId==conId&&managed.Contains(p.Account)&&p.Quantity!=0&&p.Average>0)){
+            var tracked=papers.Values.Where(p=>p.Contract.ConId==conId&&p.Account==pos.Account).ToArray();
+            if(tracked.Length>0&&chartPositionsAt<tracked.Max(p=>p.LastUpdate))continue;
+            double qty=active.Where(p=>p.Account==pos.Account&&!p.ClosedAtMarket).Sum(p=>(p.Draft.Buy?1:-1)*RemainingPaper(p));
+            if(Math.Abs(qty-pos.Quantity)<.000001)continue;
+            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}"));
+        }
+        int client=config.Int("Connection","ClientId");
+        foreach(var order in chartBrokerOrders.Values.Where(o=>o.ConId==conId&&managed.Contains(o.Account)&&!IsTerminal(o.Status))){
+            var owned=FindPaper(order.Id);
+            if(order.ClientId==client&&owned!=null&&owned.Account==order.Account&&owned.Contract.ConId==conId)continue;
+            if(order.ClientId==client&&closeOrders.TryGetValue(order.Id,out var close)&&close.Bracket.Contract.ConId==conId&&close.Bracket.Account==order.Account)continue;
+            lines.AddRange(BrokerOrderLines(order));
+        }
+        return lines.ToArray();
+    }
+    internal static ChartTradeLine[] BrokerOrderLines(WorkspaceOrder o){
+        if(IsTerminal(o.Status))return [];
+        var result=new List<ChartTradeLine>();
+        string type=o.Type.Trim().ToUpperInvariant();
+        var color=o.Action=="BUY"?Color.MediumSeaGreen:Color.IndianRed;
+        string label=$"IBKR {o.Action} {type} #{(o.Id>0?o.Id:o.PermId)} · C{o.ClientId} · {o.Account}";
+        void Add(double? price,string suffix){
+            if(price is >0&&double.IsFinite(price.Value))result.Add(new("Entry",price.Value,color,false,true,Caption:label+suffix));
+        }
+        if(type is "LMT" or "STP LMT" or "LIT" or "LOC")Add(o.Limit,type=="STP LMT"?" limit":"");
+        if(type is "STP" or "STP LMT" or "MIT" or "LIT")Add(o.Stop,type=="STP LMT"?" trigger":"");
+        return result.ToArray();
     }
     static int LineLeg(string name)=>name switch{"Entry"=>0,"TP"=>1,"SL"=>2,_=>-1};
     public bool PaperDraftValid(ChartOrderDraft d,bool editing)=>editing?d.Quantity>0&&double.IsFinite(d.Entry)&&double.IsFinite(d.Stop)&&double.IsFinite(d.Target)&&d.Entry>0&&d.Stop>0&&d.Target>0&&(d.Buy?d.Stop<d.Target:d.Stop>d.Target):d.Valid;
@@ -154,9 +180,10 @@ internal sealed partial class ScannerManager
             p.States[leg]=Convert.ToString(a[1])??"";p.Filled[leg]=Math.Max(p.Filled[leg],BrokerNumber(a[2])??0);
             if(a.Length>4&&BrokerNumber(a[4]) is double avg&&avg>0)p.AvgFill[leg]=avg;
         }else return;
-        if(priorState!=p.States[leg]||priorFilled!=p.Filled[leg]||priorAvg!=p.AvgFill[leg])
+        if(priorState!=p.States[leg]||priorFilled!=p.Filled[leg]||priorAvg!=p.AvgFill[leg]){
+            p.LastUpdate=DateTimeOffset.UtcNow;
             Audit(p,leg,"IBKR "+p.States[leg],p.AvgFill[leg].HasValue?"Status average fill; exact execution time/price comes from execDetails.":null,
-                executed:p.AvgFill[leg],qty:p.Filled[leg]>0?p.Filled[leg]:null);
+                executed:p.AvgFill[leg],qty:p.Filled[leg]>0?p.Filled[leg]:null);}
         if(p.Failed)return;
         if(p.CancelPending&&p.CancelLeg==leg&&IsTerminal(p.States[leg])){
             p.CancelPending=false;p.CancelLeg=-1;Audit(p,leg,p.States[leg]=="Filled"?"CANCEL RACED FILL":"CANCEL CONFIRMED","Verify attached orders at broker.");

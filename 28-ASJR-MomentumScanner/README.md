@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.26 — IBKR Portfolio account card and broker chart recovery
+
+- Portfolio adds an ASJR-styled read-only account card per managed IBKR account: account ID, connection mode, net liquidation (balance), account daily and unrealised/open P&L, currency and last broker callback times in UK time. Uses reqAccountSummary (NetLiquidation) and reqPnL, with subscriptions restricted to the Portfolio view; cancel on exit/refresh. Missing values show — rather than zero. No cash balance or P&L inferred from positions.
+- MainChart requests IBKR positions and all working orders on ticker load and every 15 seconds while connected, with no overlapping unnumbered snapshots and no execution-history query for chart refreshes. Recovered positions and price-bearing open orders display on MainChart regardless of creation client or restart; filter by contract ID and managed account, distinguish unbound manual orders by permanent ID. Stop-limit orders show trigger and limit; market orders and other orders without a supported fixed price remain in Working Orders. Last completed snapshot retained during refresh; no historical orders overlaid in backdate.
+- Current positions/working orders are sourced only from broker callbacks, held in memory. No order database, no local journal lookup for chart recovery. Existing execution history and activity audit logs remain separate, not a dependency of current working order display. Current-session paper bracket management remains paper-only. Recovered/external orders are display-only: reqAllOpenOrders does not bind them; no auto-binding, cross-client modification, or unsafe attribution of net positions to a bracket. Same-client recovery of interactive management requires separate verified adoption work.
+- Added deterministic coverage for broker currency/zero vs missing, exact stop-limit prices/ID, terminal and market orders without a fixed-price line. No order sent during testing; validate callbacks on paper Gateway.
+
+
 ## Release 2.0.25 — Portfolio and independent paper brackets
 
 - MainChart and Scanner menus include Portfolio: a read-only IBKR positions view, with manual refresh, account, symbol, currency, signed quantity and broker average cost; L1 mark and estimated unrealised P&L only where a matching fresh chart quote exists. Other marks stay blank. Reuses the same account snapshot/report window, with Reports switching back to full report tabs. No trade submission or modification from Portfolio.

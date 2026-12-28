@@ -481,7 +481,7 @@ internal sealed partial class ScannerManager : IDisposable
         if(terminated)return;
         try{
             PaperEvent(name,a);
-            if(HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
+            if(HandlePortfolioEvent(name,a)||HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
             switch(name) {
                 case "portOpen":
                     PortReachable=true;ConnectionState="PORT OPEN";Status="TCP port reachable — establishing IBKR API";log.Write("INFO",Status);break;
@@ -558,6 +558,7 @@ internal sealed partial class ScannerManager : IDisposable
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
                     int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
                     PaperError(failedId,errorCode,msg);
+                    PortfolioRequestError(failedId);
                     if(expectedCancel.Contains(failedId) && (errorCode is 162 or 365 or 366 or 300)){expectedCancel.Remove(failedId);break;}
                     if(errorCode==420||errorCode==162&&msg.Contains("pacing",StringComparison.OrdinalIgnoreCase)){
                         historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);

@@ -15,6 +15,10 @@ internal sealed class AccountReportsForm : Form
     readonly DataGridView summary=Grid("Received UK date","Account","Currency","Execution rows","Rows with realised","Reported realised sum","Known fees","Missing fees");
     readonly TabControl reportTabs=new(){Dock=DockStyle.Fill};
     TabPage[] allTabs=[];
+    readonly FlowLayoutPanel accountCards=new(){Dock=DockStyle.Top,Height=192,AutoScroll=true,WrapContents=false,Padding=new Padding(10,8,10,8),Visible=false};
+    bool portfolioView;
+    string cardSignature="";
+    readonly Dictionary<string,(Label Balance,Label Daily,Label Open,Label Status,Label Times)> cardLabels=new();
     readonly DateTimePicker from=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
     readonly DateTimePicker to=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
@@ -28,15 +32,16 @@ internal sealed class AccountReportsForm : Form
         BuildReports();ScannerTheme.Get("Dark").Apply(this);
         Shown+=(_,_)=>{if(!manager.HistoricalMode)manager.RequestWorkspaceReports();Tick();timer.Start();};
         timer.Tick+=(_,_)=>Tick();
-        FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();if(!stopped)manager.StopWorkspaceReports();};
+        FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();manager.StopPortfolioAccounts();if(!stopped)manager.StopWorkspaceReports();};
     }
     void Tick()
     {
         if(stopped||!contextCurrent()||manager.HistoricalMode){
-            if(!stopped){stopped=true;manager.StopWorkspaceReports();positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();}
+            if(!stopped){stopped=true;manager.StopPortfolioAccounts();accountCards.Controls.Clear();manager.StopWorkspaceReports();positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();}
             reportStatus.Text="Connection / date changed — reopen Reports in live mode.";return;
         }
         reportStatus.Text=manager.WorkspaceReportStatus;
+        if(portfolioView){manager.EnsurePortfolioAccounts();RenderAccountCards();}
         if(manager.WorkspaceReportRevision!=reportRevision){reportRevision=manager.WorkspaceReportRevision;RenderReports();}
         UpdatePositionMarks(manager.ChartQuote);
     }
@@ -57,17 +62,19 @@ internal sealed class AccountReportsForm : Form
     }
     void BuildReports(){
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false};
-        toolbar.Controls.AddRange([Button("Refresh",()=>{if(!stopped&&contextCurrent()&&!manager.HistoricalMode)manager.RequestWorkspaceReports();}),
+        toolbar.Controls.AddRange([Button("Refresh",()=>{if(!stopped&&contextCurrent()&&!manager.HistoricalMode){manager.RequestWorkspaceReports();if(portfolioView){manager.StopPortfolioAccounts();manager.EnsurePortfolioAccounts();}}}),
             new Label{Text="Received UK from",AutoSize=true,Padding=new Padding(2,5,0,0)},from,new Label{Text="to",AutoSize=true,Padding=new Padding(2,5,0,0)},to,Button("Export CSV",Export),reportStatus]);
         foreach(var (name,grid) in new[]{("Positions",positions),("Working Orders",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
             var tab=new TabPage(name);tab.Controls.Add(grid);reportTabs.TabPages.Add(tab);
         }
         allTabs=reportTabs.TabPages.Cast<TabPage>().ToArray();
-        Controls.Add(reportTabs);Controls.Add(toolbar);
+        Controls.Add(reportTabs);Controls.Add(accountCards);Controls.Add(toolbar);
         from.ValueChanged+=(_,_)=>RenderReports();to.ValueChanged+=(_,_)=>RenderReports();
     }
     public void SetPortfolioView(bool portfolio){
         if(allTabs.Length==0)return;
+        portfolioView=portfolio;accountCards.Visible=portfolio;
+        if(portfolio){manager.EnsurePortfolioAccounts();RenderAccountCards();}else{manager.StopPortfolioAccounts();cardSignature="";}
         reportTabs.SuspendLayout();
         try{
             reportTabs.TabPages.Clear();
@@ -78,6 +85,45 @@ internal sealed class AccountReportsForm : Form
             foreach(var label in Controls.OfType<FlowLayoutPanel>().SelectMany(x=>x.Controls.OfType<Label>()).Where(x=>x!=reportStatus))label.Visible=!portfolio;
             reportTabs.SelectedIndex=0;
         }finally{reportTabs.ResumeLayout();}
+    }
+    void RenderAccountCards(){
+        var accounts=manager.PortfolioAccounts;
+        string signature=manager.WorkspaceEnvironment+"|"+string.Join("|",accounts.Select(a=>a.Account));
+        var theme=ScannerTheme.Get("Dark");
+        if(signature!=cardSignature){
+            cardSignature=signature;accountCards.SuspendLayout();
+            try{
+                foreach(Control child in accountCards.Controls.Cast<Control>().ToArray())child.Dispose();
+                accountCards.Controls.Clear();cardLabels.Clear();
+                if(accounts.Length==0)accountCards.Controls.Add(new Label{AutoSize=true,Text="Waiting for IBKR account identification…",ForeColor=theme.Text});
+                foreach(var account in accounts){
+                    var border=new Panel{Width=330,Height=166,Margin=new Padding(0,0,12,0),Padding=new Padding(13),BorderStyle=BorderStyle.FixedSingle,BackColor=theme.Surface};
+                    var title=new Label{Text="IBKR  •  "+(manager.PaperAccount==account.Account?"Paper trading":manager.WorkspaceEnvironment)+"  |  "+account.Account,Font=new Font(Font,FontStyle.Bold),Dock=DockStyle.Top,Height=26,ForeColor=theme.Accent};
+                    var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=theme.Surface};
+                    table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                    for(int i=0;i<4;i++)table.RowStyles.Add(new RowStyle(SizeType.Percent,25));
+                    Label Row(int i,string label){
+                        table.Controls.Add(new Label{Text=label,Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,ForeColor=theme.Text},0,i);
+                        var val=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleRight,ForeColor=theme.Text,Font=new Font(Font,FontStyle.Bold)};
+                        table.Controls.Add(val,1,i);return val;
+                    }
+                    var balance=Row(0,"Balance (net liq.)");var daily=Row(1,"Daily P&L");var open=Row(2,"Open P&L");var status=Row(3,"Status");
+                    var times=new Label{Dock=DockStyle.Bottom,Height=20,ForeColor=theme.Accent,Font=new Font(Font.FontFamily,8)};
+                    border.Controls.Add(table);border.Controls.Add(times);border.Controls.Add(title);accountCards.Controls.Add(border);
+                    cardLabels[account.Account]=(balance,daily,open,status,times);
+                }
+            }finally{accountCards.ResumeLayout();}
+        }
+        Color PnlColor(double? v)=>v is >0?theme.Positive:v is <0?theme.Negative:theme.Text;
+        string At(DateTimeOffset? at)=>at.HasValue?CachedChartMath.UKTime(at.Value).ToString("HH:mm:ss"):"—";
+        foreach(var account in accounts){
+            if(!cardLabels.TryGetValue(account.Account,out var labels))continue;
+            labels.Balance.Text=PortfolioAccount.Money(account.Balance,account.Currency);
+            labels.Daily.Text=PortfolioAccount.Money(account.Daily,account.Currency,true);labels.Daily.ForeColor=PnlColor(account.Daily);
+            labels.Open.Text=PortfolioAccount.Money(account.Open,account.Currency,true);labels.Open.ForeColor=PnlColor(account.Open);
+            labels.Status.Text=manager.ApiConnected?"Connected · read-only":"Disconnected";labels.Status.ForeColor=manager.ApiConnected?theme.Positive:theme.Warning;
+            labels.Times.Text="Balance "+At(account.BalanceAt)+"  |  P&L "+At(account.PnlAt)+" UK";
+        }
     }
     void RenderReports(){
         if(stopped||!contextCurrent()||manager.HistoricalMode)return;

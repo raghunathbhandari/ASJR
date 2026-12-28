@@ -93,6 +93,10 @@ internal sealed class IBConnection : IDisposable
     public void TradeTicks(int id,object contract)=>client!.reqTickByTickData(id,(dynamic)contract,"Last",0,false);
     public void CancelTradeTicks(int id){if(Ready)client!.cancelTickByTickData(id);}
     public void CancelQuote(int id){if(Ready)client!.cancelMktData(id);}
+    public void ReadAccountSummary(int id)=>client!.reqAccountSummary(id,"All","NetLiquidation");
+    public void StopAccountSummary(int id){if(Ready)client!.cancelAccountSummary(id);}
+    public void ReadAccountPnl(int id,string account)=>client!.reqPnL(id,account,"");
+    public void StopAccountPnl(int id){if(Ready)client!.cancelPnL(id);}
     public void ReadPositions()=>client!.reqPositions();
     public void StopPositions(){if(Ready)client!.cancelPositions();}
     public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft)

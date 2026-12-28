@@ -226,7 +226,7 @@ internal sealed class MainChartForm : Form
         if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
             ReloadSymbols(selected?.Symbol);return;
         }
-        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();return;}
+        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();manager.RefreshChartBrokerOrders(true);return;}
         pendingTicker=symbol;manager.CancelWorkspaceLookup();
         var known=manager.WorkspaceContracts().SingleOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
         if(known!=null){pendingTicker=null;ChangeTicker(known);return;}
@@ -258,6 +258,7 @@ internal sealed class MainChartForm : Form
         lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
         chartHasCandles=data.Minute.Length>0;
         manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
+        manager.RefreshChartBrokerOrders(true);
     }
     void BuildNativeCharts(WorkspaceContract next,CachedChartSnapshot data)
     {
@@ -293,8 +294,9 @@ internal sealed class MainChartForm : Form
         if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
         if(chartHasCandles&&(webChart?.Rendered==true||charts.Length==3)&&!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
         if(webChart?.Rendered==true&&subscribed&&!historical&&selected!=null)manager.EnsureWorkspaceTrades(selected);
+        if(selected!=null&&!historical)manager.RefreshChartBrokerOrders();
         var q=manager.ChartQuote;
-        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus);
+        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus)+manager.ChartBrokerOrderStatus;
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
         brokerNotice.Text=manager.PaperOrderMessage;RefreshActivity();
         if(draft==null&&selected!=null&&(webChart?.Rendered==true||charts.Length==3)){

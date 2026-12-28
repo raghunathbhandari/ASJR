@@ -80,7 +80,7 @@ internal sealed partial class ScannerManager
             if(c.Stage==2){
                 if(!CloseSnapshotReady(c))return;
                 if(!CheckCloseSnapshot(c,true,out int qty))return;
-                if(qty==0){c.Done=true;p.ClosedAtMarket=true;paperMessage="Position already flat; no market exit sent.";AuditClose(c,"ALREADY FLAT");return;}
+                if(qty==0){c.Done=true;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage="Position already flat; no market exit sent.";AuditClose(c,"ALREADY FLAT");return;}
                 if(!MarketMath.IsRth(now)||WorkspaceQuoteConId!=p.Contract.ConId||!ChartQuote.Fresh(now)){CloseFail(c,"Market session or matching fresh quote unavailable after cancelling exits.");return;}
                 if(requestId>int.MaxValue-8||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8){CloseFail(c,"Order ID unavailable.");return;}
                 int id=Math.Max(nextBrokerOrderId,requestId+1);
@@ -110,7 +110,7 @@ internal sealed partial class ScannerManager
             if(c.State!=state){c.State=state;AuditClose(c,"IBKR "+state,executed:avg>0?avg:null,qty:filled);}
             if(c.Failed||c.Done)return true;
             if((state is "Submitted" or "PreSubmitted" or "Filled")&&!c.Acknowledged){c.Acknowledged=true;try{System.Media.SystemSounds.Beep.Play();}catch{}}
-            if(state=="Filled"&&filled==c.Quantity){c.Done=true;p.ClosedAtMarket=true;paperMessage=$"IBKR paper market exit filled #{id} | {filled} @ {avg:0.00}";}
+            if(state=="Filled"&&filled==c.Quantity){c.Done=true;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage=$"IBKR paper market exit filled #{id} | {filled} @ {avg:0.00}";}
             else if(state is "Cancelled" or "ApiCancelled" or "Inactive" or "Filled")CloseFail(c,"Market exit cancelled, inactive or fill quantity mismatch.");
         }
         return true;

@@ -41,7 +41,18 @@ internal sealed partial class ScannerManager
     public string WorkspaceAccounts{get;private set;}="";
     public string WorkspaceEnvironment=>config.Int("Connection","Port") switch{4001=>"LIVE port",4002=>"PAPER port",_=>"Custom port"};
     readonly Dictionary<(string,int),WorkspacePosition> workspacePositions=new();
-    readonly Dictionary<(int,int),WorkspaceOrder> workspaceOrders=new();
+    readonly Dictionary<(int,int,int),WorkspaceOrder> workspaceOrders=new();
+    readonly Dictionary<(string,int),WorkspacePosition> chartBrokerPositions=new();
+    readonly Dictionary<(int,int,int),WorkspaceOrder> chartBrokerOrders=new();
+    DateTimeOffset chartPositionsAt,chartOrdersAt;
+    bool fullReportsPending,reportIncludesExecutions;
+    static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
+    public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
+    public void RefreshChartBrokerOrders(bool force=false){
+        if(!ApiConnected||HistoricalMode||PaperCloseBusy)return;
+        if(!force&&DateTimeOffset.UtcNow-workspaceReportStart<TimeSpan.FromSeconds(15))return;
+        RequestWorkspaceReports(false,false,false);
+    }
     readonly Dictionary<string,WorkspaceExecution> workspaceExecutions=new(StringComparer.Ordinal);
     readonly Dictionary<string,(double? Fee,double? Realized,string? Currency)> pendingCommissions=new();
     bool workspaceReportsActive,workspaceJournalLoaded,workspaceReportsVisible;
@@ -91,30 +102,34 @@ internal sealed partial class ScannerManager
         catch(Exception ex){log.Write("WARN","MainChart execution history write failed: "+ex.Message);}
     }
     public void RequestWorkspaceReports()=>RequestWorkspaceReports(true,false);
-    void RequestWorkspaceReports(bool show,bool closeCheck)
+    void RequestWorkspaceReports(bool show,bool closeCheck,bool includeExecutions=true)
     {
         if(!ApiConnected||HistoricalMode)return;
         // Never issue overlapping unnumbered open-order/position snapshots.
         workspaceReportsVisible|=show;
         if(PaperCloseBusy&&!closeCheck)return;
-        if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
-        LoadWorkspaceJournal();
+        if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone)){
+            if(show&&includeExecutions&&!reportIncludesExecutions)fullReportsPending=true;
+            return;
+        }
+        if(includeExecutions)LoadWorkspaceJournal();
         if(workspaceReportsActive)try{ib.StopPositions();}catch{}
-        workspaceReportsActive=true;positionsDone=ordersDone=executionsDone=false;
+        workspaceReportsActive=true;positionsDone=ordersDone=false;executionsDone=!includeExecutions;reportIncludesExecutions=includeExecutions;
         workspaceReportStart=DateTimeOffset.UtcNow;
-        workspacePositions.Clear();workspaceOrders.Clear();workspaceExecRequest=Id();WorkspaceReportRevision++;
-        try{ib.ReadPositions();ib.ReadOrders();ib.ReadExecutions(workspaceExecRequest);}
+        workspacePositions.Clear();workspaceOrders.Clear();workspaceExecRequest=includeExecutions?Id():0;WorkspaceReportRevision++;
+        try{ib.ReadPositions();ib.ReadOrders();if(includeExecutions)ib.ReadExecutions(workspaceExecRequest);}
         catch(Exception ex){log.Write("WARN","MainChart account reports: "+ex.GetBaseException().Message);}
     }
     public void StopWorkspaceReports()
     {
-        workspaceReportsVisible=false;
+        workspaceReportsVisible=false;fullReportsPending=false;
         FinishWorkspaceReport();
     }
     void FinishWorkspaceReport(){
         if(!workspaceReportsActive||!positionsDone||!ordersDone||!executionsDone)return;
         workspaceReportCompleted=DateTimeOffset.UtcNow;
         if(!workspaceReportsVisible){try{ib.StopPositions();}catch{}workspaceReportsActive=false;}
+        else if(fullReportsPending&&!PaperCloseBusy){fullReportsPending=false;RequestWorkspaceReports(true,false);}
     }
     static object? Property(object? obj,string name)=>obj?.GetType().GetProperty(name)?.GetValue(obj);
     static string Str(object? obj,string name)=>Convert.ToString(Property(obj,name),CultureInfo.InvariantCulture)??"";
@@ -157,19 +172,31 @@ internal sealed partial class ScannerManager
             case "position":
                 if(a.Length<4)return true;
                 var account=Convert.ToString(a[0])??"";var c=a[1];int cid=Int(c,"ConId");
-                if(cid>0&&BrokerNumber(a[2]) is { } qty)workspacePositions[(account,cid)]=new(account,cid,Str(c,"Symbol"),Str(c,"Currency"),qty,BrokerNumber(a[3])??0);
+                if(cid>0&&BrokerNumber(a[2]) is { } qty){
+                    var p=new WorkspacePosition(account,cid,Str(c,"Symbol"),Str(c,"Currency"),qty,BrokerNumber(a[3])??0);
+                    workspacePositions[(account,cid)]=p;
+                    if(positionsDone){chartBrokerPositions[(account,cid)]=p;chartPositionsAt=DateTimeOffset.UtcNow;}
+                }
                 WorkspaceReportRevision++;return true;
-            case "positionEnd":positionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
+            case "positionEnd":chartBrokerPositions.Clear();foreach(var p in workspacePositions)chartBrokerPositions[p.Key]=p.Value;chartPositionsAt=DateTimeOffset.UtcNow;positionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
             case "openOrder":
                 if(a.Length<4)return true;
                 var contract=a[1];var order=a[2];int id=Convert.ToInt32(a[0]),client=Int(order,"ClientId");
-                workspaceOrders[(client,id)]=new(Str(order,"Account"),client,id,Int(order,"PermId"),Int(contract,"ConId"),Str(contract,"Symbol"),Str(order,"Action"),Str(order,"OrderType"),Num(order,"TotalQuantity")??0,Num(order,"LmtPrice"),Num(order,"AuxPrice"),Str(a[3],"Status"));
+                int perm=Int(order,"PermId");var orderKey=OrderKey(client,id,perm);
+                var observed=new WorkspaceOrder(Str(order,"Account"),client,id,perm,Int(contract,"ConId"),Str(contract,"Symbol"),Str(order,"Action"),Str(order,"OrderType"),Num(order,"TotalQuantity")??0,Num(order,"LmtPrice"),Num(order,"AuxPrice"),Str(a[3],"Status"));
+                // Unbound manual orders share order ID 0; permanent ID distinguishes them.
+                if(id==0&&perm<=0)return true;
+                workspaceOrders[orderKey]=observed;
+                if(ordersDone||!workspaceReportsActive)chartBrokerOrders[orderKey]=observed;
                 WorkspaceReportRevision++;return true;
-            case "openOrderEnd":ordersDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
+            case "openOrderEnd":chartBrokerOrders.Clear();foreach(var o in workspaceOrders)chartBrokerOrders[o.Key]=o.Value;chartOrdersAt=DateTimeOffset.UtcNow;ordersDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
             case "orderStatus":
                 if(a.Length>=9){
                     int oid=Convert.ToInt32(a[0]),clientId=Convert.ToInt32(a[8]);
-                    if(workspaceOrders.TryGetValue((clientId,oid),out var o)){workspaceOrders[(clientId,oid)]=o with{Status=Convert.ToString(a[1])??""};WorkspaceReportRevision++;}
+                    var key=OrderKey(clientId,oid,Convert.ToInt32(a[5]));
+                    string status=Convert.ToString(a[1])??"";
+                    if(workspaceOrders.TryGetValue(key,out var o)){workspaceOrders[key]=o with{Status=status};WorkspaceReportRevision++;}
+                    if(chartBrokerOrders.TryGetValue(key,out var co))chartBrokerOrders[key]=co with{Status=status};
                 }return true;
             case "execDetails":
                 if(a.Length<3)return true;
@@ -181,7 +208,7 @@ internal sealed partial class ScannerManager
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};
                 AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
             case "execDetailsEnd":
-                if(a.Length>0&&Convert.ToInt32(a[0])==workspaceExecRequest){executionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;}return true;
+                if(workspaceExecRequest>0&&a.Length>0&&Convert.ToInt32(a[0])==workspaceExecRequest){executionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;}return true;
             case "commissionReport":
             case "commissionAndFeesReport":
                 if(a.Length==0)return true;
