@@ -122,7 +122,7 @@ function create(host,overlay,options={}){
   }
   schedule();
  }
- function fit(){if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
+ function fit(){if(latest?.scanner_workspace)chart.priceScale("right").applyOptions({autoScale:true});if(!displayBars.length)return;const w=host.clientWidth-chart.priceScale("right").width(),spacing=chartMode==="footprint"?150:chartMode==="balloon"?64:18,pad=1.4;if(w<=0)return;chart.timeScale().applyOptions({rightOffset:pad,barSpacing:spacing});chart.timeScale().setVisibleLogicalRange({from:displayBars.length-1+pad-Math.max(1,w/spacing),to:displayBars.length-1+pad});}
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  let linked=false;
  function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||latest?.timeframe>=1440||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
@@ -136,7 +136,7 @@ function create(host,overlay,options={}){
  const ro=new ResizeObserver(schedule);ro.observe(host);
  function setMode(mode,brick){if(!core.modes.modes.includes(mode))return;chartMode=mode;renkoBrick=brick||2;identity="";setAnalysis(lastSettings.analysis||{});if(latest)update(latest,lastSettings);}
  function setPalette(t,s){if(theme===t&&scheme===s)return;theme=t;scheme=s;palette=core.paletteFor(t,s);refKey="";chart.applyOptions({layout:{background:{color:palette.bg},textColor:palette.text},rightPriceScale:{borderColor:palette.border},timeScale:{borderColor:palette.border}});vw?.applyOptions({color:palette.vwap});for(const band of bands)band.applyOptions({color:palette.vwap});if(latest)update(latest,lastSettings);}
- function clear(){latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;orderPrices=[];for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);for(const band of bands)band.setData([]);bandDataKey='';schedule();}
+ function clear(){if(latest?.scanner_workspace)chart.priceScale("right").applyOptions({autoScale:true});latest=null;displayBars=[];lastOHLC=[];identity="";refKey="";vwapKey="";picked=null;draft=null;orderPrices=[];for(const l of priceLines)series.removePriceLine(l);priceLines=[];if(markLine)series.removePriceLine(markLine);markLine=null;series.setData([]);vw?.setData([]);for(const band of bands)band.setData([]);bandDataKey='';schedule();}
  function setTransportStale(value){
   const next=!!value;if(transportStale===next)return;
   transportStale=next;lastSettings={...lastSettings,stale:next};
@@ -144,7 +144,7 @@ function create(host,overlay,options={}){
   schedule();
  }
  function update(s,settings={}){
-  const previous=latest;latest=s;lastSettings=settings;if((previous?.timeframe>=1440)!==(s.timeframe>=1440)||previous?.data_mode!==s.data_mode)setAnalysis(settings.analysis||{});transportStale=!!settings.stale;draft=settings.draft||null;labelsVisible=settings.labelsVisible!==false;
+  const previous=latest,hadBars=displayBars.length>0;latest=s;lastSettings=settings;if((previous?.timeframe>=1440)!==(s.timeframe>=1440)||previous?.data_mode!==s.data_mode)setAnalysis(settings.analysis||{});transportStale=!!settings.stale;draft=settings.draft||null;labelsVisible=settings.labelsVisible!==false;
   const key=[s.symbol,s.contract,s.day,s.timeframe,chartMode,renkoBrick].join("/"),changed=key!==identity;
   if(previous?.bars!==s.bars||changed||(chartMode==='renko'&&previous!==s)){
    const previousBars=displayBars,previousRange=chart.timeScale().getVisibleLogicalRange();
@@ -170,7 +170,7 @@ function create(host,overlay,options={}){
   }
   // Reference lines are scoped on draw to the visible trading date, not the packet's latest date.
   updateMark(s);
-  if(changed)fit();schedule();
+  if(changed||(s.scanner_workspace&&!hadBars&&displayBars.length))fit();schedule();
  }
  function updateMark(s){const m=core.mark(s);if(m){const color=palette.close,opts={price:m.price,color,lineStyle:1,lineWidth:1,lineVisible:!s.scanner_workspace,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:core.contrast(color,"#ffffff")>=core.contrast(color,"#111315")?"#ffffff":"#111315",title:s.scanner_workspace?m.label:transportStale||!m.fresh?"STALE":""};if(markLine)markLine.applyOptions(opts);else markLine=series.createPriceLine(opts);}else if(markLine){series.removePriceLine(markLine);markLine=null;}}
  function setScannerMark(price){if(!latest?.scanner_workspace)return;latest={...latest,scanner_mark:price};transportStale=!num(price);updateMark(latest);schedule();}

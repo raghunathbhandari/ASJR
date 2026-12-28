@@ -89,6 +89,21 @@ def main():
                 page.mouse.wheel(0, -500)
                 page.wait_for_timeout(250)
                 assert before != plot.screenshot(), "Chart did not respond to scroll/zoom"
+                # Reproduce the operator's ticker change after manually dragging
+                # the price scale (which disables the library's autoscale).
+                b = plot.bounding_box()
+                page.mouse.move(b["x"]+b["width"]-20,b["y"]+b["height"]*.5)
+                page.mouse.down()
+                page.mouse.move(b["x"]+b["width"]-20,b["y"]+b["height"]*.7,steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(200)
+                page.evaluate("""()=>{const m=structuredClone(snapshot);m.token=2;m.symbol='TEST2';m.previous=null;m.current=null;m.levels={};for(const f of Object.values(m.frames)){for(const b of f.bars)for(const k of ['open','high','low','close'])b[k]+=100;for(const v of f.vwap_points)v.vwap+=100;}window.sendFixture(m);}""")
+                page.wait_for_function("panels[2].chart.bars.at(-1).close > 249")
+                page.wait_for_timeout(300)
+                assert page.evaluate("()=>{const p=panels[2],y=p.scale.y(p.chart.bars.at(-1).close);return y>=0&&y<=p.scale.floor;}"), "Main chart retained previous ticker's price scale"
+                im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
+                pixels = Counter(im.getdata())
+                assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "New ticker candles are off-screen"
                 assert page.locator("body").get_attribute("data-error") is None
                 print("PASS: real Chromium compositing shows candles in all three charts; scroll/zoom responds")
             finally:

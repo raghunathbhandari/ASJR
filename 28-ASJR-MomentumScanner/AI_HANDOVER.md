@@ -1,5 +1,10 @@
 # ASJR Momentum Scanner V2 — AI Handover
 
+## Release 2.0.22 — MainChart ticker-change price-scale reset
+- A manually dragged vertical scale disabled autoscale and could retain the old ticker's price range after switching symbols, even while new OHLCV and volume loaded correctly.
+- Reset automatic right-price scaling in the existing chart clear/fit path on ticker/timeframe change, first nonempty data, and explicit Latest. Ordinary live updates preserve the user's manual zoom.
+- Browser regression reproduces the 2.0.21 failure by dragging the main price axis, then switching from a synthetic ~$150 instrument to ~$250. Fixed version passes visible price-coordinate and rendered candle pixel checks. No IBKR, cache, volume/delta or trading logic changes.
+
 ## Release 2.0.21 — Live forming candles and main-chart volume panels
 - One live-only IBKR Last tick-by-tick subscription (0 history ticks), plus existing L1 bid/ask/last. Selected ticker only, 15-second same-contract pacing, cancellation on ticker change/close/disconnect. Actual paired trade price and size are aggregated by minute; received trades at fresh bid/ask are classified, inside-spread or stale/locked quotes unknown. Signed delta is classified buy minus sell, not exchange-provided aggressor side. No ticks or delta backfill.
 - All three charts merge captured live minutes after the last authoritative completed cached minute, including higher timeframes; cached data replaces temporary live OHLCV when history catches up and never double-counts. Delta remains observed only, unknown or absent is N/A. Live capture reset on symbol switch/reconnect; volume for forming bars may be partial. Existing estimated VWAP and profiles use cached candles only.
