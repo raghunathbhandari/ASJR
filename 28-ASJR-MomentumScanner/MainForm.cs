@@ -64,7 +64,7 @@ internal sealed partial class MainForm : Form
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
         var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery and MainChart (order preview only; no transmission).\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery and MainChart (paper bracket orders only).\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
@@ -118,7 +118,7 @@ internal sealed partial class MainForm : Form
             }
             RefreshStatus();RefreshV2Status();
         };
-        Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
+        Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else {log.Write("INFO","AutoConnect disabled; use Connection menu.");scanner=new(config,home,log,scanHistory,false);} OpenMainChart();};
         FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static string? SelectedTicker(DataGridView grid,bool raw)
@@ -402,7 +402,7 @@ internal sealed partial class MainForm : Form
     void Connect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
-        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
+        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner is {ConnectionState:not "DISCONNECTED"} || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }}
     static string Number(double? n,string fmt)=>n?.ToString(fmt,CultureInfo.InvariantCulture)??"N/A";

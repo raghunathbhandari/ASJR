@@ -116,7 +116,7 @@ internal sealed class WebChartWorkspace : UserControl
         var levels=daysAll.ToDictionary(d=>d.Day.ToString("yyyy-MM-dd"),d=>new{scanner_levels=d.Levels.Select(l=>new{name=l.Name,price=l.Price,color=ColorTranslator.ToHtml(l.Color),lineWidth=1,lineStyle=2}),opening_range_minutes=openingMinutes});
         var pair=CachedVolumeProfile.ForCutoff(data);
         object? Prior(CachedVolumeProfile.Profile? p)=>p==null?null:new{bottom=p.Bins[0].Low,step=p.Bins[0].High-p.Bins[0].Low,rows=p.Bins.Select(b=>b.Volume)};
-        object? Current(CachedVolumeProfile.Profile? p)=>p==null?null:new{rows=p.Bins.Select(b=>new{price=b.Mid,volume=b.Volume})};
+        object? Current(CachedVolumeProfile.Profile? p)=>p==null?null:new{bottom=p.Bins[0].Low,step=p.Bins[0].High-p.Bins[0].Low,rows=p.Bins.Select(b=>new{price=b.Mid,volume=b.Volume})};
         string Describe(string name,CachedVolumeProfile.Profile? p)=>p==null?name+" VP unavailable":$"{name} {p.Date:dd MMM}: POC {p.Poc:F2} VAH {p.Vah:F2} VAL {p.Val:F2} ({p.ObservedMinutes}m)";
         return JsonSerializer.Serialize(new{type="snapshot",token,symbol,day=pair.CurrentDate.ToString("yyyy-MM-dd"),frames,levels,previous=Prior(pair.Previous),current=Current(pair.Current),summary=$"Cached OHLCV | {Describe("Yesterday",pair.Previous)} | {Describe("Today",pair.Current)} | Estimated 70% VA / VWAP"});
     }

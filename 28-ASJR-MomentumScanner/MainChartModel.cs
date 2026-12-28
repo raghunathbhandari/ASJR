@@ -1,9 +1,8 @@
 using System.Globalization;
 namespace ASJR.Scanner;
 
-// Preview only: the workspace must never interpret an editable line as a
-// broker order. Price rounding here is for visual US-share preview, not a
-// contract market-rule validation for execution.
+// Editable draft only. Explicit paper confirmation is required before broker submission.
+// Cent rounding is for US shares; IBKR still validates the contract market rule.
 internal sealed record ChartOrderDraft(bool Buy,bool Market,int Quantity,double Entry,double Stop,double Target)
 {
     public static double Round(double price)=>Math.Round(price,2,MidpointRounding.AwayFromZero);

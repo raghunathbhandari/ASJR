@@ -26,7 +26,7 @@ function make(id,tf,main){
  if(main){for(const key of ["vol","delta"])p.indicators[key]=makeIndicator(p,key);applyPanels(p);new ResizeObserver(()=>applyPanels(p)).observe(root);}
 
  p.chart=ASJRChartPanel.create(host,overlay,{vwap:true,showProfile:main,showDeltaStrip:false,overlayReferenceLines:true,onDraw:({scale,bars,picked,visible,spacing,x})=>{
-  p.scale=scale;
+  p.scale=scale;p.lastCandleX=bars.length?x(bars.at(-1).time):null;
   const b=bars.find(x=>x.time===picked)||bars.at(-1);
   if(b)read.textContent=new Date((b.sourceTime??b.time)*1000).toLocaleString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})+" UK | O "+b.open.toFixed(2)+" H "+b.high.toFixed(2)+" L "+b.low.toFixed(2)+" C "+b.close.toFixed(2)+" | Vol "+(Number.isFinite(b.volume)?Math.round(b.volume).toLocaleString("en-GB"):"N/A")+(b.partial?" ~":"")+(main?" | Δ "+(Number.isFinite(b.delta)?Math.round(b.delta).toLocaleString("en-GB"):"N/A"):"");
   if(!p.dragging)drawOrders(p);if(main)drawIndicators(p,visible,spacing,x,scale.axis);
@@ -43,8 +43,8 @@ function paint(p){
  const bars=ASJRLiveChart.merge(data,snapshot.frames["1a"]?.bars,liveRows,p.flags.rth.checked);
  let s={...data,bars,symbol:snapshot.symbol,contract:snapshot.symbol,day:snapshot.day,reference_target_day:snapshot.day,session_levels:snapshot.levels,scanner_workspace:true,scanner_mark:quote?.price??null,status:quote?.price!=null?"RECEIVING":"WAITING / STALE",data_mode:"candles",volume_unit:"shares",bin_cents:1,previous_session_profile:p.flags.profiles.checked?snapshot.previous:null,current_session_profile:p.flags.profiles.checked?snapshot.current:null};
  p.name.textContent=snapshot.symbol+" · "+(p.main?"Main":"Context");
- p.packet=s;p.chart.update(s,{showReferenceLines:p.flags.levels.checked,labelsVisible:p.flags.labels.checked,vwap:p.flags.vwap.checked?data.vwap_points:[],stale:quote?.price==null,analysis:{},draft:draft.length?{}:null});
- p.chart.setDraft(draft.length?{}:null,draft.map(x=>x.price));p.chart.schedule();
+ p.packet=s;p.chart.update(s,{showReferenceLines:p.flags.levels.checked,labelsVisible:p.flags.labels.checked,vwap:p.flags.vwap.checked?data.vwap_points:[],stale:quote?.price==null,analysis:{},draft:p.main&&draft.length?{}:null});
+ p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();
 }
 function makeIndicator(p,key){
  const grip=control("div","","grip"),box=control("div","","hist-panel"),title=control("div",key==="vol"?"Volume":"Volume Delta · observed live only","hist-title"),canvas=control("canvas","","hist-canvas");
@@ -77,9 +77,9 @@ function drawIndicators(p,bars,spacing,x,right){
  }
 }
 function drawOrders(p){
- p.orders.replaceChildren();if(!p.scale)return;
+ p.orders.replaceChildren();if(!p.main||!p.scale||!Number.isFinite(p.lastCandleX)||p.lastCandleX<0||p.lastCandleX>p.scale.axis)return;
  for(const d of draft){const y=p.scale.y(d.price);if(!Number.isFinite(y)||y<0||y>p.scale.floor)continue;
-  const line=control("div","","order-line"+(p.main&&d.movable?" drag":""));line.style.top=y+"px";line.style.width=p.scale.axis+"px";line.style.color=d.color;const label=control("span",d.name+" "+d.price.toFixed(2));line.append(label);p.orders.append(line);
+  const line=control("div","","order-line"+(p.main&&d.movable?" drag":""));line.style.top=y+"px";const start=Math.min(p.scale.axis,Math.max(0,p.lastCandleX));line.style.left=start+"px";line.style.width=(p.scale.axis-start)+"px";line.style.color=d.color;const label=control("span",d.name+" "+d.price.toFixed(2));line.append(label);p.orders.append(line);
   if(p.main&&d.movable)label.onpointerdown=e=>{e.preventDefault();e.stopPropagation();p.dragging=d.name;label.setPointerCapture(e.pointerId);const move=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);if(Number.isFinite(price)&&price>0){line.style.top=(ev.clientY-p.host.getBoundingClientRect().top)+"px";label.textContent=d.name+" "+price.toFixed(2);}};label.onpointermove=move;label.onpointerup=ev=>{const price=p.scale.price(ev.clientY-p.host.getBoundingClientRect().top);p.dragging=null;label.onpointermove=null;label.onpointerup=null;if(Number.isFinite(price)&&price>0)send({type:"draftMove",token:snapshot.token,name:d.name,price});drawOrders(p);};label.onpointercancel=()=>{p.dragging=null;drawOrders(p);};};
  }
 }
@@ -89,7 +89,7 @@ try{
   if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
   else if(m.type==="quote"&&snapshot?.token===m.token){if(quote?.price===m.price)return;quote=m;for(const p of panels)p.chart.setScannerMark(m.price);}
   else if(m.type==="liveMinutes"&&snapshot?.token===m.token){liveRows=m.rows||[];tradeStatus=m.status||"";for(const p of panels)paint(p);}
-  else if(m.type==="draft"&&snapshot?.token===m.token){draft=m.lines;for(const p of panels){p.chart.setDraft(draft.length?{}:null,draft.map(x=>x.price));p.chart.schedule();}}
+  else if(m.type==="draft"&&snapshot?.token===m.token){draft=m.lines;for(const p of panels){p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();}}
  }catch(e){send({type:"error",message:String(e.message)});}});
  send({type:"ready"});
 }catch(e){status.textContent="Chart engine unavailable: "+e.message;send({type:"error",message:String(e.message)});}

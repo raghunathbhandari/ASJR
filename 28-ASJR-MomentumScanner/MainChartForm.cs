@@ -13,6 +13,8 @@ internal sealed class MainChartForm : Form
     readonly Label connection=new(){AutoSize=true,Padding=new Padding(7,7,0,0)};
     readonly Label ladderStatus=new(){Dock=DockStyle.Top,Height=56};
     readonly Label risk=new(){AutoSize=true,MaximumSize=new Size(239,0)};
+    readonly Label brokerNotice=new(){AutoSize=true,MaximumSize=new Size(239,0)};
+    bool editBroker;
     readonly Label notice=new(){AutoSize=true,MaximumSize=new Size(239,0)};
     readonly NumericUpDown quantity=new(){Minimum=1,Maximum=100000,Value=1,Width=120};
     readonly NumericUpDown slPercent=new(){DecimalPlaces=2,Minimum=.01m,Maximum=99m,Value=1,Width=120};
@@ -35,20 +37,21 @@ internal sealed class MainChartForm : Form
     bool updating,closed,started,subscribed,contextLost;
     int lookupRevision=-1,historyRevision=-1;
     bool chartHasCandles;
-    string? pendingTicker;
+    string? pendingTicker,waitingForConnection;
     DateTimeOffset nextCache=DateTimeOffset.MinValue;
     DateTimeOffset? lastMinute;int lastCount=-1,lastDailyCount=-1;
     double lastClose,lastVolume;
-    string domSignature="";
-    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports)
+    string domSignature="",paperLineSignature="";
+    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports,Action openScanner)
     {
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;
         historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
         Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Maximized;MinimumSize=new Size(1150,710);
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.CenterParent;
         LoadPreferences();
+        initialSymbol??=ReadLastTicker();
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};
-        var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
+        var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Scanner",null,(_,_)=>openScanner()));reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
         toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,
             Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
             Button("Trade",()=>trading.Visible=!trading.Visible),
@@ -56,8 +59,8 @@ internal sealed class MainChartForm : Form
         Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(toolbar);
         BuildTrading();BuildLadder();
         ScannerTheme.Get("Dark").Apply(this);CompactDom();buyButton.ForeColor=Color.MediumSeaGreen;sellButton.ForeColor=Color.LightCoral;
-        okButton.Enabled=false;okButton.Text="OK (preview)";
-        notice.Text="Select direction and order type. Preview only — broker transmission disabled in this build.";
+        okButton.Enabled=false;okButton.Text="OK (paper)";
+        notice.Text="Select direction and order type. Paper Gateway 4002 only; live orders blocked.";
         ReloadSymbols(initialSymbol);
         chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load."});
         tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started)LoadTypedTicker();};
@@ -83,6 +86,13 @@ internal sealed class MainChartForm : Form
         Heading("Default percentages");Field("SL %",slPercent);Field("TP %",tpPercent);Heading("Visual order");
         Field("Entry",entry);Field("SL",stop);Field("TP",target);panel.Controls.Add(risk);
         Heading("Confirmation");Pair(okButton,cancelButton);panel.Controls.Add(notice);
+        var modify=Button("Modify working order",()=>{if(selected!=null&&manager.PaperEditable(selected.ConId) is { } b){editBroker=true;draft=b;quantity.Value=b.Quantity;DisplayDraft();notice.Text="Drag one working price, then OK to confirm modification.";}else notice.Text="No acknowledged editable bracket for this ticker.";});
+        panel.Controls.Add(modify);
+        panel.Controls.Add(Button("Cancel unfilled entry",()=>{
+            if(!contextCurrent()||selected is not { } c||manager.PaperAccount is not { } a||!manager.PaperCanCancelEntry(c.ConId)){notice.Text="No confirmed unfilled paper entry. For filled positions use broker tools.";return;}
+            if(MessageBox.Show(this,$"Cancel the unfilled paper entry for {c.Symbol} ({a})? A fill can race cancellation; verify attached exits in Gateway.","Cancel paper entry",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                notice.Text=manager.CancelPaperEntry(c,a);
+        }));panel.Controls.Add(brokerNotice);
         buyButton.Click+=(_,_)=>SetDirection(true);sellButton.Click+=(_,_)=>SetDirection(false);
         limitButton.Click+=(_,_)=>CreateDraft(false);marketButton.Click+=(_,_)=>CreateDraft(true);
         quantity.ValueChanged+=(_,_)=>{if(draft!=null){draft=draft with{Quantity=(int)quantity.Value};DisplayDraft();}};
@@ -90,25 +100,36 @@ internal sealed class MainChartForm : Form
         entry.Validated+=(_,_)=>ReadDraftInputs();stop.Validated+=(_,_)=>ReadDraftInputs();target.Validated+=(_,_)=>ReadDraftInputs();
         foreach(var box in new[]{entry,stop,target})box.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){ReadDraftInputs();e.SuppressKeyPress=true;}};
         cancelButton.Click+=(_,_)=>ClearDraft();
-        okButton.Click+=(_,_)=>{
-            ReadDraftInputs();
-            if(draft?.Valid==true)notice.Text="Preview verified locally. No order has been submitted to IBKR. Broker execution is not enabled in this build.";
-        };
+        okButton.Click+=(_,_)=>ConfirmPaper();
+    }
+    void ConfirmPaper()
+    {
+        if(!ReadDraftInputs()||selected==null||!contextCurrent()||historical)return;
+        var d=draft!;var contract=selected;bool modifying=editBroker;
+        if(manager.PaperAccount is not { } account){notice.Text="Paper Gateway 4002 and one verified DU account required. Live submission blocked.";return;}
+        if(!modifying&&manager.ValidatePaper(contract,d,account) is { } reason){notice.Text=reason;return;}
+        if(!modifying&&!manager.PaperCanStart){notice.Text="Existing paper bracket active or unresolved. Check Reports/Gateway.";return;}
+        string details=$"{(modifying?"MODIFY":"SUBMIT")} PAPER | {account}\n{contract.Symbol} {(d.Buy?"BUY":"SELL")} {d.Quantity} {(d.Market?"MARKET":"LIMIT")}\nEntry {d.Entry:0.00} {(d.Market?"(reference only)":"")}\nSL {d.Stop:0.00} | TP {d.Target:0.00}\nDAY entry, GTC exits; regular hours only. Market fills may differ.";
+        if(MessageBox.Show(this,details,"Confirm IBKR paper order",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+        if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.PaperAccount!=account||draft!=d||editBroker!=modifying){notice.Text="Order context or price changed — review and confirm again.";return;}
+        string message=modifying?manager.ModifyPaper(contract,d,account):manager.SubmitPaper(contract,d,account);
+        ClearDraft();notice.Text=message;brokerNotice.Text=manager.PaperOrderMessage;
     }
     void SetDirection(bool buy){ClearDraft();direction=buy;buyButton.BackColor=buy?Color.DarkGreen:Color.FromArgb(48,52,58);sellButton.BackColor=buy?Color.FromArgb(48,52,58):Color.Maroon;notice.Text="Select LIMIT or MARKET to create preview lines.";}
     void CreateDraft(bool market)
     {
+        editBroker=false;
         if(selected==null||!direction.HasValue||webChart is {Rendered:false}){notice.Text="Wait for chart candles, then select BUY or SELL.";return;}
         var q=manager.ChartQuote;bool live=!historical&&subscribed&&q.Fresh(DateTimeOffset.UtcNow);
         double price=live?(direction.Value?q.Ask!.Value:q.Bid!.Value):manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow).Minute.LastOrDefault()?.Close??0;
         if(price<=0||!double.IsFinite(price)){notice.Text="No price available for preview.";return;}
         draft=ChartOrderDraft.Create(direction.Value,market,(int)quantity.Value,price,(double)slPercent.Value,(double)tpPercent.Value);
-        notice.Text=live?"Live L1 reference. Drag or edit lines; OK validates preview only.":"Cached price reference only. No live trade transmission.";
+        notice.Text=live?"Live L1 reference. Drag or edit lines; OK confirms a paper order.":"Cached price reference only. No live trade transmission.";
         DisplayDraft();
     }
     void ResetPercent(){if(draft!=null){draft=ChartOrderDraft.Create(draft.Buy,draft.Market,draft.Quantity,draft.Entry,(double)slPercent.Value,(double)tpPercent.Value);DisplayDraft();}}
     void ClearDraft(){
-        draft=null;entry.Clear();stop.Clear();target.Clear();risk.Text="Risk —\nReward —\nR:R —";okButton.Enabled=false;
+        editBroker=false;paperLineSignature="!";quantity.Enabled=slPercent.Enabled=tpPercent.Enabled=true;draft=null;entry.Clear();stop.Clear();target.Clear();risk.Text="Risk —\nReward —\nR:R —";okButton.Enabled=false;
         foreach(var chart in charts)chart.SetTradeLines([]);webChart?.SetDraft([]);
         notice.Text="No pending preview; no broker orders changed.";
     }
@@ -116,18 +137,21 @@ internal sealed class MainChartForm : Form
         if(draft==null)return;updating=true;
         try{
             entry.Text=draft.Entry.ToString("0.00",CultureInfo.InvariantCulture);stop.Text=draft.Stop.ToString("0.00",CultureInfo.InvariantCulture);target.Text=draft.Target.ToString("0.00",CultureInfo.InvariantCulture);
-            entry.ReadOnly=draft.Market;
-            risk.Text=$"Risk  ${draft.Risk:N2}\nReward  ${draft.Reward:N2}\nR:R  {(draft.Risk>0?$"1:{draft.Reward/draft.Risk:0.00}":"—")}"+(draft.Valid?"":"\nInvalid bracket direction / prices");
-            okButton.Enabled=draft.Valid;
-            for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(draft.Lines(i==2));webChart?.SetDraft(draft.Lines(true));
+            entry.ReadOnly=draft.Market;quantity.Enabled=!editBroker;slPercent.Enabled=tpPercent.Enabled=!editBroker;
+            risk.Text=editBroker?"Working order prices — fill price may differ.":$"Risk  ${draft.Risk:N2}\nReward  ${draft.Reward:N2}\nR:R  {(draft.Risk>0?$"1:{draft.Reward/draft.Risk:0.00}":"—")}"+(manager.PaperDraftValid(draft,editBroker)?"":"\nInvalid bracket direction / prices");
+            okButton.Enabled=manager.PaperDraftValid(draft,editBroker)&&manager.PaperAccount!=null&&!historical;
+            for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?draft.Lines(true):[]);webChart?.SetDraft(draft.Lines(true));
         }finally{updating=false;}
     }
-    void ReadDraftInputs(){
-        if(updating||draft==null)return;
+    bool ReadDraftInputs(){
+        if(updating||draft==null)return false;
         double? Val(TextBox b)=>double.TryParse(b.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out var v)&&double.IsFinite(v)&&v>0?v:null;
-        if(Val(entry) is not { } e||Val(stop) is not { } s||Val(target) is not { } t){notice.Text="Enter valid positive prices.";okButton.Enabled=false;return;}
-        draft=draft.Move("Entry",e).Move("SL",s).Move("TP",t);DisplayDraft();
+        if(Val(entry) is not { } e||Val(stop) is not { } s||Val(target) is not { } t){notice.Text="Enter valid positive prices.";okButton.Enabled=false;return false;}
+        draft=draft.Move("Entry",e).Move("SL",s).Move("TP",t);DisplayDraft();return manager.PaperDraftValid(draft,editBroker);
     }
+    string LastTickerPath=>Path.Combine(Path.GetDirectoryName(settingsPath)!,"MainChart.lastTicker.txt");
+    string? ReadLastTicker(){try{return ScannerManager.NormalizeWorkspaceSymbol(File.ReadAllText(LastTickerPath));}catch{return null;}}
+    void SaveLastTicker(string symbol){try{File.WriteAllText(LastTickerPath+".tmp",symbol);File.Move(LastTickerPath+".tmp",LastTickerPath,true);}catch{}}
     void LoadPreferences(){
         try{if(File.Exists(settingsPath)){
             var vals=System.Text.Json.JsonSerializer.Deserialize<decimal[]>(File.ReadAllText(settingsPath));
@@ -150,6 +174,8 @@ internal sealed class MainChartForm : Form
         if(!contextCurrent()){connection.Text="Scanner context changed — reopen MainChart";return;}
         string? symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
         if(symbol==null){connection.Text="Enter a US stock or ETF ticker, e.g. ANT";return;}
+        if(!manager.ApiConnected){waitingForConnection=symbol;connection.Text="Waiting for IBKR — "+symbol;return;}
+        waitingForConnection=null;
         // Only the user's explicit Enter/Load or dropdown selection changes ticker.
         if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
             ReloadSymbols(selected?.Symbol);return;
@@ -165,7 +191,7 @@ internal sealed class MainChartForm : Form
     {
         if(!contextCurrent())return;
         if(selected?.ConId==next.ConId&&(webChart!=null||charts.Length==3))return;
-        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);
+        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);SaveLastTicker(next.Symbol);
         var data=manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow);
         if(!webUnavailable){
             if(webChart==null){
@@ -208,6 +234,7 @@ internal sealed class MainChartForm : Form
     void RefreshWorkspace(){
         if(closed)return;
         if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
+        if(manager.ApiConnected&&waitingForConnection!=null){tickers.Text=waitingForConnection;waitingForConnection=null;LoadTypedTicker();}
         if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote();subscribed=false;}
         if(manager.WorkspaceLookupRevision!=lookupRevision){
             lookupRevision=manager.WorkspaceLookupRevision;
@@ -221,7 +248,13 @@ internal sealed class MainChartForm : Form
         var q=manager.ChartQuote;
         connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus);
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
-        if(draft?.Market==true&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
+        brokerNotice.Text=manager.PaperOrderMessage;
+        if(draft==null&&selected!=null&&(webChart?.Rendered==true||charts.Length==3)){
+            var lines=manager.PaperDisplay(selected.ConId);
+            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)));
+            if(signature!=paperLineSignature){paperLineSignature=signature;for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);}
+        }
+        if(draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
             double mark=draft.Buy?q.Ask!.Value:q.Bid!.Value;
             if(ChartOrderDraft.Round(mark)!=draft.Entry){draft=draft with{Entry=ChartOrderDraft.Round(mark)};DisplayDraft();}
         }

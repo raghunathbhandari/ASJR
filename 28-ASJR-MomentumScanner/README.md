@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.23 — chart-first startup and paper order testing
+- MainChart opens at launch; Scanner menu returns to the existing scanner. Last successfully resolved ticker is saved in the settings folder and restored after the API handshake. Existing AutoConnect setting, shared candle cache and scanner logic are preserved.
+- Order previews and working bracket lines only on main chart, solid from latest visible candle to right edge. Context charts remain analysis-only. Both volume profile sides use the cached shared price-bin grid, width normalization and identical bar heights; gold yesterday, blue today. No volume calculation changes.
+- Paper-only order route requires Gateway port 4002, exactly one broker-reported DU account, current-date mode, matching resolved USD stock/ETF and fresh real-time bid/ask. Explicit confirmation submits three related IDs: DAY market/limit entry, GTC take-profit limit, GTC stop; only final child transmits the bracket. OutsideRth false. Broker callbacks confirm status; a beep signals acknowledgement, not fill. No automated resend.
+- Modify one confirmed working entry/SL/TP price at a time (unfilled limit entry only); cancel only an unfilled confirmed parent. Dragging is local until confirmation. One tracked bracket at a time per connection; no adoption of pre-existing orders after reconnect. Check Gateway/TWS and Reports for any uncertain response or partial fill. Live route remains disabled. Paper fill, cancellation and modification must be tested with the actual local IBKR SDK/Gateway.
+
 ## Release 2.0.22 — MainChart ticker-change price-scale reset
 - A manually dragged vertical scale disabled autoscale and could retain the old ticker's price range after switching symbols, even while new OHLCV and volume loaded correctly.
 - Reset automatic right-price scaling in the existing chart clear/fit path on ticker/timeframe change, first nonempty data, and explicit Latest. Ordinary live updates preserve the user's manual zoom.

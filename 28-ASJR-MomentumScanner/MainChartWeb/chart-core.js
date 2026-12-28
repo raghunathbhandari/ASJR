@@ -88,6 +88,15 @@ const ASJRSessionProfiles=(()=>{
   const width=lane(right),previous=s.previous_session_profile,current=s.current_session_profile;
   const neutral=colors.profile||"#84949a";
   ctx.save();ctx.beginPath();ctx.rect(0,0,right,floor);ctx.clip();
+  if(s.scanner_workspace){
+   const rows=[];
+   if(previous?.step>0)for(let i=0;i<(previous.rows||[]).length;i++)rows.push({left:true,low:previous.bottom+i*previous.step,step:previous.step,volume:previous.rows[i]});
+   if(current?.step>0)for(const r of current.rows||[])rows.push({left:false,low:r.price-current.step/2,step:current.step,volume:r.volume});
+   const peak=Math.max(1,...rows.map(r=>r.volume||0));
+   for(const r of rows){if(!(r.volume>0))continue;const y0=series.priceToCoordinate(r.low),y1=series.priceToCoordinate(r.low+r.step);if(y0==null||y1==null)continue;
+    const w=(width-6)*r.volume/peak;ctx.globalAlpha=.48;ctx.fillStyle=r.left?"#e8c64d":"#619bf1";ctx.fillRect(r.left?2:right-2-w,Math.min(y0,y1),w,Math.max(1,Math.abs(y0-y1)-.5));}
+   ctx.restore();return;
+  }
   if(previous?.rows?.length&&previous.step>0){
    const max=previous.rows.reduce((a,v)=>Math.max(a,v),1);
    for(let i=0;i<previous.rows.length;i++){

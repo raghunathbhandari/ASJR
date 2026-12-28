@@ -6,15 +6,12 @@ internal sealed partial class MainForm
     void OpenMainChart(string? symbol=null)
     {
         if(mainChart is {IsDisposed:false}){mainChart.Activate();return;}
-        if(scanner is not {ApiConnected:true} manager){MessageBox.Show(this,"Connect IBKR first. You can then type a ticker in MainChart.","MainChart");return;}
-        if(symbol==null&&v2Tabs.SelectedTab is { } selected){
-            var key=V2.Lists.FirstOrDefault(k=>V2.Name(k)==selected.Text);
-            if(key!=null&&v2Grids.TryGetValue(key,out var grid)&&grid.CurrentRow?.Tag is V2Item item)symbol=item.Item.Detail.Data.Symbol;
-        }
+        if(scanner==null)scanner=new(config,home,log,scanHistory,false);
+        var manager=scanner;
         bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;
         bool SameContext()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff);
         try{
-            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports);
+            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,()=>{mainChart?.Close();Activate();});
             mainChart=chart;chart.FormClosed+=(_,_)=>{if(ReferenceEquals(mainChart,chart))mainChart=null;};chart.Show(this);
         }catch(Exception ex){log.Write("WARN","MainChart: "+ex.GetBaseException().Message);MessageBox.Show(this,ex.GetBaseException().Message,"MainChart");}
     }

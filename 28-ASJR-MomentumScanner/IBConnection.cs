@@ -21,8 +21,9 @@ internal sealed class IBConnection : IDisposable
     volatile bool disposed;
     public bool Ready {get;private set;}
     public bool TryRead(out (string Name,object?[] Args) message)=>events.TryDequeue(out message);
-    public IBConnection(Ini c,string basePath)
+    public IBConnection(Ini c,string basePath,bool connect=true)
     {
+        if(!connect)return;
         _=Task.Run(async()=>{
             try {
                 // One TCP reachability check per Connect action; closed immediately.
@@ -94,6 +95,41 @@ internal sealed class IBConnection : IDisposable
     public void CancelQuote(int id){if(Ready)client!.cancelMktData(id);}
     public void ReadPositions()=>client!.reqPositions();
     public void StopPositions(){if(Ready)client!.cancelPositions();}
+    public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft)
+    {
+        object Build(int id,int parent,string action,string kind,double price,bool transmit,string tif){
+            dynamic o=Activator.CreateInstance(Type("Order"))!;
+            o.OrderId=id;o.Account=account;o.Action=action;o.OrderType=kind;o.TotalQuantity=(decimal)draft.Quantity;
+            o.ParentId=parent;o.Transmit=transmit;o.Tif=tif;o.OutsideRth=false;
+            if(kind=="LMT")o.LmtPrice=price;if(kind=="STP")o.AuxPrice=price;
+            o.OrderRef="ASJR-PAPER-"+first;return (object)o;
+        }
+        string side=draft.Buy?"BUY":"SELL",exit=draft.Buy?"SELL":"BUY";
+        return [Build(first,0,side,draft.Market?"MKT":"LMT",draft.Entry,false,"DAY"),
+                Build(first+1,first,exit,"LMT",draft.Target,false,"GTC"),
+                Build(first+2,first,exit,"STP",draft.Stop,true,"GTC")];
+    }
+    public void PlacePaperOrder(int id,object contract,object order){
+        if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
+        client.placeOrder(id,(dynamic)contract,(dynamic)order);
+    }
+    public void ModifyPaperPrice(int id,object contract,object source,int leg,double price){
+        var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
+        dynamic o=clone;if(leg==2)o.AuxPrice=price;else o.LmtPrice=price;o.Transmit=true;
+        PlacePaperOrder(id,contract,clone);
+    }
+    public void CancelPaperOrder(int id){
+        if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
+        object socket=client;
+        var method=socket.GetType().GetMethods().FirstOrDefault(m=>m.Name=="cancelOrder"&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(int));
+        if(method!=null){
+            var t=method.GetParameters()[1].ParameterType;
+            object arg=t==typeof(string)?"":Activator.CreateInstance(t)!;
+            method.Invoke(socket,[id,arg]);return;
+        }
+        method=socket.GetType().GetMethod("cancelOrder",[typeof(int)])??throw new InvalidOperationException("Unsupported SDK cancellation signature.");
+        method.Invoke(socket,[id]);
+    }
     public void ReadOrders()=>client!.reqAllOpenOrders();
     public void ReadExecutions(int id){dynamic filter=Activator.CreateInstance(Type("ExecutionFilter"))!;client!.reqExecutions(id,filter);}
     public void Quote(int id,object contract)=>client!.reqMktData(id,(dynamic)contract,"",false,false,(dynamic)Tags());

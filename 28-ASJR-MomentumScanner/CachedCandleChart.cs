@@ -464,8 +464,9 @@ internal sealed class CandlePlot : Control
         }
         foreach(var order in (livePrice.HasValue?tradeLines.Append(new ChartTradeLine("L1 Last",livePrice.Value,ChartReferencePalette.Last,false,true)):tradeLines.AsEnumerable())){
             if(order.Price<lo||order.Price>hi||!double.IsFinite(order.Price))continue;
-            float y=Y(order.Price);using var pen=new Pen(order.Color,2){DashStyle=order.Confirmed?DashStyle.Solid:DashStyle.Dash};using var brush=new SolidBrush(order.Color);using var bg=new SolidBrush(Bg);
-            g.DrawLine(pen,priceRect.Left,y,priceRect.Right,y);string name=order.Name+" "+order.Price.ToString("0.####");var size=g.MeasureString(name,Font);float x=Math.Max(priceRect.Left,priceRect.Right-size.Width-6);g.FillRectangle(bg,x,y-Font.Height/2f,size.Width+6,Font.Height+2);g.DrawString(name,Font,brush,x+3,y-Font.Height/2f);
+            float start=order.Name=="L1 Last"?priceRect.Left:X(positions[^1]+tf*.5);if(start<priceRect.Left||start>priceRect.Right)continue;
+            float y=Y(order.Price);using var pen=new Pen(order.Color,1){DashStyle=order.Name=="L1 Last"?DashStyle.Dot:DashStyle.Solid};using var brush=new SolidBrush(order.Color);using var bg=new SolidBrush(Bg);
+            g.DrawLine(pen,start,y,priceRect.Right,y);string name=order.Name+" "+order.Price.ToString("0.####");var size=g.MeasureString(name,Font);float x=Math.Max(priceRect.Left,priceRect.Right-size.Width-6);g.FillRectangle(bg,x,y-Font.Height/2f,size.Width+6,Font.Height+2);g.DrawString(name,Font,brush,x+3,y-Font.Height/2f);
         }
         int ticks=Math.Max(1,Math.Min(6,(int)(priceRect.Width/(Compact?100:155))));
         for(int i=0;i<=ticks;i++){

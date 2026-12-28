@@ -31,7 +31,7 @@ window.chrome.webview={addEventListener:(n,fn)=>receive=fn,postMessage:m=>{
     }
     frames[tf+r]={timeframe:tf,bars:grouped,vwap_points:grouped.map(b=>({time:b.time,vwap:150}))};
   }
-  setTimeout(()=>receive({data:{type:"snapshot",token:1,symbol:"TEST",day:"2026-12-28",frames,levels:{"2026-12-28":{scanner_levels:[{name:"PDH",price:151,color:"#eecc44",lineStyle:2,lineWidth:1}]}},previous:{bottom:149,step:.5,rows:[100,200,500]},current:{rows:[{price:150,volume:300}]},summary:"Fixture"}}),50);
+  setTimeout(()=>receive({data:{type:"snapshot",token:1,symbol:"TEST",day:"2026-12-28",frames,levels:{"2026-12-28":{scanner_levels:[{name:"PDH",price:151,color:"#eecc44",lineStyle:2,lineWidth:1}]}},previous:{bottom:149,step:.5,rows:[100,200,500]},current:{bottom:149,step:.5,rows:[{price:150,volume:300}]},summary:"Fixture"}}),50);
  }
  if(m.type==="rendered"){
   document.body.dataset.rendered="yes";
@@ -63,6 +63,11 @@ def main():
                     im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
                     pixels = Counter(im.getdata())
                     assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "Candles hidden behind chart canvas"
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',price:150,color:'#ffffff',movable:true},{name:'SL',price:149.5,color:'#f66',movable:true},{name:'TP',price:150.5,color:'#6f6',movable:true}]})""")
+                page.wait_for_function("document.querySelectorAll('#main .order-line').length===3")
+                assert page.locator("#context1 .order-line,#context2 .order-line").count() == 0
+                assert page.evaluate("""()=>Array.from(document.querySelectorAll('#main .order-line')).every(e=>getComputedStyle(e).borderTopStyle==='solid'&&parseFloat(e.style.left)>0&&Math.abs(parseFloat(e.style.left)-panels[2].lastCandleX)<1)""")
+                page.evaluate("()=>window.sendFixture({type:'draft',token:1,lines:[]})")
                 assert page.locator(".hist-panel").count() == 2
                 page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")
                 page.wait_for_function("panels.every(p=>p.chart.bars.at(-1).close===151.5)")

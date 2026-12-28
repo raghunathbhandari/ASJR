@@ -276,7 +276,7 @@ internal sealed partial class ScannerManager : IDisposable
     public int Revision{get;private set;}
     public string Status{get;private set;}="Connecting to IB Gateway…";
     public string LastError{get;private set;}="";
-    public ScannerManager(Ini c,string basePath,AppLog log,ScanHistory history){config=c;path=basePath;this.log=log;this.history=history;candles=new(basePath);AutoScan=c.Bool("V2","AutoScan",true)&&!Backdate.Enabled(c);effectiveTime=Backdate.Now(c);Status="Checking IBKR port…";log.Write("INFO",$"Start connection to {c.Get("Connection","Host")}:{c.Int("Connection","Port")} | client ID {c.Int("Connection","ClientId")}");ib=new(c,basePath);}
+    public ScannerManager(Ini c,string basePath,AppLog log,ScanHistory history,bool connect=true){config=c;path=basePath;this.log=log;this.history=history;candles=new(basePath);AutoScan=c.Bool("V2","AutoScan",true)&&!Backdate.Enabled(c);effectiveTime=Backdate.Now(c);Status="Checking IBKR port…";if(connect)log.Write("INFO",$"Start connection to {c.Get("Connection","Host")}:{c.Int("Connection","Port")} | client ID {c.Int("Connection","ClientId")}");ib=new(c,basePath,connect);if(!connect){terminated=true;ConnectionState="DISCONNECTED";Status="AutoConnect disabled — use Scanner / Connection menu";}}
     void Archive(string kind,object data){
         try{history.Write(kind,data,DateTimeOffset.UtcNow,backdate:HistoricalMode);}
         catch(Exception ex){log.Write("ERROR","Scan history write failed: "+ex.Message);}
@@ -479,6 +479,7 @@ internal sealed partial class ScannerManager : IDisposable
     {
         if(terminated)return;
         try{
+            PaperEvent(name,a);
             if(HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
             switch(name) {
                 case "portOpen":
@@ -488,6 +489,7 @@ internal sealed partial class ScannerManager : IDisposable
                 case "socketConnected":
                     ConnectionState="HANDSHAKE";Status="IBKR socket connected — waiting for nextValidId";log.Write("INFO",Status);break;
                 case "nextValidId":
+                    if(a.Length>0){int next=Convert.ToInt32(a[0]);if(next>=0)nextBrokerOrderId=Math.Max(nextBrokerOrderId,next);}
                     if(ib.Ready)break;
                     PortReachable=true;ConnectionState="CONNECTED";LastError="";Status="IBKR connected • API handshake confirmed";log.Write("INFO",Status);ib.MarkReady(config.Int("Connection","MarketDataType",1));
                     if(AutoScan||HistoricalMode)Rescan();
@@ -554,6 +556,7 @@ internal sealed partial class ScannerManager : IDisposable
                     if(errorCode==1102 && ib.Ready){ConnectionState="CONNECTED";Status="IBKR upstream restored";LastError="";log.Write("INFO",Status);}
                     if(errorCode is 2104 or 2106 or 2158 or 2107 or 2108){log.Write("INFO",msg);break;}
                     int failedId=a.Length>0 && int.TryParse(Convert.ToString(a[0]),out int requestNumber)?requestNumber:-1;
+                    PaperError(failedId,errorCode,msg);
                     if(expectedCancel.Contains(failedId) && (errorCode is 162 or 365 or 366 or 300)){expectedCancel.Remove(failedId);break;}
                     if(errorCode==420||errorCode==162&&msg.Contains("pacing",StringComparison.OrdinalIgnoreCase)){
                         historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);

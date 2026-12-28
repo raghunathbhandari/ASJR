@@ -150,7 +150,7 @@ internal sealed partial class ScannerManager
             }
             return true;
         }
-        if(!workspaceReportsActive&&!(workspaceJournalLoaded&&name is ("execDetails" or "commissionReport" or "commissionAndFeesReport")))return false;
+        if(!workspaceReportsActive&&name is not ("openOrder" or "orderStatus")&&!(workspaceJournalLoaded&&name is ("execDetails" or "commissionReport" or "commissionAndFeesReport")))return false;
         switch(name){
             case "position":
                 if(a.Length<4)return true;
