@@ -135,6 +135,12 @@ internal sealed class MainChartForm : Form
         if(!contextCurrent()||selected==null||!double.IsFinite(price)||price<=0)return;
         int leg=name switch{"Entry"=>0,"TP"=>1,"SL"=>2,_=>-1};
         if(leg<0)return;
+        if(draft==null&&manager.PaperAccount is { } recoveredAccount&&manager.PaperCanMoveRecovered(selected.ConId,orderId)){
+            var c=selected;
+            if(MessageBox.Show(this,$"PAPER {c.Symbol}: modify recovered order #{orderId} to {price:0.00}?","Confirm recovered price modification",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(contextCurrent()&&selected?.ConId==c.ConId&&draft==null)notice.Text=manager.MoveRecoveredPaperOrder(c,recoveredAccount,orderId,price);
+            return;
+        }
         if(draft==null){
             if(!manager.PaperCanMoveLeg(selected.ConId,leg,orderId)||manager.PaperEditable(selected.ConId,orderId-leg) is not { } existing)return;
             editBroker=true;editFirst=orderId-leg;draft=existing;quantity.Value=existing.Quantity;
