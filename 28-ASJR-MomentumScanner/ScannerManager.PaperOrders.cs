@@ -70,7 +70,7 @@ internal sealed partial class ScannerManager
             var owned=FindPaper(order.Id);
             if(order.ClientId==client&&owned!=null&&owned.Account==order.Account&&owned.Contract.ConId==conId)continue;
             if(order.ClientId==client&&closeOrders.TryGetValue(order.Id,out var close)&&close.Bracket.Contract.ConId==conId&&close.Bracket.Account==order.Account)continue;
-            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id)}));
+            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id)}));
         }
         return lines.ToArray();
     }
@@ -96,6 +96,28 @@ internal sealed partial class ScannerManager
         if(id<=0||PaperCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||closeOrders.ContainsKey(id)||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
         int client=config.Int("Connection","ClientId");
         return chartBrokerOrders.Values.Count(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&o.Status is ("Submitted" or "PreSubmitted"))==1;
+    }
+    readonly Dictionary<int,DateTimeOffset> recoveredEditRequested=new();
+    public bool PaperCanMoveRecovered(int conId,int id)
+    {
+        if(!PaperCanCancelRecovered(conId,id)||!ordersDone||!ChartQuote.Fresh(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=conId)return false;
+        if(recoveredEditRequested.TryGetValue(id,out var sent)&&chartOrdersAt<=sent)return false;
+        int client=config.Int("Connection","ClientId");
+        return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&recoveredOrderObjects.ContainsKey(k.Key));
+    }
+    public string MoveRecoveredPaperOrder(WorkspaceContract c,string account,int id,double price)
+    {
+        if(PaperAccount!=account||!PaperCanMoveRecovered(c.ConId,id)||!double.IsFinite(price)||price<=0)return "Recovered order is not verified for modification.";
+        price=ChartOrderDraft.Round(price);
+        int client=config.Int("Connection","ClientId");
+        var pair=chartBrokerOrders.Single(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==account&&k.Value.ConId==c.ConId);
+        var o=pair.Value;var source=recoveredOrderObjects[pair.Key];
+        if(o.Action is not ("BUY" or "SELL"))return "Unsupported order side.";
+        bool above=o.Type=="STP"?o.Action=="BUY":o.Action=="SELL";
+        if(above?price<=ChartQuote.Ask!.Value:price>=ChartQuote.Bid!.Value)return "Price must remain on the correct side of the live spread.";
+        recoveredEditRequested[id]=DateTimeOffset.UtcNow;
+        try{ib.ModifyPaperPrice(id,source.Contract,source.Order,o.Type=="STP"?2:1,price);return $"Modification requested for recovered order #{id} at {price:0.00}; verify IBKR acknowledgement.";}
+        catch(Exception e){recoveredCancelRequested.Add(id);return "Modification uncertain — check Gateway/TWS: "+e.GetBaseException().Message;}
     }
     public string CancelRecoveredPaperOrder(WorkspaceContract c,string account,int id)
     {
