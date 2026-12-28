@@ -115,6 +115,11 @@ internal sealed class MainChartForm : Form
     void CancelChartOrder(string name,int orderId){
         int leg=name switch{"Entry"=>0,"TP"=>1,"SL"=>2,_=>-1};
         if(draft!=null||!contextCurrent()||selected is not { } c||manager.PaperAccount is not { } account)return;
+        if(leg==0&&manager.PaperCanCloseRecovered(c.ConId,orderId)){
+            if(MessageBox.Show(this,$"PAPER {c.Symbol}: close the entire recovered net position at market? Working exits will be cancelled first. Verify IBKR if closure fails.","Confirm recovered market close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(contextCurrent()&&selected?.ConId==c.ConId&&draft==null)notice.Text=manager.BeginRecoveredClose(c,account,orderId);
+            return;
+        }
         if(leg==0&&manager.PaperCanClosePosition(c.ConId,orderId)){
             if(MessageBox.Show(this,$"PAPER {c.Symbol}: close filled position at market?\nAttached exits will be cancelled and remaining quantity verified before a market exit. If verification fails, check Gateway immediately; protection may be removed.","Confirm paper market close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(contextCurrent()&&selected?.ConId==c.ConId&&draft==null)notice.Text=manager.BeginPaperClose(c,account,orderId);
