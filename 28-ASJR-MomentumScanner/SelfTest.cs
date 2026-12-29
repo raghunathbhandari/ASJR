@@ -4,6 +4,10 @@ internal static class SelfTest
     static void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException("Self-test failed: "+reason);}
     public static void Run()
     {
+        var tone=OrderTing.BuildWave();
+        Check(tone.Length==44+OrderTing.SampleCount*2&&System.Text.Encoding.ASCII.GetString(tone,0,4)=="RIFF"&&System.Text.Encoding.ASCII.GetString(tone,8,4)=="WAVE"&&BitConverter.ToInt32(tone,24)==OrderTing.SampleRate&&BitConverter.ToInt16(tone,34)==16,"custom order ting PCM wave header");
+        int tonePeak=0;for(int i=44;i<tone.Length;i+=2)tonePeak=Math.Max(tonePeak,Math.Abs((int)BitConverter.ToInt16(tone,i)));
+        Check(tonePeak>29000&&tonePeak<32000&&BitConverter.ToInt16(tone,44)==0&&BitConverter.ToInt16(tone,tone.Length-2)==0,"custom order ting loud normalized peak with smooth edges");
         var version=typeof(MainForm).Assembly.GetName().Version;
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
         var wide=MainForm.SplitDesktop(new Rectangle(0,0,5120,1400));

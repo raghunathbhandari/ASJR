@@ -161,7 +161,7 @@ internal sealed partial class ScannerManager
             double filled=BrokerNumber(a[2])??0;double? avg=BrokerNumber(a[4]);
             if(c.State!=state){c.State=state;AuditClose(c,"IBKR "+state,executed:avg>0?avg:null,qty:filled);}
             if(c.Failed||c.Done)return true;
-            if((state is "Submitted" or "PreSubmitted" or "Filled")&&!c.Acknowledged){c.Acknowledged=true;try{System.Media.SystemSounds.Beep.Play();}catch{}}
+            if((state is "Submitted" or "PreSubmitted" or "Filled")&&!c.Acknowledged){c.Acknowledged=true;OrderTing.Play();}
             if(state=="Filled"&&filled==c.Quantity){c.Done=true;p.MarketExitFilled+=filled;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage=$"IBKR {c.Kind} exit filled #{id} | {filled} @ {avg:0.00}";}
             else if(state is ("Cancelled" or "ApiCancelled")&&filled>=0&&filled<=c.Quantity){
                 // Confirmed terminal order, not an uncertain submission. A later explicit X re-verifies the broker remainder before sending anything.

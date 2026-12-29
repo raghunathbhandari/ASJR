@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.41 — custom ASJR order confirmation ting
+
+- Replace Windows common Beep notifications with a distinctive original 580 ms bell-like PCM cue (32 kHz mono, 16-bit, 92% normalized digital peak; smooth attack and decay). No Windows system notification sound or fallback. Actual audible level is governed by Windows app/device volume and output device.
+- Play on the same existing broker-confirmed submission, modification and cancellation events; duplicate acknowledgements remain suppressed by the existing order-state logic. No sound for a merely staged preview or an unacknowledged order. A background playback worker prevents audio from blocking order execution or UI, with a bounded queue for bursts. Audio errors are isolated and never change trading state.
+- No broker routing, order-state, chart gesture, OCA, port or P&L changes. Self-tests check WAV header, PCM size, peak and smooth endpoints; physical audio playback/volume must be checked on the operator's PC.
+
 ## Release 2.0.40 — standalone exit and broker visibility diagnostics
 
 - Operator reported COHR #3150 (ASJR client 20) not visible in IBKR Mobile while the earlier external DeepChart SELL LMT #219 was visible. #3150 TP modification to 254.62 was acknowledged at 19:43:15 UK, 29 Dec 2026; cancellation was acknowledged at 19:52:50 UK (Cancelled and IBKR response 202). No exchange fill was observed. The existing order book is broker callback sourced, not a local order database.

@@ -262,7 +262,7 @@ internal sealed partial class ScannerManager
     void BeepOrderAcknowledgement(int id,string status){
         string? action=(status is "Submitted" or "PreSubmitted" or "Filled")&&independentRequests.ContainsKey(id)?"Accepted":
             (status is "Cancelled" or "ApiCancelled")&&recoveredCancelRequested.Contains(id)?"Cancelled":null;
-        if(action!=null&&orderBeepAcks.Add((id,action)))try{System.Media.SystemSounds.Beep.Play();}catch{}
+        if(action!=null&&orderBeepAcks.Add((id,action)))OrderTing.Play();
     }
     void ObserveIndependentStatus(int id,int client,string status){
         if(client!=config.Int("Connection","ClientId"))return;

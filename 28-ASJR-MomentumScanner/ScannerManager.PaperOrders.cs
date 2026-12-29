@@ -140,7 +140,7 @@ internal sealed partial class ScannerManager
     void ConfirmRecoveredEdit(WorkspaceOrder observed){
         if(observed.ClientId!=config.Int("Connection","ClientId")||observed.Account!=PaperAccount||!recoveredEditPrice.TryGetValue(observed.Id,out var expected))return;
         double? actual=observed.Type=="STP"?observed.Stop:observed.Limit;
-        if(CanModifyBrokerState(observed.Status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);try{System.Media.SystemSounds.Beep.Play();}catch{}}
+        if(CanModifyBrokerState(observed.Status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
@@ -279,7 +279,7 @@ internal sealed partial class ScannerManager
             }
             if(p.EditLeg==leg&&p.States[leg] is ("Submitted" or "PreSubmitted")&&Num(order,leg==2?"AuxPrice":"LmtPrice") is double actual&&Math.Abs(actual-p.EditPrice)<.000001){
                 p.Draft=p.Draft.Move(leg==0?"Entry":leg==1?"TP":"SL",actual);p.EditLeg=-1;
-                paperMessage=$"IBKR confirmed modification {id} | {actual:0.00}";Audit(p,leg,"MODIFY CONFIRMED",requested:actual);log.Write("INFO",paperMessage);try{System.Media.SystemSounds.Beep.Play();}catch{}
+                paperMessage=$"IBKR confirmed modification {id} | {actual:0.00}";Audit(p,leg,"MODIFY CONFIRMED",requested:actual);log.Write("INFO",paperMessage);OrderTing.Play();
             }
         }else if(name=="orderStatus"&&a.Length>=9&&Convert.ToInt32(a[8])==config.Int("Connection","ClientId")){
             string incoming=Convert.ToString(a[1])??"";if(!IsTerminal(p.States[leg])||incoming=="Filled")p.States[leg]=incoming;p.Filled[leg]=Math.Max(p.Filled[leg],BrokerNumber(a[2])??0);
@@ -291,11 +291,11 @@ internal sealed partial class ScannerManager
                 executed:p.AvgFill[leg],qty:p.Filled[leg]>0?p.Filled[leg]:null);}
         if(p.EditLeg==leg&&IsTerminal(p.States[leg]))p.EditLeg=-1;
         if(p.CancelPending&&p.CancelLeg==leg&&IsTerminal(p.States[leg])){
-            p.CancelPending=false;p.CancelLeg=-1;if(p.States[leg]!="Filled")try{System.Media.SystemSounds.Beep.Play();}catch{}Audit(p,leg,p.States[leg]=="Filled"?"CANCEL RACED FILL":"CANCEL CONFIRMED","Verify attached orders at broker.");
+            p.CancelPending=false;p.CancelLeg=-1;if(p.States[leg]!="Filled")OrderTing.Play();Audit(p,leg,p.States[leg]=="Filled"?"CANCEL RACED FILL":"CANCEL CONFIRMED","Verify attached orders at broker.");
         }
         if(p.Failed)return;
         if(!p.Confirmed&&p.Seen.All(x=>x)&&p.States.All(x=>x is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled")){
-            p.Confirmed=true;paperMessage=$"IBKR confirmed order bracket {p.First} | "+string.Join(" / ",p.States);log.Write("INFO",paperMessage);Audit(p,-1,"BRACKET ACKNOWLEDGED",paperMessage);try{System.Media.SystemSounds.Beep.Play();}catch{}
+            p.Confirmed=true;paperMessage=$"IBKR confirmed order bracket {p.First} | "+string.Join(" / ",p.States);log.Write("INFO",paperMessage);Audit(p,-1,"BRACKET ACKNOWLEDGED",paperMessage);OrderTing.Play();
         }else if(p.Confirmed&&p.EditLeg<0&&!PaperCloseBusy)paperMessage=$"Order bracket {p.First} | Entry {p.States[0]} | TP {p.States[1]} | SL {p.States[2]}";
     }
 }
