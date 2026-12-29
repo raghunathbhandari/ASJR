@@ -200,8 +200,8 @@ internal sealed class MainChartForm : Form
             var working=selected==null?Array.Empty<ChartTradeLine>():manager.PaperDisplay(selected.ConId);
             var lines=editBroker?working.Select(x=>{
                 bool own=x.OrderId>=editFirst&&x.OrderId<=editFirst+2;
-                return x with{Price=own&&x.Movable?(x.Name=="Entry"?draft.Entry:x.Name=="SL"?draft.Stop:draft.Target):x.Price,Movable=own&&x.Movable,CanCancel=false};
-            }).ToArray():working.Select(x=>x with{Movable=false,CanCancel=false}).Concat(draft.Lines(true)).ToArray();
+                return x with{Price=own&&x.Movable?(x.Name=="Entry"?draft.Entry:x.Name=="SL"?draft.Stop:draft.Target):x.Price,Movable=own&&x.Movable,CanCancel=false,EntryReference=own&&working.Any(e=>e.OrderId==editFirst&&e.Movable)?draft.Entry:x.EntryReference};
+            }).ToArray():working.Select(x=>x with{Movable=false,CanCancel=false}).Concat(draft.Lines(true).Select(x=>x with{Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?"MKT":"LMT"})).ToArray();
             for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);
         }finally{updating=false;}
     }
@@ -317,7 +317,7 @@ internal sealed class MainChartForm : Form
         brokerNotice.Text=manager.PaperOrderMessage;RefreshActivity();
         if(draft==null&&selected!=null&&(webChart?.Rendered==true||charts.Length==3)){
             var lines=manager.PaperDisplay(selected.ConId);
-            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition));
+            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType));
             if(signature!=paperLineSignature){paperLineSignature=signature;for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);}
         }
         if(draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
