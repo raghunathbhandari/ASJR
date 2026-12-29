@@ -5,8 +5,10 @@ internal sealed partial class ScannerManager
     // Only request/acknowledgement locks are local. Working orders and positions remain broker sourced.
     readonly Dictionary<int,(string Account,int Contract,string Symbol,DateTimeOffset Sent)> independentPending=new();
     // Broker execution prices are separate from commission-adjusted position AvgCost.
-    sealed record IndependentRequest(string Account,int ConId,string Role,string Type,double? Price);
+    sealed record IndependentRequest(string Account,int ConId,string Role,string Type,double? Price,string Action,double Quantity);
     readonly Dictionary<int,IndependentRequest> independentRequests=new();
+    readonly Dictionary<(string Account,int ConId),DateTimeOffset> entryFillAcknowledgedAt=new();
+    bool HasPendingIndependentEntry=>independentPending.Keys.Any(id=>independentRequests.TryGetValue(id,out var r)&&r.Role=="Entry");
     sealed record GrossBasis(double Quantity,double Average);
     readonly Dictionary<(string,int),GrossBasis> grossBasis=new();
     readonly HashSet<(string,int)> grossVerified=new();
@@ -15,7 +17,7 @@ internal sealed partial class ScannerManager
     void RememberIndependentRequest(WorkspaceContract c,string account,object order,string role){
         string type=Str(order,"OrderType");
         double? price=type=="STP"?Num(order,"AuxPrice"):type=="LMT"?Num(order,"LmtPrice"):null;
-        independentRequests[Int(order,"OrderId")]=new(account,c.ConId,role,type,price);
+        independentRequests[Int(order,"OrderId")]=new(account,c.ConId,role,type,price,Str(order,"Action"),Num(order,"TotalQuantity")??0);
     }
     // Establish a known-flat starting point only from a verified broker snapshot, not a local log.
     void BeginGrossBasis(WorkspaceContract c,string account){
@@ -40,6 +42,29 @@ internal sealed partial class ScannerManager
         if(quantity==0&&grossVerified.Contains((account,conId))&&grossBasis.TryGetValue((account,conId),out var basis)&&basis.Quantity!=0&&
            !independentPending.Values.Any(x=>x.Account==account&&x.Contract==conId)&&!WorkingFor(conId,account).Any()){grossBasis.Remove((account,conId));grossVerified.Remove((account,conId));}
     }
+    // IBKR may deliver an immediate fill through execDetails without a usable orderStatus/openOrder callback.
+    internal static bool FullEntryExecutionMatches(string action,string side,double requested,double shares,double? cumulative,double price,int permId){
+        if(permId<=0||!double.IsFinite(requested)||requested<=0||!double.IsFinite(shares)||shares<=0||
+           !double.IsFinite(price)||price<=0||!((action=="BUY"&&side=="BOT")||(action=="SELL"&&side=="SLD")))return false;
+        double total=cumulative??shares;
+        if(total==0)total=shares; // Older SDK/default: only one exact full-size execution is sufficient.
+        return double.IsFinite(total)&&Math.Abs(total-requested)<.000001&&shares<=total;
+    }
+    void AcknowledgeFullEntryExecution(WorkspaceExecution row,object execution,int id,IndependentRequest request){
+        if(request.Role!="Entry"||!independentPending.TryGetValue(id,out var pending)||pending.Account!=row.Account||pending.Contract!=row.ConId)return;
+        int perm=Int(execution,"PermId");
+        double shares=Num(execution,"Shares")??0,price=Num(execution,"Price")??0;
+        if(!FullEntryExecutionMatches(request.Action,row.Side,request.Quantity,shares,Num(execution,"CumQty"),price,perm))return;
+        var now=DateTimeOffset.UtcNow;
+        independentPending.Remove(id);
+        independentChangedAt=now;entryFillAcknowledgedAt[(row.Account,row.ConId)]=now;brokerSnapshotDirty=true;
+        terminalIndependent[id]="Filled";
+        var orderKey=OrderKey(config.Int("Connection","ClientId"),id,perm);
+        brokerFilled[orderKey]=Math.Max(brokerFilled.GetValueOrDefault(orderKey),request.Quantity);
+        BeepOrderAcknowledgement(id,"Filled");
+        paperMessage=$"IBKR execution confirmed full entry #{id}; refreshing position/orders.";
+        AddPaperActivity(new(now,row.Account,row.Symbol,id,"Entry","ENTRY FILL ACKNOWLEDGED",request.Price,request.Type,price,request.Quantity,Detail:$"IBKR execDetails | PermId={perm} | Full entry quantity verified; refreshing broker snapshots."));
+    }
     bool AuditIndependentExecution(WorkspaceExecution row,object execution){
         int id=Int(execution,"OrderId"),client=Int(execution,"ClientId");
         bool matched=client==config.Int("Connection","ClientId")&&independentRequests.TryGetValue(id,out var req)&&req.Account==row.Account&&req.ConId==row.ConId;
@@ -59,6 +84,7 @@ internal sealed partial class ScannerManager
         if(first){
             var request=independentRequests[id];
             AddPaperActivity(new(DateTimeOffset.UtcNow,row.Account,row.Symbol,id,row.Side,"IBKR EXECUTION",request.Price,request.Type,executedPrice,executedQty,Str(execution,"Time"),row.ExecId,Detail:"Matched original in-memory order request."));
+            AcknowledgeFullEntryExecution(row,execution,id,request);
         }
         return true;
     }
@@ -141,6 +167,7 @@ internal sealed partial class ScannerManager
         independentChangedAt=DateTimeOffset.UtcNow;
         string type=Str(order,"OrderType"),role=Str(order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal)?(type=="STP"?"SL":"TP"):"Entry";
         RememberIndependentRequest(c,account,order,role);
+        if(role=="Entry")brokerSnapshotDirty=true;
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,id,role,"SUBMIT REQUEST",Num(order,type=="STP"?"AuxPrice":"LmtPrice"),type,null,Num(order,"TotalQuantity"),Detail:Str(order,"Action")+" | "+OrderApiDetails(order)));
     }
     void ObserveIndependent(WorkspaceOrder o){
@@ -166,7 +193,7 @@ internal sealed partial class ScannerManager
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
         if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode)return Reject("Verified IBKR account and connection required.");
         if(PositionChangeBlocked(account,c.ConId))return Reject(PositionChangeBlockReason(account,c.ConId));
-        if(!ExitSnapshotFresh())return Reject("Wait for a fresh IBKR position and order snapshot; retry after refresh.");
+        if(!ExitSnapshotFresh()||entryFillAcknowledgedAt.TryGetValue((account,c.ConId),out var fillAt)&&workspaceReportStart<fillAt)return Reject("Wait for a fresh IBKR position and order snapshot; retry after refresh.");
         if(!double.IsFinite(price)||price<=0)return Reject("Enter a valid exit price.");
         if(ActivePapers(c.ConId,account).Any())return Reject("Reconnect to recover existing tracked orders before adding exits.");
         var all=WorkingFor(c.ConId,account);

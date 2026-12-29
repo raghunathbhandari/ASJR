@@ -55,11 +55,12 @@ internal sealed partial class ScannerManager
     internal static bool BrokerRefreshDue(TimeSpan age,bool dirty,bool force)=>force||age>=TimeSpan.FromSeconds(15)||dirty&&age>=TimeSpan.FromMilliseconds(250);
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
     public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
+    bool ReadOnlyBrokerSnapshotBlocked=>ActualCloseBusy||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null;
     public void RefreshChartBrokerOrders(bool force=false){
-        if(!ApiConnected||HistoricalMode||ActualCloseBusy||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null)return;
+        if(!ApiConnected||HistoricalMode||ReadOnlyBrokerSnapshotBlocked)return;
         // Read-only snapshots can reconcile ordinary pending requests; do not freeze the chart while waiting.
         if(!BrokerRefreshDue(DateTimeOffset.UtcNow-workspaceReportStart,brokerSnapshotDirty,force))return;
-        RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested);
+        RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested||HasPendingIndependentEntry);
     }
     readonly Dictionary<string,WorkspaceExecution> workspaceExecutions=new(StringComparer.Ordinal);
     readonly Dictionary<string,(double? Fee,double? Realized,string? Currency)> pendingCommissions=new();
@@ -115,7 +116,7 @@ internal sealed partial class ScannerManager
         if(!ApiConnected||HistoricalMode)return;
         // Never issue overlapping unnumbered open-order/position snapshots.
         workspaceReportsVisible|=show;
-        if(PaperCloseBusy&&!closeCheck)return;
+        if(ReadOnlyBrokerSnapshotBlocked&&!closeCheck)return;
         if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone)){
             if(show&&includeExecutions&&!reportIncludesExecutions)fullReportsPending=true;
             return;
@@ -137,7 +138,7 @@ internal sealed partial class ScannerManager
         if(!workspaceReportsActive||!positionsDone||!ordersDone||!executionsDone)return;
         workspaceReportCompleted=DateTimeOffset.UtcNow;
         if(!workspaceReportsVisible){try{ib.StopPositions();}catch{}workspaceReportsActive=false;}
-        else if(fullReportsPending&&!PaperCloseBusy){fullReportsPending=false;RequestWorkspaceReports(true,false);}
+        else if(fullReportsPending&&!ReadOnlyBrokerSnapshotBlocked){fullReportsPending=false;RequestWorkspaceReports(true,false);}
     }
     static object? Property(object? obj,string name)=>obj?.GetType().GetProperty(name)?.GetValue(obj);
     static string Str(object? obj,string name)=>Convert.ToString(Property(obj,name),CultureInfo.InvariantCulture)??"";
@@ -179,7 +180,7 @@ internal sealed partial class ScannerManager
             }
             return true;
         }
-        if(!workspaceReportsActive&&name is not ("openOrder" or "orderStatus")&&!(workspaceJournalLoaded&&name is ("execDetails" or "commissionReport" or "commissionAndFeesReport")))return false;
+        if(!workspaceReportsActive&&name is not ("openOrder" or "orderStatus")&&!(workspaceJournalLoaded&&name is ("execDetails" or "commissionReport" or "commissionAndFeesReport"))&&!(HasPendingIndependentEntry&&name=="execDetails"))return false;
         switch(name){
             case "position":
                 if(a.Length<4)return true;
@@ -240,6 +241,7 @@ internal sealed partial class ScannerManager
                 }return true;
             case "execDetails":
                 if(a.Length<3)return true;
+                LoadWorkspaceJournal();
                 var ec=a[1];var x=a[2];var acct=Str(x,"AcctNumber");var exec=Str(x,"ExecId");
                 if(acct.Length==0||exec.Length==0)return true;
                 string key=acct+"|"+exec;

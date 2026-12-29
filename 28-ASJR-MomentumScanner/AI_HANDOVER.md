@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.47 — immediate entry fill reconciliation (29 Dec 2026)
+
+- Observed SNDK extended-hours limit entry reported filled; TP/SL requests remained blocked by pending #3576. The supplied excerpt does not contain #3576's actual execution details; confirm that ID using the broker activity log. Two source defects: read-only refresh was allowed at the chart layer but rejected inside RequestWorkspaceReports while ordinary submissions were pending, and execDetails only audited independent executions, never resolving a missing entry acknowledgement.
+- Read-only broker position/open-order refresh now works during ordinary pending submissions; while an entry remains pending, request executions as well, using existing coalescing and non-overlapping snapshot rules. Active close/OCA reconciliation retains its exclusive snapshot ownership.
+- A new, exact IBKR execution matching current client, order ID, account, contract, entry side, positive perm ID and full cumulative quantity clears only that pending entry. Partial/unmatched execution cannot clear it. Log ENTRY FILL ACKNOWLEDGED and request a fresh position/open-order snapshot before accepting a new exit. No automatic resend, inferred quantity, or duplicate submission. Existing normal status-based acknowledgement remains.
+- No changes to chart layout, TP/SL drag, cancellation, OCA group rules, OutsideRth/overnight routing, or RTH-only market entry/close policy. Outside RTH X market close remains unavailable; a limit close would require a separate policy decision. Broker acceptance of STP outside RTH/overnight remains venue-dependent.
+- Validation: regression checks for full vs partial execution, cumulative quantity, side, price and perm ID; manual test requires immediate-fill extended-hours LMT → broker position confirmed → TP and SL independently, then paired, and compare both with IBKR mobile. Never test with real orders automatically.
+
 ## Release 2.0.46 — always clickable chart exit and X intents
 
 - User reported BUY position with dim X/TP/SL. Root UI defect: both add-exit handles depended on x.CanCancel; the existing global pending-order lock also disabled unrelated positions. Supersede shared display permission. On broker chart lines with usable bound IDs, one X and position TP/SL handles remain interactive regardless of cancel permission, reconciliation or existing exit. X requests exact working-order cancellation or filled-position market close (RTH only as previously agreed); TP/SL drag creates the missing exit or moves the uniquely verified existing exit, never duplicates it. A local draft still behaves as a draft. Historical/unbound/ambiguous identities cannot send real orders.
