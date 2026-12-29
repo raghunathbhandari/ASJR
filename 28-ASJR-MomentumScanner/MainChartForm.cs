@@ -52,8 +52,8 @@ internal sealed class MainChartForm : Form
     {
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;
         historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
-        Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Maximized;MinimumSize=new Size(1150,710);
-        Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.CenterParent;
+        Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
+        Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.Manual;
         LoadPreferences();
         initialSymbol??=ReadLastTicker();
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};

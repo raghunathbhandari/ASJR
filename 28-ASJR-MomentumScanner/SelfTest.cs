@@ -6,6 +6,12 @@ internal static class SelfTest
     {
         var version=typeof(MainForm).Assembly.GetName().Version;
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
+        var wide=MainForm.SplitDesktop(new Rectangle(0,0,5120,1400));
+        Check(wide.Scanner==new Rectangle(0,0,1280,1400)&&wide.Chart==new Rectangle(1280,0,3840,1400),"25/75 full work-area split");
+        var secondary=MainForm.SplitDesktop(new Rectangle(-2560,20,2561,1400));
+        Check(secondary.Scanner.Left==-2560&&secondary.Scanner.Width==640&&secondary.Chart.Left==secondary.Scanner.Right&&secondary.Chart.Right==1&&secondary.Chart.Bottom==1420,"negative monitor origin and odd work-area width");
+        var narrow=MainForm.SplitDesktop(new Rectangle(0,0,1920,1040));
+        Check(narrow.Scanner.Width==480&&narrow.Chart.Width==1440,"narrow monitor quarter/three-quarter split");
         Check(ScannerManager.NormalizeWorkspaceSymbol(" ant ")=="ANT"&&ScannerManager.NormalizeWorkspaceSymbol("COHR")=="COHR","MainChart manual ticker normalization");
         Check(ScannerManager.NormalizeWorkspaceSymbol("BRK B")=="BRK B"&&ScannerManager.NormalizeWorkspaceSymbol("")==null&&ScannerManager.NormalizeWorkspaceSymbol("ANT<script>")==null,"MainChart typed ticker validation");
         // Broker callback regression: NVDA 1096 filled 141.45, IBKR cost 142.45.

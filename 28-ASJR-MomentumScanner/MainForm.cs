@@ -43,7 +43,9 @@ internal sealed partial class MainForm : Form
     public MainForm()
     {
         Text=$"ASJR Trading — Momentum Scanner V2 | Release {typeof(MainForm).Assembly.GetName().Version!.ToString(3)}";Width=1450;Height=980;MinimumSize=new Size(900,640);
-        WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
+        WindowState=FormWindowState.Normal;StartPosition=FormStartPosition.Manual;ShowInTaskbar=true;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
+        // Put the initial handle on the launch monitor before WinForms applies its DPI scaling.
+        PlaceDesktopWindow(this,SplitDesktop(Screen.FromPoint(Cursor.Position).WorkingArea).Scanner);
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
@@ -118,8 +120,8 @@ internal sealed partial class MainForm : Form
             }
             RefreshStatus();RefreshV2Status();
         };
-        Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else {log.Write("INFO","AutoConnect disabled; use Connection menu.");scanner=new(config,home,log,scanHistory,false);} OpenMainChart();};
-        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
+        Shown+=(_,_)=>{PlaceDesktopWindow(this,SplitDesktop(Screen.FromControl(this).WorkingArea).Scanner);Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else {log.Write("INFO","AutoConnect disabled; use Connection menu.");scanner=new(config,home,log,scanHistory,false);} OpenMainChart();};
+        FormClosed+=(_,_)=>{timer.Stop();mainChart?.Close();accountReports?.Close();headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static string? SelectedTicker(DataGridView grid,bool raw)
     {

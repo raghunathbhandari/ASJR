@@ -1,5 +1,11 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Release 2.0.38 — independent Scanner and MainChart windows
+
+- Startup uses the launch monitor's available work area (taskbar excluded), Scanner left 25%, MainChart right 75%, full available height. On narrow displays minimum dimensions are capped at the allocated bounds; existing grid scroll remains available. Both windows are normal independently resizable/maximizable/minimizable top-level taskbar windows; MainChart is no longer an owned window. MainChart's Scanner menu activates/restores Scanner without closing the chart; scanner Eye uses the existing chart and does not force maximize. Reopening a closed chart places it at the right 75% of the scanner monitor. Manual resizing is not overridden during the session. Closing Scanner still ends the application and closes chart before disposing shared broker manager; closing just the chart leaves Scanner running. Existing reconnection teardown and the single shared broker manager are unchanged.
+- Owner live-test evidence (29 Dec 2026 UK): IONQ entry #1225 BUY 1 LMT 32.91 sent 16:12:19, IBKR execution 32.8576 at 16:12:20; close #1245 MKT request 16:12:37, SLD 1 at 32.85 at 16:12:38. Both matched original in-memory requests; observed gross P&L −0.0076 USD before fees. Confirms one real-account entry/market-close round trip, not complete live routing or lifecycle certification.
+- Deterministic tests check split geometry for ultrawide, narrow and negative-origin monitors. Actual Windows window/DPI/minimize behavior remains owner acceptance; no orders submitted by tests.
+
 ## Release 2.0.37 — compact order segment near the right third
 
 - Owner's 2.0.36 screenshot showed order heads too far left. Start order heads approximately 62% across the plot (as in the marked red box), shifting inward on narrow charts or for long labels to preserve room for the two X controls, short connector and plain bold price; the native scale remains untouched. Native fallback mirrors the responsive positioning. No order mapping, drag/cancel/close, candle, ticker or broker logic changes. 2.0.36 Windows CI passed; 2.0.37 visual acceptance remains with owner.
