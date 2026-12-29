@@ -111,7 +111,9 @@ internal sealed partial class ScannerManager
     }
     bool IndependentChanging=>independentPending.Count>0||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null;
     internal static bool CanRebuildStandaloneExit(int parent,string group,int ocaType)=>parent==0&&string.IsNullOrWhiteSpace(group)&&ocaType is 0 or 2 or 3;
-    internal static string FirstExitGroup(int parent,string group)=>parent==0?"":group;
+    internal static string FirstExitGroup(int parent,string group)=>group;
+    string NewExitGroup()=> "ASJR-P-"+Math.Max(nextBrokerOrderId,requestId+1)+"-"+Guid.NewGuid().ToString("N")[..12];
+    internal static bool CanJoinExitGroup(int perm,int existingParent,int requestedParent,string group,int type,bool transmit,bool changing)=>perm>0&&existingParent==requestedParent&&ExitGroupVerified(group,group,type)&&transmit&&!changing;
     internal static bool ExitGroupVerified(string expected,string observed,int type)=>!string.IsNullOrWhiteSpace(expected)&&expected==observed&&type==2;
     internal static bool PairOrderMatches(WorkspaceOrder existing,WorkspaceOrder observed,double position,double expectedPosition,double filled,bool owned,int parent)=>
         position==expectedPosition&&position!=0&&owned&&filled==0&&parent==0&&existing.PermId>0&&
@@ -146,49 +148,68 @@ internal sealed partial class ScannerManager
     double ObservedFilled(WorkspaceOrder o)=>brokerFilled.GetValueOrDefault(OrderKey(o.ClientId,o.Id,o.PermId));
     bool OwnedWorking(WorkspaceOrder o,string account)=>o.Account==account&&o.ClientId==config.Int("Connection","ClientId")&&o.Id>0&&CanModifyBrokerState(o.Status)&&ExitSource(o)!=null;
     bool IsNamedExit(WorkspaceOrder o)=>Int(ExitSource(o),"ParentId")>0||Str(ExitSource(o),"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal);
+    public string LogExitRejection(WorkspaceContract c,string account,bool stop,double price,string reason){
+        AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,stop?"SL":"TP","EXIT NOT SENT",double.IsFinite(price)&&price>0?price:null,stop?"STP":"LMT",Detail:reason));
+        return paperMessage=reason;
+    }
     public string AddIndependentExit(WorkspaceContract c,string account,bool stop,double price){
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return "New TP/SL orders require the regular trading session (RTH).";
-        if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode||PaperCloseBusy||IndependentChanging||!ExitSnapshotFresh())return "Wait for a fresh verified IBKR order and position snapshot.";
-        if(!double.IsFinite(price)||price<=0)return "Enter a valid exit price.";
-        if(ActivePapers(c.ConId,account).Any())return "Reconnect to recover existing tracked orders before adding exits.";
+        string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
+        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return Reject("New TP/SL orders require the regular trading session (RTH).");
+        if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode||PaperCloseBusy||IndependentChanging||!ExitSnapshotFresh())return Reject("Wait for a fresh verified IBKR order and position snapshot.");
+        if(!double.IsFinite(price)||price<=0)return Reject("Enter a valid exit price.");
+        if(ActivePapers(c.ConId,account).Any())return Reject("Reconnect to recover existing tracked orders before adding exits.");
         var all=WorkingFor(c.ConId,account);
-        if(all.Any(o=>!OwnedWorking(o,account)))return "Unverified or other-client orders exist; cannot safely add an exit.";
+        if(all.Any(o=>!OwnedWorking(o,account)))return Reject("Unverified or other-client orders exist; cannot safely add an exit.");
         double pos=chartBrokerPositions.TryGetValue((account,c.ConId),out var position)?position.Quantity:0;
         var entries=all.Where(o=>!IsNamedExit(o)).ToArray();
         var exits=all.Where(IsNamedExit).ToArray();
         int parent=0;double qty;bool buy;double reference;
         if(pos==0&&entries.Length==1&&entries[0].Type=="LMT"&&ObservedFilled(entries[0])==0&&entries[0].Limit is >0){
             var entry=entries[0];parent=entry.Id;qty=entry.Quantity;buy=entry.Action=="BUY";reference=entry.Limit.Value;
-            if(exits.Any(o=>Int(ExitSource(o),"ParentId")!=parent))return "Ambiguous entry/exit association.";
+            if(exits.Any(o=>Int(ExitSource(o),"ParentId")!=parent))return Reject("Ambiguous entry/exit association.");
         }else if(pos!=0&&entries.Length==0&&position is not null&&position.Average>0){
             qty=Math.Abs(pos);buy=pos>0;reference=GrossFillReference(account,c.ConId,pos)??position.Average;
-        }else return "Select a ticker with one unfilled limit entry or a verified filled position and no other pending entries.";
-        if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty))return "Unsupported exit quantity.";
-        if(exits.Any(o=>o.Type==(stop?"STP":"LMT")))return "That exit already exists; drag its chart line instead.";
-        if(exits.Length>1||exits.Any(o=>o.Action!=(buy?"SELL":"BUY")||o.Quantity!=qty||ObservedFilled(o)!=0||o.Type is not ("LMT" or "STP")))return "Existing exits are not safe to pair.";
-        string group=exits.Length==0?FirstExitGroup(parent,"ASJR-EXIT-"+account+"-"+Math.Max(nextBrokerOrderId,requestId+1)):Str(ExitSource(exits[0]),"OcaGroup");
+        }else return Reject("Select a ticker with one unfilled limit entry or a verified filled position and no other pending entries.");
+        if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty))return Reject("Unsupported exit quantity.");
+        if(exits.Any(o=>o.Type==(stop?"STP":"LMT")))return Reject("That exit already exists; drag its chart line instead.");
+        if(exits.Length>1||exits.Any(o=>o.Action!=(buy?"SELL":"BUY")||o.Quantity!=qty||ObservedFilled(o)!=0||o.Type is not ("LMT" or "STP")))return Reject("Existing exits are not safe to pair.");
+        string group=exits.Length==0?FirstExitGroup(parent,NewExitGroup()):Str(ExitSource(exits[0]),"OcaGroup");
         price=ChartOrderDraft.Round(price);
-        if(parent>0&&(stop?(buy?price>=reference:price<=reference):(buy?price<=reference:price>=reference)))return "Exit must be on the correct side of the pending entry.";
-        if(parent==0&&stop&&(!ChartQuote.Fresh(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=c.ConId||(buy?price>=ChartQuote.Bid!.Value:price<=ChartQuote.Ask!.Value)))return "Stop must be on the correct side of a fresh matching spread.";
-        if(exits.Length==1){double? other=exits[0].Type=="STP"?exits[0].Stop:exits[0].Limit;if(other is not >0||(stop?(buy?price>=other.Value:price<=other.Value):(buy?price<=other.Value:price>=other.Value)))return "TP and SL prices cross.";}
-        // An exit attached to a still-working parent keeps the original OCA policy.
-        // A single exit on an already-filled position is an ordinary standalone order.
-        if(exits.Length==1&&!ExitGroupVerified(group,group,Int(ExitSource(exits[0]),"OcaType"))){
+        if(parent>0&&(stop?(buy?price>=reference:price<=reference):(buy?price<=reference:price>=reference)))return Reject("Exit must be on the correct side of the pending entry.");
+        if(parent==0&&stop&&(!ChartQuote.Fresh(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=c.ConId||(buy?price>=ChartQuote.Bid!.Value:price<=ChartQuote.Ask!.Value)))return Reject("Stop must be on the correct side of a fresh matching spread.");
+        if(exits.Length==1){double? other=exits[0].Type=="STP"?exits[0].Stop:exits[0].Limit;if(other is not >0||(stop?(buy?price>=other.Value:price<=other.Value):(buy?price<=other.Value:price>=other.Value)))return Reject("TP and SL prices cross.");}
+        // Reserve a unique OCA group on the first exit, and join only its broker-verified group.
+        // Never revise OCA properties or cancel an existing exit just to add a second one.
+        WorkspaceOrder? sibling=null;
+        if(exits.Length==1){
             var old=exits[0];var source=ExitSource(old);
-            if(pos==0||!CanRebuildStandaloneExit(Int(source,"ParentId"),group,Int(source,"OcaType"))||recoveredEditRequested.ContainsKey(old.Id)||recoveredCancelRequested.Contains(old.Id))
-                return "Existing exit lacks verified overfill-protected grouping; no second exit submitted.";
-            return BeginExitPairRebuild(c,account,old,pos,buy,stop,price);
+            if(!CanJoinExitGroup(old.PermId,Int(source,"ParentId"),parent,group,Int(source,"OcaType"),
+                Str(source,"Transmit").Equals("True",StringComparison.OrdinalIgnoreCase),recoveredEditRequested.ContainsKey(old.Id)||recoveredCancelRequested.Contains(old.Id)))
+                return Reject("Existing exit has no matching broker-confirmed OCA type 2 group. It was left unchanged; cancel and recreate only if you choose to migrate it.");
+            sibling=old;
         }
-        return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group);
+        return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group,sibling);
     }
-    string SendIndependentExit(WorkspaceContract c,string account,bool buy,int qty,int parent,bool stop,double price,string group){
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return paperMessage="RTH ended; no new exit sent. Check IBKR protection immediately.";
-        if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)return "Broker order ID unavailable.";
+    string SendIndependentExit(WorkspaceContract c,string account,bool buy,int qty,int parent,bool stop,double price,string group,WorkspaceOrder? sibling=null){
+        string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
+        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return Reject("RTH ended; no new exit sent. Check IBKR protection immediately.");
+        if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)return Reject("Broker order ID unavailable.");
         int id=Math.Max(nextBrokerOrderId,requestId+1);
         requestId=id;nextBrokerOrderId=id+1;
-        try{var order=ib.BuildPaperExit(id,account,buy,qty,parent,stop,price,group);RegisterIndependent(c,account,order);ib.PlacePaperOrder(id,c.Contract,order);
+        try{var order=ib.BuildPaperExit(id,account,buy,qty,parent,stop,price,group,true);
+            if(sibling is {} old){
+                AuditBrokerOrder(old,"OCA JOIN REQUEST",detail:$"Join {(stop?"SL":"TP")} #{id} to broker group {group}; existing order untouched.");
+                if(parent==0){
+                    int stopId=stop?id:old.Id,targetId=stop?old.Id:id;
+                    double stopPrice=stop?price:old.Stop!.Value,targetPrice=stop?old.Limit!.Value:price;
+                    var pair=new ExitPairSubmission(c,account,old,stopId,targetId,buy,qty,stopPrice,targetPrice,DateTimeOffset.UtcNow);
+                    exitPairSubmission=pair;RetainPairIds(pair);pairEchoes.Clear();
+                    pairEchoes[old.Id]=(old,group,2,true,0);pairSubmissionNextSnapshot=DateTimeOffset.UtcNow.AddSeconds(1);
+                }
+            }
+            RegisterIndependent(c,account,order);ib.PlacePaperOrder(id,c.Contract,order);
             return paperMessage=$"{(stop?"SL":"TP")} #{id} submitted; waiting for IBKR.";}
-        catch(Exception ex){return paperMessage="Exit submission uncertain — check Gateway/TWS: "+ex.GetBaseException().Message;}
+        catch(Exception ex){return Reject("Exit submission uncertain — check Gateway/TWS: "+ex.GetBaseException().Message);}
     }
     string BeginExitPairRebuild(WorkspaceContract c,string account,WorkspaceOrder existing,double pos,bool buy,bool newStop,double newPrice){
         var key=OrderKey(existing.ClientId,existing.Id,existing.PermId);
@@ -360,7 +381,7 @@ internal sealed partial class ScannerManager
         }
         if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty)){Finish("Invalid remaining quantity; no replacement sent.");return;}
         Finish("IBKR cancelled both exits; replacing only the preserved sibling with a new broker ID.");
-        SendIndependentExit(r.Contract,r.Account,buy,(int)qty,parent,r.Keep.Type=="STP",r.Price,parent==0?"":"ASJR-EXIT-"+r.Account+"-"+Math.Max(nextBrokerOrderId,requestId+1));
+        SendIndependentExit(r.Contract,r.Account,buy,(int)qty,parent,r.Keep.Type=="STP",r.Price,FirstExitGroup(parent,NewExitGroup()));
     }
     readonly Dictionary<int,string> terminalIndependent=new();
     readonly HashSet<(int,string)> orderBeepAcks=new();

@@ -146,6 +146,8 @@ function drawOrders(p){
        const fresh=draft.find(x=>x.name===current.name&&x.orderId===current.orderId&&x.caption===current.caption),bounds=p.plot.getBoundingClientRect(),y=ev.clientY-bounds.top,x=ev.clientX-bounds.left,value=commit?getPrice(ev):NaN;
        if(commit&&moved&&x>=0&&x<=p.scale.axis&&y>=0&&y<=p.scale.floor&&fresh?.[flag]&&fresh.exitHandleVersion===current.exitHandleVersion&&row.token===snapshot?.token&&Number.isFinite(value)&&value>0)
         send({type:"exitDrag",token:row.token,name,price:value,orderId:current.orderId,version:current.exitHandleVersion});
+       else if(commit&&moved&&row.token===snapshot?.token)
+        send({type:"exitDragRejected",token:row.token,name,price:Number.isFinite(value)?value:0,reason:!fresh?.[flag]?"Exit no longer actionable or already exists.":fresh.exitHandleVersion!==current.exitHandleVersion?"Position or exit context changed during drag.":"Drop the exit inside the price chart."});
        drawOrders(p);
       };
       grip.onpointerup=ev=>finish(ev,true);grip.onpointercancel=ev=>finish(ev,false);grip.onlostpointercapture=ev=>finish(ev,false);

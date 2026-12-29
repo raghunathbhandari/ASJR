@@ -23,6 +23,7 @@ internal sealed class WebChartWorkspace : UserControl
     public event Action<string,double,int>? DraftMoved;
     public event Action<string,int>? OrderCancelRequested;
     public event Action<string,double,int,int>? ExitHandleDragged;
+    public event Action<string,double,string>? ExitHandleRejected;
     public WebChartWorkspace(string home)
     {
         profilePath=Path.Combine(home,"WebView2");
@@ -64,6 +65,7 @@ internal sealed class WebChartWorkspace : UserControl
             if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
                 DraftMoved?.Invoke(n.GetString()!,price,m.TryGetProperty("orderId",out var moveId)&&moveId.TryGetInt32(out int moving)?moving:0);
             if(type=="exitDrag"&&m.TryGetProperty("name",out var en)&&en.GetString() is ("TP" or "SL")&&m.TryGetProperty("price",out var ep)&&ep.TryGetDouble(out double exitPrice)&&double.IsFinite(exitPrice)&&exitPrice>0&&m.TryGetProperty("orderId",out var ei)&&ei.TryGetInt32(out int entryId)&&entryId>=0&&m.TryGetProperty("version",out var ev)&&ev.TryGetInt32(out int version))ExitHandleDragged?.Invoke(en.GetString()!,exitPrice,entryId,version);
+            if(type=="exitDragRejected"&&m.TryGetProperty("name",out var rn)&&rn.GetString() is ("TP" or "SL")&&m.TryGetProperty("price",out var rp)&&rp.TryGetDouble(out double rejectedPrice)&&m.TryGetProperty("reason",out var rr)&&rr.GetString() is {} reason)ExitHandleRejected?.Invoke(rn.GetString()!,rejectedPrice,reason);
             if(type=="orderCancel"&&m.TryGetProperty("name",out var cn)&&cn.GetString() is ("Entry" or "SL" or "TP")&&m.TryGetProperty("orderId",out var cid)&&cid.TryGetInt32(out int id)&&id>=0)OrderCancelRequested?.Invoke(cn.GetString()!,id);
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }

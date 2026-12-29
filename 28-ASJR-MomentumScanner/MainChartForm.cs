@@ -18,6 +18,7 @@ internal sealed class MainChartForm : Form
     readonly HashSet<string> clearedActivity=new(StringComparer.Ordinal);
     bool includeSL,includeTP;
     int draftHandleVersion,brokerHandleVersion;
+    string brokerExitHandleKey="";
     readonly ThemeButton addSL=new(){Text="+ Add SL",Width=109},addTP=new(){Text="+ Add TP",Width=109};
     readonly Label brokerNotice=new(){AutoSize=true,MaximumSize=new Size(239,0)};
     bool editBroker;
@@ -165,6 +166,10 @@ internal sealed class MainChartForm : Form
         else notice.Text="Broker bracket changed; review again.";
         RefreshActivity();
     }
+    void RejectExitHandle(string name,double price,string reason){
+        if(!contextCurrent()||historical||selected is not {} c||manager.TradingAccount is not {} account)return;
+        notice.Text=manager.LogExitRejection(c,account,name=="SL",price,reason);RefreshActivity();
+    }
     void DragExitHandle(string name,double price,int entryId,int version){
         if(name is not ("TP" or "SL")||!contextCurrent()||selected is not {} c||historical||!double.IsFinite(price)||price<=0)return;
         price=ChartOrderDraft.Round(price);if(price<=0)return;
@@ -177,10 +182,10 @@ internal sealed class MainChartForm : Form
         }
         // Broker-side additions retain the existing direct Add Exit workflow. Never
         // reinterpret a stale entry handle, an ambiguous net position or a local preview.
-        if(draft!=null||version!=brokerHandleVersion||manager.TradingAccount is not {} account)return;
+        if(draft!=null||version!=brokerHandleVersion||manager.TradingAccount is not {} account){RejectExitHandle(name,price,"Exit handle context changed during drag; retry on the current position.");return;}
         var lines=manager.PaperDisplay(c.ConId);
         var entries=lines.Where(x=>x.Name=="Entry"&&x.OrderId!=0).ToArray();
-        if(entries.Length!=1||entries[0].OrderId!=entryId||!entries[0].CanCancel||entries[0].Side==0||lines.Any(x=>x.Name==name))return;
+        if(entries.Length!=1||entries[0].OrderId!=entryId||!entries[0].CanCancel||entries[0].Side==0||lines.Any(x=>x.Name==name)){RejectExitHandle(name,price,"Exit handle is no longer actionable or the requested exit already exists.");return;}
         notice.Text=manager.AddIndependentExit(c,account,stopExit,price);RefreshActivity();
     }
     void AddExit(bool isStop){
@@ -248,10 +253,14 @@ internal sealed class MainChartForm : Form
             SendTradeLines(selected==null?[]:manager.PaperDisplay(selected.ConId));
         }finally{updating=false;}
     }
+    internal static string BrokerExitHandleKey(int conId,string? account,bool single,ChartTradeLine[] working)=>
+        $"{conId}|{account}|{single}|"+string.Join("|",working.OrderBy(x=>x.Name).ThenBy(x=>x.OrderId).Select(x=>FormattableString.Invariant($"{x.Name}:{x.OrderId}:{x.Side}:{x.Quantity}:{x.Price}:{x.ClosePosition}:{(x.Name=="Entry"&&x.CanCancel)}")));
     void SendTradeLines(ChartTradeLine[] working){
-        // A local preview never disables unrelated verified broker actions.
-        brokerHandleVersion++;
+        // A local preview never disables unrelated verified broker actions. Ignore cosmetic
+        // refreshes for exit handles; revalidate the actual position and exit set on drop.
         bool single=draft==null&&!historical&&manager.TradingAccount!=null&&working.Count(x=>x.Name=="Entry"&&x.OrderId!=0)==1;
+        string key=BrokerExitHandleKey(selected?.ConId??0,manager.TradingAccount,single,working);
+        if(key!=brokerExitHandleKey){brokerExitHandleKey=key;brokerHandleVersion++;}
         var brokerLines=working.Select(x=>x.Name=="Entry"?x with{
             CanDragTP=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="TP"),
             CanDragSL=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="SL"),ExitHandleVersion=brokerHandleVersion}:x).ToArray();
@@ -322,6 +331,7 @@ internal sealed class MainChartForm : Form
                 webChart.OrderCancelRequested+=CancelChartOrder;
                 webChart.DraftMoved+=MoveChartOrder;
                 webChart.ExitHandleDragged+=DragExitHandle;
+                webChart.ExitHandleRejected+=RejectExitHandle;
                 webChart.Failed+=reason=>{
                     if(closed)return;
                     webUnavailable=true;var old=webChart;webChart=null;
