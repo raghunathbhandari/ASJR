@@ -110,6 +110,16 @@ internal sealed partial class ScannerManager
         }
     }
     bool IndependentChanging=>independentPending.Count>0||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null;
+    // A pending submission on another ticker must not disable actions on this verified position.
+    // Actual close / OCA reconciliation still serializes its own broker snapshot sequence.
+    internal static bool PositionActionsBlocked(bool actualClose,bool reconciliation,bool samePositionPending)=>actualClose||reconciliation||samePositionPending;
+    bool PositionChangeBlocked(string account,int conId)=>PositionActionsBlocked(ActualCloseBusy,exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null,independentPending.Values.Any(p=>p.Account==account&&p.Contract==conId));
+    string PositionChangeBlockReason(string account,int conId){
+        if(ActualCloseBusy)return "A position close is still being verified by IBKR.";
+        if(exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null)return "An OCA/exit reconciliation is still being verified by IBKR.";
+        var ids=independentPending.Where(p=>p.Value.Account==account&&p.Value.Contract==conId).Select(p=>"#"+p.Key).ToArray();
+        return ids.Length==0?"Broker position/order not verified.":$"Awaiting IBKR acknowledgement for {string.Join(", ",ids)} on this ticker; no duplicate order sent.";
+    }
     internal static bool CanRebuildStandaloneExit(int parent,string group,int ocaType)=>parent==0&&string.IsNullOrWhiteSpace(group)&&ocaType is 0 or 2 or 3;
     internal static string FirstExitGroup(int parent,string group)=>group;
     string NewExitGroup()=> "ASJR-P-"+Math.Max(nextBrokerOrderId,requestId+1)+"-"+Guid.NewGuid().ToString("N")[..12];
@@ -154,7 +164,9 @@ internal sealed partial class ScannerManager
     }
     public string AddIndependentExit(WorkspaceContract c,string account,bool stop,double price,bool explicitPrice=false){
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
-        if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode||PaperCloseBusy||IndependentChanging||!ExitSnapshotFresh())return Reject("Wait for a fresh verified IBKR order and position snapshot.");
+        if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode)return Reject("Verified IBKR account and connection required.");
+        if(PositionChangeBlocked(account,c.ConId))return Reject(PositionChangeBlockReason(account,c.ConId));
+        if(!ExitSnapshotFresh())return Reject("Wait for a fresh IBKR position and order snapshot; retry after refresh.");
         if(!double.IsFinite(price)||price<=0)return Reject("Enter a valid exit price.");
         if(ActivePapers(c.ConId,account).Any())return Reject("Reconnect to recover existing tracked orders before adding exits.");
         var all=WorkingFor(c.ConId,account);

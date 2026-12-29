@@ -151,12 +151,16 @@ internal sealed partial class ScannerManager
         double? price=requested??(o.Type=="STP"?o.Stop:o.Type=="LMT"?o.Limit:null);
         AddPaperActivity(new(DateTimeOffset.UtcNow,o.Account,o.Symbol,o.Id,"Broker",evt,price,o.Type,executed,quantity??o.Quantity,Detail:detail));
     }
+    public string LogChartCancelRejected(WorkspaceContract c,string account,string name,int id,string? reason=null){
+        reason??=PositionChangeBlocked(account,c.ConId)?PositionChangeBlockReason(account,c.ConId):"Order is not verified as working under this API client/account, or cancellation already requested.";
+        AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,id,name,"CANCEL NOT SENT",Detail:reason));return paperMessage=reason;
+    }
     public bool PaperCanCancelRecovered(int conId,int id)
     {
         if(id<=0||exitRestore!=null||ActualCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
         int client=config.Int("Connection","ClientId");
         var matched=chartBrokerOrders.Values.Where(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&CanCancelBrokerState(o.Status)).ToArray();
-        return matched.Length==1&&(!PaperCloseBusy||PairXRecoveryAvailable&&IsNamedExit(matched[0]));
+        return matched.Length==1&&(!PositionChangeBlocked(account,conId)||PairXRecoveryAvailable&&IsNamedExit(matched[0]));
     }
     readonly Dictionary<int,DateTimeOffset> recoveredEditRequested=new();
     readonly Dictionary<int,double> recoveredEditPrice=new();
@@ -167,7 +171,7 @@ internal sealed partial class ScannerManager
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
-        if(PaperCloseBusy||!PaperCanCancelRecovered(conId,id)||closeOrders.ContainsKey(id))return false;
+        if(PaperAccount is not {} account||PositionChangeBlocked(account,conId)||!PaperCanCancelRecovered(conId,id)||closeOrders.ContainsKey(id))return false;
         if(recoveredEditRequested.ContainsKey(id))return false;
         int client=config.Int("Connection","ClientId");
         return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&CanModifyBrokerState(k.Value.Status)&&brokerFilled.GetValueOrDefault(k.Key)<k.Value.Quantity&&(k.Value.Type!="STP"||brokerFilled.GetValueOrDefault(k.Key)==0)&&chartRecoveredOrderObjects.ContainsKey(k.Key));

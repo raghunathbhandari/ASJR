@@ -128,8 +128,12 @@ internal sealed class MainChartForm : Form
     void CancelChartOrder(string name,int orderId){
         int leg=name switch{"Entry"=>0,"TP"=>1,"SL"=>2,_=>-1};
         if(!contextCurrent()||selected is not { } c)return;
-        if(orderId==0){if(draft!=null&&!editBroker){if(leg==2){includeSL=false;DisplayDraft();}else if(leg==1){includeTP=false;DisplayDraft();}else ClearDraft();}return;}
-        if(manager.TradingAccount is not { } account)return;
+        if(orderId==0){if(draft!=null&&!editBroker){if(leg==2){includeSL=false;DisplayDraft();}else if(leg==1){includeTP=false;DisplayDraft();}else ClearDraft();}else notice.Text="No bound broker order ID; no order sent.";return;}
+        if(manager.TradingAccount is not { } account){notice.Text="Verified IBKR account required; no order sent.";return;}
+        var positionLines=manager.PaperDisplay(c.ConId).Where(x=>x.OrderId==orderId).ToArray();
+        if(positionLines.Length!=1||positionLines[0].Name!=name){notice.Text=manager.LogChartCancelRejected(c,account,name,orderId,"Order is no longer visible or broker identity is ambiguous; no order sent.");RefreshActivity();return;}
+        bool positionIntent=leg==0&&positionLines[0].ClosePosition;
+        if(positionIntent&&ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow)==null){notice.Text=manager.LogPositionCloseBlocked(c,account,"Market Close is only available during RTH; no order was sent.");RefreshActivity();return;}
         bool recovered=leg==0&&manager.PaperCanCloseRecovered(c.ConId,orderId);
         if(recovered||leg==0&&manager.PaperCanClosePosition(c.ConId,orderId)){
             string? kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
@@ -137,11 +141,12 @@ internal sealed class MainChartForm : Form
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=recovered?manager.BeginRecoveredClose(c,account,orderId,kind):manager.BeginPaperClose(c,account,orderId,kind);
             return;
         }
+        if(positionIntent){notice.Text=manager.LogPositionCloseBlocked(c,account);RefreshActivity();return;}
         if(manager.PaperCanCancelRecovered(c.ConId,orderId)){
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=manager.CancelRecoveredPaperOrder(c,account,orderId);
             return;
         }
-        if(!manager.PaperCanCancelLeg(c.ConId,leg,orderId))return;
+        if(!manager.PaperCanCancelLeg(c.ConId,leg,orderId)){notice.Text=manager.LogChartCancelRejected(c,account,name,orderId);RefreshActivity();return;}
         if(!contextCurrent()||selected?.ConId!=c.ConId||manager.TradingAccount!=account)return;
         notice.Text=manager.CancelPaperLeg(c,account,leg,orderId);RefreshActivity();
     }
@@ -185,7 +190,12 @@ internal sealed class MainChartForm : Form
         if(draft!=null||version!=brokerHandleVersion||manager.TradingAccount is not {} account){RejectExitHandle(name,price,"Exit handle context changed during drag; retry on the current position.");return;}
         var lines=manager.PaperDisplay(c.ConId);
         var entries=lines.Where(x=>x.Name=="Entry"&&x.OrderId!=0).ToArray();
-        if(entries.Length!=1||entries[0].OrderId!=entryId||!entries[0].CanCancel||entries[0].Side==0||lines.Any(x=>x.Name==name)){RejectExitHandle(name,price,"Exit handle is no longer actionable or the requested exit already exists.");return;}
+        if(entries.Length!=1||entries[0].OrderId!=entryId||!ExitHandleIntent(entries[0])){RejectExitHandle(name,price,"Select one current broker position or pending limit entry; no order sent.");return;}
+        var existing=lines.Where(x=>x.Name==name).ToArray();
+        if(existing.Length>0){
+            if(existing.Length!=1||existing[0].OrderId<=0||lines.Count(x=>x.OrderId==existing[0].OrderId)!=1||!existing[0].Movable){RejectExitHandle(name,price,"Existing exit cannot be uniquely verified for modification; no duplicate sent.");return;}
+            MoveChartOrder(name,price,existing[0].OrderId);return;
+        }
         notice.Text=manager.AddIndependentExit(c,account,stopExit,price,explicitPrice:true);RefreshActivity();
     }
     void AddExit(bool isStop){
@@ -253,17 +263,21 @@ internal sealed class MainChartForm : Form
             SendTradeLines(selected==null?[]:manager.PaperDisplay(selected.ConId));
         }finally{updating=false;}
     }
+    internal static bool ExitHandleIntent(ChartTradeLine x)=>x.Name=="Entry"&&x.OrderId!=0&&x.Side!=0&&x.Quantity>0&&(x.ClosePosition||x.OrderType=="LMT");
     internal static string BrokerExitHandleKey(int conId,string? account,bool single,ChartTradeLine[] working)=>
-        $"{conId}|{account}|{single}|"+string.Join("|",working.OrderBy(x=>x.Name).ThenBy(x=>x.OrderId).Select(x=>FormattableString.Invariant($"{x.Name}:{x.OrderId}:{x.Side}:{x.Quantity}:{x.Price}:{x.ClosePosition}:{(x.Name=="Entry"&&x.CanCancel)}")));
+        $"{conId}|{account}|{single}|"+string.Join("|",working.OrderBy(x=>x.Name).ThenBy(x=>x.OrderId).Select(x=>FormattableString.Invariant($"{x.Name}:{x.OrderId}:{x.Side}:{x.Quantity}:{x.Price}:{x.ClosePosition}:{ExitHandleIntent(x)}")));
+    internal static ChartTradeLine InteractiveBrokerLine(ChartTradeLine x,int version,bool historical,bool hasDraft)=>x with{
+        CanCancel=!historical&&(x.OrderId!=0||!hasDraft),CanDragTP=!historical&&x.Name=="Entry"&&x.OrderId!=0,
+        CanDragSL=!historical&&x.Name=="Entry"&&x.OrderId!=0,ExitHandleVersion=version};
     void SendTradeLines(ChartTradeLine[] working){
         // A local preview never disables unrelated verified broker actions. Ignore cosmetic
         // refreshes for exit handles; revalidate the actual position and exit set on drop.
         bool single=draft==null&&!historical&&manager.TradingAccount!=null&&working.Count(x=>x.Name=="Entry"&&x.OrderId!=0)==1;
         string key=BrokerExitHandleKey(selected?.ConId??0,manager.TradingAccount,single,working);
         if(key!=brokerExitHandleKey){brokerExitHandleKey=key;brokerHandleVersion++;}
-        var brokerLines=working.Select(x=>x.Name=="Entry"?x with{
-            CanDragTP=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="TP"),
-            CanDragSL=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="SL"),ExitHandleVersion=brokerHandleVersion}:x).ToArray();
+        // Displayed broker controls are intents, never permission lamps. Exact identity, duplicate
+        // and session checks occur only when the user clicks/drops. No synthetic broker orders.
+        var brokerLines=working.Select(x=>InteractiveBrokerLine(x,brokerHandleVersion,historical,draft!=null)).ToArray();
         var lines=draft==null?brokerLines:brokerLines.Concat(draft.Lines(true).Where(x=>x.Name=="Entry"||x.Name=="SL"&&includeSL||x.Name=="TP"&&includeTP).Select(x=>x with{CanCancel=true,Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?"MKT":"LMT",CanDragTP=x.Name=="Entry"&&!editBroker&&!historical,CanDragSL=x.Name=="Entry"&&!editBroker&&!historical,ExitHandleVersion=draftHandleVersion})).ToArray();
         for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);
     }

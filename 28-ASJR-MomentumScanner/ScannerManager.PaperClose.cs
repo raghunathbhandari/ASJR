@@ -191,8 +191,14 @@ internal sealed partial class ScannerManager
     }
     RecoveredClose? recoveredClose;
     readonly HashSet<(string,int)> uncertainRecoveredCloses=new();
-    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&(!PaperCloseBusy||PairXRecoveryAvailable)&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
+    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&(!PositionChangeBlocked(account,conId)||PairXRecoveryAvailable)&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
     readonly Dictionary<int,(int Perm,string Status,double Filled)> pairTerminalEvidence=new();
+    public string LogPositionCloseBlocked(WorkspaceContract c,string account,string? reason=null){
+        reason??=PositionChangeBlocked(account,c.ConId)?PositionChangeBlockReason(account,c.ConId):
+            uncertainRecoveredCloses.Contains((account,c.ConId))?"Prior close outcome uncertain; verify IBKR before another close.":"Position is not verified for a market close; refresh broker reports.";
+        AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,"Close","CLOSE NOT SENT",Detail:reason));
+        return paperMessage=reason;
+    }
     public string BeginRecoveredClose(WorkspaceContract c,string account,int id,string kind){
         if(PaperAccount!=account||!PaperCanCloseRecovered(c.ConId,id))return "No verified recovered position to close.";
         if(!CloseQuoteReady(c.ConId,kind,DateTimeOffset.UtcNow))return "Close session changed or matching fresh real-time bid/ask unavailable.";

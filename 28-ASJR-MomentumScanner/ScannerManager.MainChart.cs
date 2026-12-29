@@ -56,7 +56,8 @@ internal sealed partial class ScannerManager
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
     public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
     public void RefreshChartBrokerOrders(bool force=false){
-        if(!ApiConnected||HistoricalMode||PaperCloseBusy&&!(PairXRecoveryAvailable&&exitPairRebuild==null&&exitPairSubmission==null))return;
+        if(!ApiConnected||HistoricalMode||ActualCloseBusy||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null)return;
+        // Read-only snapshots can reconcile ordinary pending requests; do not freeze the chart while waiting.
         if(!BrokerRefreshDue(DateTimeOffset.UtcNow-workspaceReportStart,brokerSnapshotDirty,force))return;
         RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested);
     }
