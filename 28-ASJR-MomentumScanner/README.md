@@ -21,6 +21,12 @@
 
 - V2.0.40: operator confirmed a TP SELL order created by dragging from the existing position is now visible in IBKR Mobile. This validates the tested standalone TP visibility path, not all other exit combinations or exchange execution. The operator subsequently confirmed TP created using the + Add TP button is also visible in IBKR Mobile. Both dragged and button-created standalone TP visibility paths now have operator confirmation. No exact new order IDs or full callback metadata supplied. OCA pair promotion and standalone SL visibility still require validation.
 
+
+### Operator API-log validation — 29 Dec 2026, 20:05–20:09 UK
+
+- COHR standalone SELL LMT exits #3151/#3152/#3209/#3210: broker reports ParentId=0, Transmit=True, empty OcaGroup, GTC and OutsideRth=True on new orders. IBKR assigns nonzero PermId and normalizes OcaType from outgoing 0 to returned 3 even with no group. A blank group means no OCA linkage regardless of that default OcaType. #3152, #3209 and #3210 reached Submitted; #3151, #3152 and #3209 cancelled with zero filled and response 202. #3209 modified 253.48→255.32 in ~1 second; #3210 modified 253.48→255.35 within the same second and was last observed Submitted (not filled or cancelled in supplied log).
+- ANT short entry bracket #3232/#3233/#3234: entry SELL LMT 150.01 ×1 filled 150.02 at 20:09:20 UK. TP BUY LMT 149.57 and SL BUY STP 150.54, Qty 1, both ParentId=3232, Transmit=True in broker echoes, OcaType=2 and same broker-returned OcaGroup 1725712820 (parent PermId). Broker normalized the requested group string to its numeric group identifier. Before parent fill TP held child and SL held child,trigger; after fill TP progressed to Submitted at 20:09:21 and SL remained PreSubmitted with WhyHeld=trigger. This verifies bracket transmission/attachment and parent fill; no exit fill or sibling cancellation demonstrated. Post-fill standalone-to-OCA promotion (parent=0) remains untested; if the broker normalizes that group's name too, exact-name verification intentionally refuses the second exit pending further investigation.
+
 ## Release 2.0.39 — chart order heads and draggable exit controls
 
 - Main order/position head: one X, green TP and red SL. TP and SL lines each have only one X; no duplicate cancel buttons. Keep the compact order head anchored near the right-middle of the chart and bold price text separate from the scale.
