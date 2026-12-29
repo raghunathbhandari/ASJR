@@ -1,3 +1,47 @@
+# ASJR Momentum Scanner — V2.0.35
+
+**Documentation baseline: 29 December 2026 (UK).** V2 release and build status below are based on the development-session handover; the V2 implementation and deployment have not been independently verified against this repository snapshot.
+
+## Current V2 workflow
+
+Discover candidates using the IBKR scanner, review momentum/news/volume and open the chart for manual execution. Scanner refresh and order submission are independent. No automatic strategy execution is implied.
+
+- IBKR API is the authoritative source for orders, executions, positions and account information. Do not persist order state in the local database or require a locally created order to display it.
+- Load broker orders when a chart opens, including orders created externally, subject to API visibility and permissions. Support multiple orders on the same or different symbols.
+- Chart controls: entry, stop loss (SL), take profit (TP), actual fill-price line, and visible X controls. Pending entry X cancels; filled entry X requests a market close (extended-hours handling applies). SL/TP remain adjustable after entry fills.
+- Reports: positions and order book show gain/loss; each position row has Close and pending orders can be cancelled from the order book. Calculate unrealized P&L using broker fill/average cost, current price, signed quantity and applicable multiplier; distinguish pending-order reference values from actual position P&L. Currency and commissions must not be assumed.
+- No application confirmation popups for order actions; execution beep requested. Retain risk checks and visible error/status reporting.
+- Same execution logic for either configured IBKR connection; no hard-coded restriction to port 4002. Display connected account and port. Trading requires appropriate API permissions (read-only disabled), unlike historical V1 discovery-only setup.
+
+## V2.0.35 — latest reported release
+
+- Close button on every Reports → Positions row.
+- Removed port 4002 restriction; shared order logic across configured connections.
+- Connected account and port remain visible.
+- Immediate position refresh requested after broker fill or terminal order callback, normally on next 500 ms UI tick, replacing reliance on the 15-second snapshot interval.
+- Existing risk checks and no-popup behavior retained.
+- Release build and self-tests reported passed. Use the existing PowerShell update script; its exact path and release artifact are not verified here.
+
+### Execution timing review (NVDA #1097, 29 Dec, UK)
+
+| Stage | Time |
+|---|---|
+| Submit | 12:44:00 |
+| IBKR acknowledgement | 12:44:01 |
+| Actual fill | 12:44:06 |
+
+Total 6 seconds: 1 second to acknowledgement, 5 seconds thereafter. Submission goes directly to IBKR without waiting for scanner cycle. Extended-hours MKT uses a marketable limit order; a fill is not guaranteed. UI refresh target is separate from broker execution latency and is not a measured guarantee.
+
+## Validation and handover
+
+See [SESSION_HANDOVER.md](SESSION_HANDOVER.md) for outstanding runtime checks and next-session priorities. Earlier V2 patch-by-patch history is not available in the supplied handover; do not invent release numbers.
+
+---
+
+## Historical V1 reference (superseded for trading)
+
+The following retained V1 guide describes discovery-only behavior and historical setup. Its read-only API instructions, board layout and no-order-placement statements are not current V2 trading instructions.
+
 # ASJR Momentum Scanner — V1
 
 **Latest UI:** see the [discovery-first workflow](#v1-discovery-first-workflow-latest-ui-supersedes-the-three-group-boards-above) at the end of this guide. The older three-board instructions below are retained for reference.
