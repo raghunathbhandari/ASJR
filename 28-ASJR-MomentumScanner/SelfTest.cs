@@ -7,6 +7,10 @@ internal static class SelfTest
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
+        Check(MainChartForm.SummaryWidths(1200,[400,300,200]).SequenceEqual(new[]{400,300,200}),"single-line summary has no unnecessary internal gaps on wide displays");
+        Check(MainChartForm.SummaryWidths(450,[400,300,200]).SequenceEqual(new[]{200,150,100}),"single-line summary shrinks all labels on narrower displays");
+        Check(MainChartForm.SummaryWidths(100,[400,0,0]).SequenceEqual(new[]{100,0,0}),"empty news labels consume no width");
+        Check(MainChartForm.SummaryWidths(0,[0,0,0]).SequenceEqual(new[]{0,0,0}),"empty summary width safe");
         var summaryNow=new DateTimeOffset(2026,12,29,22,0,0,TimeSpan.Zero);
         var latestHeadline=new YahooHeadline("Latest headline","https://example.com/latest","Wire",summaryNow.AddMinutes(-5),1);
         var newsRows=ChartTickerSummary.RecentHeadlines(new[]{new YahooHeadline("Old news",null,null,summaryNow.AddDays(-2),0),latestHeadline,new YahooHeadline("Earlier news","http://example.com",null,summaryNow.AddHours(-1),0),latestHeadline with{Title=" latest  HEADLINE "},latestHeadline with{Title="Future news",Published=summaryNow.AddMinutes(5)}},summaryNow,TimeSpan.FromHours(24));

@@ -1,5 +1,11 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Release 2.0.51 — single-line MainChart summary (29 Dec 2026)
+
+- User requested removal of the blank space from the three-row news/revenue strip. The same information now occupies one 22px row (Segoe UI 9pt); fundamentals and up to two headlines sit side by side, with content-measured widths and proportional shrink/ellipsis on narrow windows. Empty headlines consume no width. Hover each item for full details; exact HTTPS article links remain clickable.
+- Layout only: no change to financial/news sourcing, ticker refresh, scanner, chart data, IBKR orders, session flags, TP/SL/OCA, close/cancel, or execution sound. Self-tests cover width allocation on wide/narrow layouts and missing news. Windows visual and hover verification by user pending.
+
+
 ## Release 2.0.50 — compact MainChart news and revenue strip (29 Dec 2026)
 
 - User requested the wide top strip show key news and revenue rather than market cap, in 2–3 readable small-font lines. Added a 60px, three-row Segoe UI 9pt strip immediately below the toolbar, above chart and order sidebar. First row: selected symbol, latest verified quarterly revenue amount/currency/period when available, revenue YoY %, earnings estimate/date/surprise and available news sentiment. Next two rows: up to two most recent distinct ticker headlines, source and UK publication time. Ellipsis, full tooltip and exact HTTPS news/financial links. No market cap, no fabricated metrics.

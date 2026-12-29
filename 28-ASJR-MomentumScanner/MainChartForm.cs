@@ -8,8 +8,8 @@ internal sealed class MainChartForm : Form
     readonly string settingsPath;
     readonly Func<string,ChartTickerSummary> readTickerSummary;
     readonly Action<string> openSummaryLink;
-    readonly TableLayoutPanel summaryStrip=new(){Dock=DockStyle.Top,Height=60,RowCount=3,ColumnCount=1,Padding=new Padding(5,1,5,1),Margin=Padding.Empty};
-    readonly Label[] summaryRows=Enumerable.Range(0,3).Select(_=>new Label{Dock=DockStyle.Fill,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",9f),Margin=Padding.Empty}).ToArray();
+    readonly TableLayoutPanel summaryStrip=new(){Dock=DockStyle.Top,Height=22,RowCount=1,ColumnCount=3,Padding=new Padding(5,1,5,1),Margin=Padding.Empty};
+    readonly Label[] summaryRows=Enumerable.Range(0,3).Select(_=>new Label{Dock=DockStyle.Fill,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",9f),Margin=Padding.Empty,Padding=new Padding(0,0,8,0)}).ToArray();
     readonly ToolTip summaryTips=new(){AutoPopDelay=15000,InitialDelay=400,ReshowDelay=100};
     ChartTickerSummary? lastSummary;
     DateTimeOffset nextSummary=DateTimeOffset.MinValue;
@@ -89,12 +89,27 @@ internal sealed class MainChartForm : Form
         FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();summaryTips.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();SavePreferences();};
     }
     void BuildSummaryStrip(){
-        summaryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        summaryStrip.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         for(int i=0;i<summaryRows.Length;i++){
-            summaryStrip.RowStyles.Add(new RowStyle(SizeType.Percent,100f/3));
-            var row=summaryRows[i];summaryStrip.Controls.Add(row,0,i);
+            summaryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,0));
+            var row=summaryRows[i];summaryStrip.Controls.Add(row,i,0);
             row.Click+=(_,_)=>{if(contextCurrent()&&row.Tag is string url&&ChartTickerSummary.HttpsUrl(url) is string link)openSummaryLink(link);};
         }
+        summaryStrip.SizeChanged+=(_,_)=>LayoutSummaryColumns();
+    }
+    internal static int[] SummaryWidths(int available,int[] preferred){
+        int total=preferred.Sum();
+        if(total<=Math.Max(0,available))return preferred.ToArray();
+        return preferred.Select(w=>(int)((long)w*Math.Max(0,available)/total)).ToArray();
+    }
+    void LayoutSummaryColumns(){
+        int available=summaryStrip.ClientSize.Width-summaryStrip.Padding.Horizontal;
+        int[] preferred=summaryRows.Select(row=>string.IsNullOrWhiteSpace(row.Text)?0:
+            TextRenderer.MeasureText(row.Text,row.Font,Size.Empty,TextFormatFlags.SingleLine).Width+row.Padding.Horizontal).ToArray();
+        int[] widths=SummaryWidths(available,preferred);
+        summaryStrip.SuspendLayout();
+        try{for(int i=0;i<widths.Length;i++)summaryStrip.ColumnStyles[i].Width=widths[i];}
+        finally{summaryStrip.ResumeLayout();}
     }
     internal string? SummarySymbol=>IsCurrentContext&&!historical?selected?.Symbol:null;
     void RefreshSummary(bool force=false){
@@ -105,11 +120,12 @@ internal sealed class MainChartForm : Form
         if(summary==lastSummary)return;lastSummary=summary;
         ChartSummaryLine[] lines=[summary.Fundamentals,summary.News1,summary.News2];
         for(int i=0;i<lines.Length;i++){
-            var row=summaryRows[i];var line=lines[i];row.Text=line.Text;row.Tag=line.Url;
+            var row=summaryRows[i];var line=lines[i];row.Text=ChartTickerSummary.OneLine(line.Text);row.Tag=line.Url;
             row.Cursor=line.Url==null?Cursors.Default:Cursors.Hand;
             row.ForeColor=i==0?Color.FromArgb(220,225,231):line.Url!=null?Color.FromArgb(167,199,230):Color.Silver;
             summaryTips.SetToolTip(row,ChartTickerSummary.OneLine(line.Text)+(string.IsNullOrWhiteSpace(line.Tip)||line.Tip==line.Text?"":"\n"+line.Tip)+(line.Url==null?"":"\nClick to open"));
         }
+        LayoutSummaryColumns();
     }
     static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=25,Margin=new Padding(2,0,2,0)};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
