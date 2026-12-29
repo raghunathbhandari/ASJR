@@ -217,7 +217,18 @@ internal sealed class CachedCandleChartForm : Form
     }
 }
 
-internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false);
+internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null)
+{
+    internal string DisplayText(double price)
+    {
+        if(Name=="Entry"&&Side!=0&&Quantity>0)return $"{(Side>0?"BUY":"SELL")} | {Quantity:0.####} | {(ClosePosition?"POS":OrderType??"LMT")}";
+        if(Name is ("TP" or "SL")&&Side!=0&&Quantity>0&&EntryReference is >0){
+            double delta=Side*(price-EntryReference.Value),amount=delta*Quantity,pct=delta/EntryReference.Value*100;
+            return $"{Name} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
+        }
+        return Caption??Name;
+    }
+}
 
 internal sealed class CandlePlot : Control
 {
@@ -232,7 +243,7 @@ internal sealed class CandlePlot : Control
     Point? cursor;
     double? livePrice;
     internal void SetLivePrice(double? value){if(livePrice!=value){livePrice=value;Invalidate();}}
-    ChartTradeLine[] tradeLines=[];string? draggedTrade;int draggedOrderId;double axisLow,axisHigh,dragLow,dragHigh;
+    ChartTradeLine[] tradeLines=[];string? draggedTrade;int draggedOrderId;float draggedStartY;double draggedStartPrice,draggedPrice;double axisLow,axisHigh,dragLow,dragHigh;
     internal event Action<string,double,int>? TradeDragged;
     internal event Action<string,int>? TradeCancelRequested;
     readonly List<(RectangleF Bounds,ChartTradeLine Order)> cancelHits=[],moveHits=[];
@@ -466,12 +477,40 @@ internal sealed class CandlePlot : Control
             }
         }
         cancelHits.Clear();moveHits.Clear();
-        foreach(var order in (livePrice.HasValue?tradeLines.Append(new ChartTradeLine("L1 Last",livePrice.Value,ChartReferencePalette.Last,false,true)):tradeLines.AsEnumerable())){
-            if(order.Price<lo||order.Price>hi||!double.IsFinite(order.Price))continue;
-            float start=order.Name=="L1 Last"?priceRect.Left:X(positions[^1]+tf*.5);if(start<priceRect.Left||start>priceRect.Right)continue;
-            float y=Y(order.Price);using var pen=new Pen(order.Color,1){DashStyle=order.Name=="L1 Last"?DashStyle.Dot:DashStyle.Solid};using var brush=new SolidBrush(order.Color);using var bg=new SolidBrush(Bg);
-            g.DrawLine(pen,start,y,priceRect.Right,y);string name=(order.Caption??order.Name)+" "+order.Price.ToString("0.####");using var orderFont=new Font(Font.FontFamily,Font.Size+1);var size=g.MeasureString(name,orderFont);float x=order.Name=="L1 Last"?Math.Max(priceRect.Left,priceRect.Right-size.Width-6):Math.Clamp(start,priceRect.Left,Math.Max(priceRect.Left,priceRect.Right-size.Width-6-(order.CanCancel?22:0)));g.FillRectangle(bg,x,y-orderFont.Height/2f,size.Width+6,orderFont.Height+2);g.DrawString(name,orderFont,brush,x+3,y-orderFont.Height/2f);if(order.Movable)moveHits.Add((new RectangleF(x,y-orderFont.Height/2f,size.Width+6,orderFont.Height+2),order));
-            if(order.CanCancel&&order.OrderId>0){var hit=new RectangleF(x+size.Width+6,y-orderFont.Height/2f,22,orderFont.Height+2);using var cb=new SolidBrush(Color.Maroon);g.FillRectangle(cb,hit);g.DrawString("×",Font,Brushes.White,hit.X+4,hit.Y);cancelHits.Add((hit,order));}
+        if(livePrice is double mark&&double.IsFinite(mark)&&mark>=lo&&mark<=hi){
+            float my=Y(mark);using var markPen=new Pen(ChartReferencePalette.Last,1){DashStyle=DashStyle.Dot};
+            g.DrawLine(markPen,priceRect.Left,my,priceRect.Right,my);
+            g.DrawString(mark.ToString("0.00"),Font,Brushes.White,priceRect.Right+3,my-Font.Height/2f);
+        }
+        using var orderFont=new Font(Font.FontFamily,Font.Size+1);
+        float rowH=Math.Max(26,orderFont.Height+8),buttonW=28,priceW=68,gap=4,space=12;
+        float edge=Math.Min(Width-4,priceRect.Right+priceW),groupW=Math.Min(410,edge-priceRect.Left);
+        float labelW=Math.Max(0,groupW-2*buttonW-priceW-space-4*gap);
+        var visibleOrders=tradeLines.Select(o=>(Order:o,Price:draggedTrade==o.Name&&draggedOrderId==o.OrderId?draggedPrice:o.Price))
+            .Where(x=>double.IsFinite(x.Price)&&x.Price>=lo&&x.Price<=hi).OrderByDescending(x=>x.Price).ToArray();
+        var centers=visibleOrders.Select(x=>Math.Clamp(Y(x.Price),priceRect.Top+rowH/2,Math.Max(priceRect.Top+rowH/2,priceRect.Bottom-rowH/2))).ToArray();
+        float spacing=Math.Min(rowH+3,Math.Max(1,(priceRect.Height-rowH)/Math.Max(1,centers.Length-1)));
+        for(int i=1;i<centers.Length;i++)centers[i]=Math.Max(centers[i],centers[i-1]+spacing);
+        if(centers.Length>0&&centers[^1]>priceRect.Bottom-rowH/2){centers[^1]=priceRect.Bottom-rowH/2;for(int i=centers.Length-2;i>=0;i--)centers[i]=Math.Min(centers[i],centers[i+1]-spacing);}
+        using var labelFormat=new StringFormat{Trimming=StringTrimming.EllipsisCharacter,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap};
+        using var centerFormat=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};
+        for(int i=0;i<visibleOrders.Length;i++){
+            var (order,price)=visibleOrders[i];float y=Y(price),cy=centers[i],x=edge-groupW;
+            Color color=order.Name=="TP"||order.Side>0&&order.Name=="Entry"?Color.FromArgb(40,117,78):order.Name=="SL"||order.Side<0?Color.FromArgb(154,59,72):order.Color;
+            using var pen=new Pen(color,2);using var fill=new SolidBrush(color);
+            g.DrawLine(pen,priceRect.Left,y,priceRect.Right,y);g.DrawLine(pen,x,cy,edge,cy);
+            if(Math.Abs(cy-y)>1)g.DrawLine(pen,x,y,x,cy);
+            var label=new RectangleF(x,cy-rowH/2,labelW,rowH);var first=new RectangleF(label.Right+gap,label.Y,buttonW,rowH);
+            var second=new RectangleF(first.Right+space+2*gap,label.Y,buttonW,rowH);var priceBox=new RectangleF(second.Right+gap,label.Y,priceW,rowH);
+            g.FillRectangle(fill,label);g.FillRectangle(fill,priceBox);
+            g.DrawString(order.DisplayText(price),orderFont,Brushes.White,new RectangleF(label.X+6,label.Y,Math.Max(0,label.Width-10),label.Height),labelFormat);
+            g.DrawString(price.ToString("0.00"),orderFont,Brushes.White,priceBox,centerFormat);
+            foreach(var hit in new[]{first,second}){
+                using var buttonFill=new SolidBrush(order.CanCancel?color:Color.FromArgb(80,color));
+                g.FillRectangle(buttonFill,hit);g.DrawString("×",orderFont,Brushes.White,hit,centerFormat);
+                if(order.CanCancel&&order.OrderId>0)cancelHits.Add((hit,order));
+            }
+            if(order.Movable){moveHits.Add((label,order));moveHits.Add((priceBox,order));}
         }
         int ticks=Math.Max(1,Math.Min(6,(int)(priceRect.Width/(Compact?100:155))));
         for(int i=0;i<=ticks;i++){
@@ -492,17 +531,17 @@ internal sealed class CandlePlot : Control
     protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left&&bars.Length>0&&priceRect.Width>0){Focus();
         foreach(var hit in cancelHits.AsEnumerable().Reverse().ToArray())if(hit.Bounds.Contains(e.Location)){TradeCancelRequested?.Invoke(hit.Order.Name,hit.Order.OrderId);return;}
         var line=moveHits.AsEnumerable().Reverse().FirstOrDefault(x=>x.Bounds.Contains(e.Location)).Order;
-        if(line!=null&&axisHigh>axisLow){draggedTrade=line.Name;draggedOrderId=line.OrderId;dragLow=axisLow;dragHigh=axisHigh;Capture=true;return;}
+        if(line!=null&&axisHigh>axisLow){draggedTrade=line.Name;draggedOrderId=line.OrderId;dragLow=axisLow;dragHigh=axisHigh;draggedStartY=e.Y;draggedStartPrice=draggedPrice=line.Price;Capture=true;return;}
         dragging=true;Capture=true;dragX=e.X;dragStart=left;}}
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);if(bars.Length==0||priceRect.Width<=0)return;cursor=e.Location;
-        if(draggedTrade!=null){double price=dragLow+(priceRect.Bottom-Math.Clamp(e.Y,priceRect.Top,priceRect.Bottom))/priceRect.Height*(dragHigh-dragLow);TradeDragged?.Invoke(draggedTrade,price,draggedOrderId);Invalidate();return;}
+        if(draggedTrade!=null){draggedPrice=Math.Clamp(draggedStartPrice-(e.Y-draggedStartY)/priceRect.Height*(dragHigh-dragLow),dragLow,dragHigh);Invalidate();return;}
         if(dragging){ScrollTo(dragStart-(e.X-dragX)/priceRect.Width*Span);}
         else if(e.X>=priceRect.Left&&e.X<=priceRect.Right){double t=left+(e.X-priceRect.Left)/priceRect.Width*(right-left);int i=Array.BinarySearch(positions,t);if(i<0)i=~i-1;if(i>=0&&i<bars.Length&&t<positions[i]+tf&&i!=selected)SelectIndex(i,false);}
         Invalidate();
     }
-    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);dragging=false;draggedTrade=null;Capture=false;Invalidate();}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);string? name=draggedTrade;int id=draggedOrderId;double price=draggedPrice;bool changed=e.Button==MouseButtons.Left&&Math.Abs(e.Y-draggedStartY)>=3&&Math.Abs(price-draggedStartPrice)>=.005;dragging=false;draggedTrade=null;Capture=false;Invalidate();if(name!=null&&changed)TradeDragged?.Invoke(name,price,id);}
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(!Capture){dragging=false;draggedTrade=null;Invalidate();}}
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);cursor=null;Invalidate();}
 }
