@@ -52,7 +52,7 @@ internal sealed partial class ScannerManager
             return p.Draft.Lines(false).Where(x=>!IsTerminal(p.States[LineLeg(x.Name)])||(x.Name=="Entry"&&openPosition))
                 .Select(x=>{
                     int leg=LineLeg(x.Name),id=p.First+leg;bool filledEntry=leg==0&&p.Filled[0]>0;
-                    return x with{Price=filledEntry?p.AvgFill[0]??double.NaN:x.Price,Caption=(leg==0?(p.Draft.Buy?"BUY":"SELL")+(filledEntry?" filled":" entry"):x.Name)+" #"+p.First,Confirmed=p.Confirmed,Movable=PaperCanMoveLeg(conId,leg,id),CanCancel=PaperCanCancelLeg(conId,leg,id)||(leg==0&&PaperCanClosePosition(conId,id)),OrderId=id,ClosePosition=leg==0&&filledEntry};
+                    return x with{Price=filledEntry?p.AvgFill[0]??double.NaN:x.Price,Caption=(leg==0?(p.Draft.Buy?"BUY":"SELL")+(filledEntry?" filled":" entry"):x.Name)+" #"+p.First,Confirmed=p.Confirmed,Movable=PaperCanMoveLeg(conId,leg,id),CanCancel=PaperCanCancelLeg(conId,leg,id)||(leg==0&&PaperCanClosePosition(conId,id)),OrderId=id,ClosePosition=leg==0&&filledEntry,Side=p.Draft.Buy?1:-1,Quantity=filledEntry?RemainingPaper(p):leg==0?p.Draft.Quantity:Math.Max(0,p.Draft.Quantity-p.Filled[leg]),EntryReference=p.AvgFill[0]??p.Draft.Entry,OrderType=p.Draft.Market?"MKT":"LMT"};
                 }).Where(x=>double.IsFinite(x.Price));
         }).ToList();
         // The connected broker is the source of recovered orders and net positions.
@@ -63,14 +63,28 @@ internal sealed partial class ScannerManager
             if(tracked.Length>0&&chartPositionsAt<tracked.Max(p=>p.LastUpdate))continue;
             double qty=active.Where(p=>p.Account==pos.Account&&!p.ClosedAtMarket).Sum(p=>(p.Draft.Buy?1:-1)*RemainingPaper(p));
             if(Math.Abs(qty-pos.Quantity)<.000001)continue;
-            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}",OrderId:RecoveredPositionActionId,CanCancel:PaperCanCloseRecovered(conId,RecoveredPositionActionId),ClosePosition:true));
+            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}",OrderId:RecoveredPositionActionId,CanCancel:PaperCanCloseRecovered(conId,RecoveredPositionActionId),ClosePosition:true,Side:pos.Quantity>0?1:-1,Quantity:Math.Abs(pos.Quantity),EntryReference:pos.Average,OrderType:"POS"));
         }
         int client=config.Int("Connection","ClientId");
-        foreach(var order in chartBrokerOrders.Values.Where(o=>o.ConId==conId&&managed.Contains(o.Account)&&!IsTerminal(o.Status))){
+        foreach(var pair in chartBrokerOrders.Where(k=>k.Value.ConId==conId&&managed.Contains(k.Value.Account)&&!IsTerminal(k.Value.Status))){
+            var order=pair.Value;
             var owned=FindPaper(order.Id);
             if(order.ClientId==client&&owned!=null&&owned.Account==order.Account&&owned.Contract.ConId==conId)continue;
             if(order.ClientId==client&&closeOrders.TryGetValue(order.Id,out var close)&&close.Bracket.Contract.ConId==conId&&close.Bracket.Account==order.Account)continue;
-            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id)}));
+            // Only identify bracket exits when IBKR supplies a parent ID. Do not guess from price alone.
+            int side=order.Action=="BUY"?1:order.Action=="SELL"?-1:0;
+            double quantity=0;int parentId=0;
+            if(recoveredOrderObjects.TryGetValue(pair.Key,out var source)){
+                quantity=Num(source.Order,"TotalQuantity")??0;parentId=Int(source.Order,"ParentId");
+            }
+            string name="Entry";double? reference=null;int displaySide=side;
+            if(parentId>0&&side!=0&&order.Type is ("LMT" or "STP")){
+                var parent=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==parentId&&o.ClientId==order.ClientId&&o.Account==order.Account&&o.ConId==conId&&o.Action!=order.Action&&o.Action is ("BUY" or "SELL"));
+                if(parent is {Type:"LMT",Limit:>0})reference=parent.Limit;
+                else if(parent is null&&!active.Any(p=>p.Account==order.Account)&&chartBrokerPositions.TryGetValue((order.Account,conId),out var position)&&position.Quantity*side<0&&position.Average>0)reference=position.Average;
+                if(reference.HasValue){name=order.Type=="STP"?"SL":"TP";displaySide=-side;}
+            }
+            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{Name=name,OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id),Side=displaySide,Quantity=quantity,EntryReference=reference,OrderType=order.Type}));
         }
         return lines.ToArray();
     }
