@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.27 — aligned order lines and chart actions
+
+- MainChart uses fixed-width, right-aligned entry, TP and SL heads, with matching left/right X controls and a separate price box. TP is green and SL is red; entry colour follows BUY/SELL. Display estimated gross dollar gain/loss and percentage where quantity and entry reference are known (before commissions and slippage).
+- Both X buttons on the same row send that row's broker action ID to the existing confirmation and paper-only validation path. A working order cancels; a verified filled entry requests a market close. Unverified/read-only orders remain visibly non-actionable.
+- Drag working entry/TP/SL heads or prices; the price preview moves immediately, and one modification request is emitted on release. Existing confirmation, same-client, account, fresh-quote and paper-session checks remain. Recovered bracket exit labels use IBKR parent IDs and, when the parent is no longer working, the recovered net position average where available. Unlinked exits remain generic working orders rather than guessed TP/SL.
+- JavaScript event-routing and amount/percentage calculations were checked using simulated order data. Windows Release compilation and IBKR Paper execution remain to be verified.
+
 ## Release 2.0.26 — IBKR Portfolio account card and broker chart recovery
 
 - Portfolio adds an ASJR-styled read-only account card per managed IBKR account: account ID, connection mode, net liquidation (balance), account daily and unrealised/open P&L, currency and last broker callback times in UK time. Uses reqAccountSummary (NetLiquidation) and reqPnL, with subscriptions restricted to the Portfolio view; cancel on exit/refresh. Missing values show — rather than zero. No cash balance or P&L inferred from positions.
