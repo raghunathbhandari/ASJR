@@ -19,7 +19,7 @@
 
 ### Operator follow-up — 29 Dec 2026 UK
 
-- V2.0.40: operator confirmed a TP SELL order created by dragging from the existing position is now visible in IBKR Mobile. This validates the tested standalone TP visibility path, not all other exit combinations or exchange execution. No exact new order ID or full callback metadata supplied. OCA pair promotion and standalone SL visibility still require validation.
+- V2.0.40: operator confirmed a TP SELL order created by dragging from the existing position is now visible in IBKR Mobile. This validates the tested standalone TP visibility path, not all other exit combinations or exchange execution. The operator subsequently confirmed TP created using the + Add TP button is also visible in IBKR Mobile. Both dragged and button-created standalone TP visibility paths now have operator confirmation. No exact new order IDs or full callback metadata supplied. OCA pair promotion and standalone SL visibility still require validation.
 
 ## Release 2.0.39 — chart order heads and draggable exit controls
 
