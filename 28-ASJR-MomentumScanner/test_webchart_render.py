@@ -121,9 +121,21 @@ def main():
                 assert page.evaluate("JSON.parse(document.body.dataset.draftMove).orderId")==203
                 page.evaluate("()=>window.sendFixture({type:'draft',token:1,lines:[]})")
                 assert page.locator(".hist-panel").count() == 2
-                page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")
+                page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks',generation:1,prints:[{seq:1,time:t+2,price:151.5,size:80,side:1},{seq:2,time:t+3,price:150,size:30,side:-1}]});}""")
                 page.wait_for_function("panels.every(p=>p.chart.bars.at(-1).close===151.5)")
                 assert page.evaluate("panels[2].chart.bars.at(-1).delta") == 50
+                page.evaluate("panels[2].chart.fit()")
+                page.locator("#main .big-trade-button").click()
+                min_input = page.locator("#main .big-trade-settings input[type=number]").first
+                min_input.fill("50")
+                min_input.press("Tab")
+                page.wait_for_function("document.querySelector('#main .big-trade-canvas').dataset.markers==='1'")
+                assert page.locator("#main .big-trade-canvas").evaluate("e=>getComputedStyle(e).pointerEvents") == "none"
+                min_input.fill("90")
+                min_input.press("Tab")
+                page.wait_for_function("document.querySelector('#main .big-trade-canvas').dataset.markers==='0'")
+                assert page.evaluate("JSON.parse(localStorage.getItem('asjr-mainchart-panels')).bigTrades.TEST.min") == 90
+                page.locator("#main .big-trade-button").click()
                 assert page.locator("#main .hist-title").nth(1).inner_text().find("classified live") >= 0
                 grip = page.locator("#main .grip").first
                 volume = page.locator("#main .hist-panel").first

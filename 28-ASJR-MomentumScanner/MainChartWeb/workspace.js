@@ -2,14 +2,53 @@
 // Local WinForms adapter only. No broker requests, network or synthetic tick candles.
 const bridge=window.chrome?.webview;
 const send=m=>bridge?.postMessage(m);
-let snapshot=null,quote=null,draft=[],rendered=-1,liveRows=[],tradeStatus="Trade ticks not subscribed";
-let prefs={mode:"normal",brick:.5,vol:true,delta:true,volHeight:100,deltaHeight:90};
+let snapshot=null,quote=null,draft=[],rendered=-1,liveRows=[],tradeStatus="Trade ticks not subscribed",tradePrints=[],tradeGeneration=null;
+let prefs={bigTrades:{},mode:"normal",brick:.5,vol:true,delta:true,volHeight:100,deltaHeight:90};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("asjr-mainchart-panels")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("asjr-mainchart-panels",JSON.stringify(prefs));}catch{}}
 const status=document.querySelector("#status");
 const panels=[];
 window.addEventListener("error",e=>send({type:"error",message:String(e.message)}));
 function control(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;}
+function bigTradePrefs(){
+ const key=snapshot?.symbol;
+ const saved=key&&prefs.bigTrades?.[key]||{};
+ return {enabled:saved.enabled!==false,min:Math.max(1,Math.min(100000000,Number(saved.min)||1000)),radius:Math.max(4,Math.min(24,Number(saved.radius)||12))};
+}
+function makeBigTradeSettings(p,bar){
+ const button=control("button","♦ Trades","big-trade-button"),box=control("div","","big-trade-settings");
+ box.hidden=true;button.title="Large observed trade print settings, per ticker";
+ const enabled=control("input");enabled.type="checkbox";
+ const min=control("input");min.type="number";min.min="1";min.max="100000000";min.step="1";
+ const radius=control("input");radius.type="number";radius.min="4";radius.max="24";radius.step="1";
+ const row=(name,input)=>{const label=control("label");label.append(control("span",name),input);return label;};
+ box.append(control("strong","Large trades"),row("Show diamonds",enabled),row("Min shares / trade",min),row("Max radius (px)",radius),control("small","Live prints since subscription · side estimated from bid/ask"));
+ const sync=()=>{const s=bigTradePrefs();enabled.checked=s.enabled;min.value=s.min;radius.value=s.radius;button.textContent="♦ "+(s.enabled?Number(s.min).toLocaleString("en-GB"):"Off");button.classList.toggle("active",s.enabled);};
+ const change=()=>{if(!snapshot?.symbol)return;const s={enabled:enabled.checked,min:Math.max(1,Math.min(100000000,Math.round(Number(min.value)||1000))),radius:Math.max(4,Math.min(24,Math.round(Number(radius.value)||12)))};prefs.bigTrades={...prefs.bigTrades,[snapshot.symbol]:s};savePrefs();sync();paint(p);};
+ enabled.onchange=min.onchange=radius.onchange=change;
+ button.onclick=()=>{box.hidden=!box.hidden;sync();};
+ box.onkeydown=e=>{if(e.key==="Escape"){box.hidden=true;button.focus();}};
+ document.addEventListener("pointerdown",e=>{if(!box.hidden&&!box.contains(e.target)&&!button.contains(e.target))box.hidden=true;});
+ p.bigTradeSync=sync;bar.append(button);p.root.append(box);sync();
+}
+function drawBigTrades(p,visible,x,scale){
+ const canvas=p.bigTradeCanvas,w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
+ if(!w||!h)return;if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
+ const ctx=canvas.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);p.bigTradeHits=[];
+ const s=bigTradePrefs();if(!s.enabled||prefs.mode!=="normal"){canvas.dataset.markers="0";p.bigTradeTip.hidden=true;return;}
+ const times=new Set(visible.map(b=>b.time)),candidates=[];
+ for(const t of p.largeTrades||[]){if(!times.has(t.bucket))continue;const cx=x(t.bucket),cy=scale.y(t.price);if(!Number.isFinite(cx)||!Number.isFinite(cy)||cx<0||cx>scale.axis||cy<0||cy>scale.floor)continue;candidates.push({...t,x:cx,y:cy,r:ASJRLiveChart.tradeRadius(t.size,s.min,s.radius)});}
+ candidates.sort((a,b)=>b.size-a.size||b.seq-a.seq);
+ // Keep the largest print when markers visually overlap; do not combine trade sizes.
+ for(const t of candidates){if(p.bigTradeHits.length>=250)break;if(p.bigTradeHits.some(q=>Math.abs(q.x-t.x)+Math.abs(q.y-t.y)<q.r+t.r))continue;p.bigTradeHits.push(t);}
+ ctx.save();ctx.beginPath();ctx.rect(0,0,scale.axis,scale.floor);ctx.clip();
+ for(const t of [...p.bigTradeHits].reverse()){
+  const color=t.side===1?"#38b978":t.side===-1?"#a97be9":"#aab4bf";
+  ctx.beginPath();ctx.moveTo(t.x,t.y-t.r);ctx.lineTo(t.x+t.r,t.y);ctx.lineTo(t.x,t.y+t.r);ctx.lineTo(t.x-t.r,t.y);ctx.closePath();
+  ctx.fillStyle=color;ctx.globalAlpha=.55;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.stroke();
+ }
+ ctx.restore();canvas.dataset.markers=String(p.bigTradeHits.length);
+}
 function make(id,tf,main){
  const root=document.getElementById(id),bar=control("div","","bar"),name=control("strong",main?"Main":"Context");
  const frame=control("select");for(const n of [1,5,15,30,60]){const o=control("option",n===60?"1H":n+"m");o.value=n;frame.append(o);}frame.value=tf;
@@ -23,13 +62,23 @@ function make(id,tf,main){
  bar.append(name,frame,levels,labels,vwap);if(main)bar.append(profiles,rth,mode,brick,volFlag,deltaFlag);bar.append(fit);
  const read=control("div","","readout"),plot=control("div","","plot"),host=control("div","","host"),overlay=control("canvas","","overlay"),orders=control("div","","orders");plot.append(host,overlay,orders);root.append(bar,read,plot);
  const p={name,frame,flags,read,host,orders,main,scale:null,chart:null,packet:null,dragging:null,root,plot,indicators:{}};
+ if(main){
+  p.bigTradeCanvas=control("canvas","","big-trade-canvas");p.bigTradeTip=control("div","","big-trade-tip");p.bigTradeTip.hidden=true;p.bigTradeHits=[];
+  plot.append(p.bigTradeCanvas,p.bigTradeTip);makeBigTradeSettings(p,bar);
+  host.addEventListener("pointermove",e=>{const r=plot.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top,t=p.bigTradeHits.find(q=>Math.abs(q.x-mx)+Math.abs(q.y-my)<=q.r+3);
+   if(!t){p.bigTradeTip.hidden=true;return;}
+   const side=t.side===1?"Buy-side (estimated)":t.side===-1?"Sell-side (estimated)":"Unclassified";
+   p.bigTradeTip.textContent=side+" | "+Number(t.size).toLocaleString("en-GB")+" shares @ "+t.price.toFixed(2)+" | "+new Date(t.time*1000).toLocaleTimeString("en-GB",{timeZone:"Europe/London"})+" UK";
+   p.bigTradeTip.hidden=false;p.bigTradeTip.style.left=Math.max(0,Math.min(mx+10,plot.clientWidth-p.bigTradeTip.offsetWidth-4))+"px";p.bigTradeTip.style.top=Math.max(0,my-27)+"px";
+  });host.addEventListener("pointerleave",()=>p.bigTradeTip.hidden=true);
+ } 
  if(main){for(const key of ["vol","delta"])p.indicators[key]=makeIndicator(p,key);applyPanels(p);new ResizeObserver(()=>applyPanels(p)).observe(root);}
 
  p.chart=ASJRChartPanel.create(host,overlay,{vwap:true,showProfile:main,showDeltaStrip:false,overlayReferenceLines:true,onDraw:({scale,bars,picked,visible,spacing,x})=>{
   p.scale=scale;p.lastCandleX=bars.length?x(bars.at(-1).time):null;
   const b=bars.find(x=>x.time===picked)||bars.at(-1);
   if(b)read.textContent=new Date((b.sourceTime??b.time)*1000).toLocaleString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})+" UK | O "+b.open.toFixed(2)+" H "+b.high.toFixed(2)+" L "+b.low.toFixed(2)+" C "+b.close.toFixed(2)+" | Vol "+(Number.isFinite(b.volume)?Math.round(b.volume).toLocaleString("en-GB"):"N/A")+(b.partial?" ~":"")+(main?" | Δ "+(Number.isFinite(b.delta)?Math.round(b.delta).toLocaleString("en-GB"):"N/A"):"");
-  if(!p.dragging)drawOrders(p);if(main)drawIndicators(p,visible,spacing,x,scale.axis);
+  if(!p.dragging)drawOrders(p);if(main){drawIndicators(p,visible,spacing,x,scale.axis);drawBigTrades(p,visible,x,scale);}
   if(main&&bars.length&&snapshot&&rendered!==snapshot.token){rendered=snapshot.token;send({type:"rendered",token:rendered});}
  }});
  p.chart.setPalette("dark","purple-green");
@@ -43,6 +92,7 @@ function paint(p){
  const bars=ASJRLiveChart.merge(data,snapshot.frames[p.flags.rth.checked?"1r":"1a"]?.bars,liveRows,p.flags.rth.checked);
  let s={...data,bars,symbol:snapshot.symbol,contract:snapshot.symbol,day:snapshot.day,reference_target_day:snapshot.day,session_levels:snapshot.levels,scanner_workspace:true,scanner_mark:quote?.price??null,status:quote?.price!=null?"RECEIVING":"WAITING / STALE",data_mode:"candles",volume_unit:"shares",bin_cents:1,previous_session_profile:p.flags.profiles.checked?snapshot.previous:null,current_session_profile:p.flags.profiles.checked?snapshot.current:null};
  p.name.textContent=snapshot.symbol+" · "+(p.main?"Main":"Context");
+ if(p.main){if(p.bigTradeSymbol!==snapshot.symbol){p.bigTradeSymbol=snapshot.symbol;p.bigTradeSync();}p.largeTrades=ASJRLiveChart.tradeMarkers(tradePrints,liveRows,data.timeframe,p.flags.rth.checked,bigTradePrefs().min);}
  p.packet=s;p.chart.update(s,{showReferenceLines:p.flags.levels.checked,labelsVisible:p.flags.labels.checked,vwap:p.flags.vwap.checked?data.vwap_points:[],stale:quote?.price==null,analysis:{},draft:p.main&&draft.length?{}:null});
  p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();
 }
@@ -207,9 +257,9 @@ function drawOrders(p){
 try{
  make("context1",60,false);make("context2",15,false);make("main",1,true);
  bridge?.addEventListener("message",({data:m})=>{try{
-  if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
+  if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradePrints=[];tradeGeneration=null;tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
   else if(m.type==="quote"&&snapshot?.token===m.token){if(quote?.price===m.price)return;quote=m;for(const p of panels)p.chart.setScannerMark(m.price);}
-  else if(m.type==="liveMinutes"&&snapshot?.token===m.token){liveRows=m.rows||[];tradeStatus=m.status||"";for(const p of panels)paint(p);}
+  else if(m.type==="liveMinutes"&&snapshot?.token===m.token){liveRows=m.rows||[];tradeStatus=m.status||"";if(tradeGeneration!==m.generation){tradeGeneration=m.generation;tradePrints=[];}if(Array.isArray(m.prints)&&m.prints.length)tradePrints=tradePrints.concat(m.prints).slice(-20000);for(const p of panels)paint(p);}
   else if(m.type==="draft"&&snapshot?.token===m.token){draft=m.lines;for(const p of panels){p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();}}
  }catch(e){send({type:"error",message:String(e.message)});}});
  send({type:"ready"});

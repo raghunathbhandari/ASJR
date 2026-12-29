@@ -2,11 +2,18 @@ using System.Globalization;
 using System.Text.Json;
 namespace ASJR.Scanner;
 
+internal readonly record struct WorkspaceTradePrint(long Sequence,long Time,double Price,double Size,int Side);
+
 internal sealed partial class ScannerManager
 {
     int workspaceQuoteId,workspaceConId,workspaceExecRequest,workspaceTradeId;
     readonly Dictionary<int,DateTimeOffset> workspaceTradeRequests=new();
     readonly SortedDictionary<long,WorkspaceLiveMinute> workspaceLive=new();
+    const int WorkspaceTradePrintLimit=20000;
+    readonly Queue<WorkspaceTradePrint> workspaceTradePrints=new();
+    long workspaceTradeSequence;
+    public int WorkspaceTradeGeneration{get;private set;}
+    public IEnumerable<WorkspaceTradePrint> WorkspaceTradePrints=>workspaceTradePrints;
     bool workspaceTradeAttempted;
     public int WorkspaceLiveRevision{get;private set;}
     public string WorkspaceTradeStatus{get;private set;}="Trade ticks not subscribed";
@@ -23,7 +30,7 @@ internal sealed partial class ScannerManager
     }
     void StopWorkspaceTrades()
     {
-        int id=workspaceTradeId;workspaceTradeId=0;workspaceTradeAttempted=false;workspaceLive.Clear();WorkspaceLiveRevision++;
+        int id=workspaceTradeId;workspaceTradeId=0;workspaceTradeAttempted=false;workspaceLive.Clear();workspaceTradePrints.Clear();WorkspaceTradeGeneration++;WorkspaceLiveRevision++;
         WorkspaceTradeStatus="Trade ticks not subscribed";
         if(id>0){ExpectCancel(id);try{ib.CancelTradeTicks(id);}catch{}}
     }
@@ -161,6 +168,8 @@ internal sealed partial class ScannerManager
             if(!ApiConnected||HistoricalMode||workspaceQuote.DataType!=1||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
             if(BrokerNumber(a[3]) is not { } price||price<=0||BrokerNumber(a[4]) is not { } size||size<=0)return true;
             long minute=at/60*60;int side=WorkspaceLiveMinute.Side(workspaceQuote,now,price);
+            workspaceTradePrints.Enqueue(new(++workspaceTradeSequence,at,price,size,side));
+            while(workspaceTradePrints.Count>WorkspaceTradePrintLimit)workspaceTradePrints.Dequeue();
             workspaceLive[minute]=workspaceLive.TryGetValue(minute,out var old)?old.Add(at,price,size,side):WorkspaceLiveMinute.First(at,price,size,side);
             while(workspaceLive.Count>1500)workspaceLive.Remove(workspaceLive.Keys.First());
             WorkspaceTradeStatus="Live trade ticks";WorkspaceLiveRevision++;return true;

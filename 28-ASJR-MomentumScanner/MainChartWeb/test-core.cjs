@@ -25,3 +25,11 @@ const history=[...completed,{...merged[0],time:120,volume:25,close:103}];
 merged=live.merge({timeframe:1,bars:history},history,trades,false);
 assert.equal(merged[1].volume,25);assert.equal(merged[1].close,103);
 console.log("PASS: live merge, no historical OHLC overwrite/double count, unknown delta");
+
+const prints=[{seq:1,time:61,price:100,size:500,side:1},{seq:2,time:62,price:101,size:2000,side:-1},{seq:3,time:122,price:104,size:1000,side:0},{seq:4,time:9999,price:100,size:9000,side:1}];
+assert.deepEqual(live.tradeMarkers(prints,trades,1,false,1000).map(t=>[t.seq,t.bucket]),[[2,60],[3,120]]);
+assert.deepEqual(live.tradeMarkers(prints,[trades[0],{...trades[1],rth:false}],5,true,1000).map(t=>[t.seq,t.bucket]),[[2,0]]);
+assert.equal(live.tradeMarkers(prints,trades,1,false,3000).length,0);
+assert.equal(live.tradeRadius(1000,1000,12),5.4);
+assert.equal(live.tradeRadius(100000,1000,12),12);
+console.log("PASS: actual trade print filter, session-aligned bucket, RTH and marker size");

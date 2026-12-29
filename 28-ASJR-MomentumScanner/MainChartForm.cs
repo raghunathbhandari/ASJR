@@ -458,7 +458,7 @@ internal sealed class MainChartForm : Form
         }
         UpdateDom(q);
         double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
-        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus);
+        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus,manager.WorkspaceTradeGeneration,manager.WorkspaceTradePrints);
     }
     void CompactDom(){
         dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;

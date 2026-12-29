@@ -1,5 +1,12 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Release 2.0.52 — live trade diamond overlay (29 Dec 2026)
+
+- MainChart candle mode shows read-only diamonds at the actual observed IBKR Last trade price and the corresponding session-aligned candle bucket. Green = estimated buy-side, purple = estimated sell-side, grey = unclassified. These are trade prints, not true submitted order sizes, and not historical candle volume. No backfill or invented ticks. Hover a marker for size, price, estimated side and UK time.
+- The ♦ control beside chart settings opens per-ticker settings: show/hide, minimum shares (default 1,000), maximum diamond radius (default 12px); stored in WebView2 local settings. Larger trades scale up to the maximum. Overlapping markers prefer the largest individual print; draw at most 250 visible markers. Last 20,000 observed prints retained in memory for the current subscription; no disk tick archive and no extra market-data subscriptions. Ticker change/disconnect clears prints. Native fallback has no diamond overlay.
+- No order execution, TP/SL, OCA, scanner, candle aggregation, existing delta or broker/session behavior changes. Tests cover threshold, RTH, correct bucket, visual size, marker click-through and settings persistence. Actual broker tick/visual check on Windows remains pending.
+
+
 ## Release 2.0.51 — single-line MainChart summary (29 Dec 2026)
 
 - User requested removal of the blank space from the three-row news/revenue strip. The same information now occupies one 22px row (Segoe UI 9pt); fundamentals and up to two headlines sit side by side, with content-measured widths and proportional shrink/ellipsis on narrow windows. Empty headlines consume no width. Hover each item for full details; exact HTTPS article links remain clickable.

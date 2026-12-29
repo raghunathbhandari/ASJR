@@ -32,6 +32,21 @@ const ASJRLiveChart=(()=>{
   for(const b of output){const d=delta.get(b.time);b.delta=d&&d.buy+d.sell>0?d.buy-d.sell:null;b.classified=d?d.buy+d.sell:0;b.unknown=d?.unknown??0;}
   return output.sort((a,b)=>a.time-b.time);
  }
- return {merge};
+ // Each marker is an actual observed trade print, not a candle total or inferred order.
+ function tradeMarkers(prints,rows,tf,rth,min){
+  const lookup=new Map(rows.map(r=>[r.time,r]));
+  const out=[];
+  for(const t of prints){
+   if(!Number.isFinite(t.time)||!Number.isFinite(t.price)||t.price<=0||!Number.isFinite(t.size)||t.size<min)continue;
+   const r=lookup.get(Math.floor(t.time/60)*60),bucket=r?.buckets?.[String(tf)];
+   if(!r||(rth&&!r.rth)||!Number.isFinite(bucket))continue;
+   out.push({...t,bucket});
+  }
+  return out;
+ }
+ function tradeRadius(size,min,maxRadius){
+  return Math.min(maxRadius,Math.max(3,maxRadius*.45*Math.sqrt(size/Math.max(1,min))));
+ }
+ return {merge,tradeMarkers,tradeRadius};
 })();
 if(typeof module!=="undefined")module.exports=ASJRLiveChart;
