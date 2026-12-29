@@ -13,7 +13,7 @@ internal sealed class WebChartWorkspace : UserControl
     readonly Label loading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Text="Loading Web V2 charts…"};
     readonly string profilePath;
     readonly System.Windows.Forms.Timer startup=new(){Interval=15000};
-    string? pending;
+    string? pending,pendingDraft;
     bool ready,failed;
     int token;
     double? lastQuote;
@@ -56,17 +56,17 @@ internal sealed class WebChartWorkspace : UserControl
         try{
             using var doc=JsonDocument.Parse(e.WebMessageAsJson);var m=doc.RootElement;
             string? type=m.GetProperty("type").GetString();
-            if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;if(pending!=null)Post(pending);return;}
+            if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;if(pending!=null)Post(pending);if(pendingDraft!=null)Post(pendingDraft);return;}
             if(type=="error"){Fail(m.GetProperty("message").GetString()??"Web chart error");return;}
             if(!m.TryGetProperty("token",out var t)||!t.TryGetInt32(out int value)||value!=token)return;
             if(type=="rendered"){Rendered=true;return;}
             if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
                 DraftMoved?.Invoke(n.GetString()!,price,m.TryGetProperty("orderId",out var moveId)&&moveId.TryGetInt32(out int moving)?moving:0);
-            if(type=="orderCancel"&&m.TryGetProperty("name",out var cn)&&cn.GetString() is ("Entry" or "SL" or "TP")&&m.TryGetProperty("orderId",out var cid)&&cid.TryGetInt32(out int id)&&id>0)OrderCancelRequested?.Invoke(cn.GetString()!,id);
+            if(type=="orderCancel"&&m.TryGetProperty("name",out var cn)&&cn.GetString() is ("Entry" or "SL" or "TP")&&m.TryGetProperty("orderId",out var cid)&&cid.TryGetInt32(out int id)&&id>=0)OrderCancelRequested?.Invoke(cn.GetString()!,id);
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }
     void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
-    public void NewTicker(){token++;Rendered=false;lastQuote=null;liveRevision=-1;pending=null;}
+    public void NewTicker(){token++;Rendered=false;lastQuote=null;liveRevision=-1;pending=pendingDraft=null;}
     public void SetSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes)
     {
         if(failed||IsDisposed)return;
@@ -74,12 +74,12 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetQuote(double? price)
     {
-        if(!ready||!Rendered||price==lastQuote)return;lastQuote=price;
+        if(!ready||price==lastQuote)return;lastQuote=price;
         Post(JsonSerializer.Serialize(new{type="quote",token,price}));
     }
     public void SetLiveMinutes(int revision,WorkspaceLiveMinute[] minutes,string status)
     {
-        if(!ready||!Rendered||liveRevision==revision)return;
+        if(!ready||liveRevision==revision)return;
         liveRevision=revision;
         var rows=minutes.Select(m=>{
             var at=DateTimeOffset.FromUnixTimeSeconds(m.Time);var day=MarketMath.ET(at).Date;
@@ -93,7 +93,7 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetDraft(ChartTradeLine[] lines)
     {
-        Post(JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,orderType=x.OrderType})}));
+        pendingDraft=JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,orderType=x.OrderType})});Post(pendingDraft);
     }
     internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
     {

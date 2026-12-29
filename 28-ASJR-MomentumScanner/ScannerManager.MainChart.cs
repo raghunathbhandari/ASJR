@@ -45,6 +45,8 @@ internal sealed partial class ScannerManager
     readonly Dictionary<(string,int),WorkspacePosition> chartBrokerPositions=new();
     readonly Dictionary<(int,int,int),WorkspaceOrder> chartBrokerOrders=new();
     readonly Dictionary<(int,int,int),(object Contract,object Order)> recoveredOrderObjects=new();
+    readonly Dictionary<(int,int,int),(object Contract,object Order)> chartRecoveredOrderObjects=new();
+    readonly Dictionary<(int,int,int),double> brokerFilled=new();
     DateTimeOffset chartPositionsAt,chartOrdersAt;
     bool fullReportsPending,reportIncludesExecutions;
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
@@ -146,7 +148,7 @@ internal sealed partial class ScannerManager
     {
         if(name=="tickByTickAllLast"&&a.Length>=5&&workspaceTradeId>0&&Convert.ToInt32(a[0])==workspaceTradeId){
             var now=DateTimeOffset.UtcNow;long at=Convert.ToInt64(a[2]);
-            if(!ApiConnected||HistoricalMode||workspaceQuote.DataType is 2 or 3 or 4||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
+            if(!ApiConnected||HistoricalMode||workspaceQuote.DataType!=1||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
             if(BrokerNumber(a[3]) is not { } price||price<=0||BrokerNumber(a[4]) is not { } size||size<=0)return true;
             long minute=at/60*60;int side=WorkspaceLiveMinute.Side(workspaceQuote,now,price);
             workspaceLive[minute]=workspaceLive.TryGetValue(minute,out var old)?old.Add(at,price,size,side):WorkspaceLiveMinute.First(at,price,size,side);
@@ -188,15 +190,24 @@ internal sealed partial class ScannerManager
                 // Unbound manual orders share order ID 0; permanent ID distinguishes them.
                 if(id==0&&perm<=0)return true;
                 workspaceOrders[orderKey]=observed;
-                recoveredOrderObjects[orderKey]=(contract,order);
-                if(ordersDone||!workspaceReportsActive)chartBrokerOrders[orderKey]=observed;
+                recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);
+                if(PaperAccount==observed.Account&&!IsLocallyTrackedOrder(observed)&&(!chartBrokerOrders.TryGetValue(orderKey,out var previousOrder)||previousOrder!=observed)){
+                    // Repeated snapshot echoes are suppressed by the last broker-visible copy.
+                    AuditBrokerOrder(observed,"IBKR "+observed.Status);
+                }
+                if(ordersDone||!workspaceReportsActive){chartBrokerOrders[orderKey]=observed;chartRecoveredOrderObjects[orderKey]=(contract,order);}
                 WorkspaceReportRevision++;return true;
-            case "openOrderEnd":chartBrokerOrders.Clear();foreach(var o in workspaceOrders)chartBrokerOrders[o.Key]=o.Value;chartOrdersAt=DateTimeOffset.UtcNow;ordersDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
+            case "openOrderEnd":chartBrokerOrders.Clear();foreach(var o in workspaceOrders)chartBrokerOrders[o.Key]=o.Value;chartRecoveredOrderObjects.Clear();foreach(var o in recoveredOrderObjects)chartRecoveredOrderObjects[o.Key]=o.Value;chartOrdersAt=DateTimeOffset.UtcNow;ordersDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
             case "orderStatus":
                 if(a.Length>=9){
                     int oid=Convert.ToInt32(a[0]),clientId=Convert.ToInt32(a[8]);
                     var statusKey=OrderKey(clientId,oid,Convert.ToInt32(a[5]));
                     string status=Convert.ToString(a[1])??"";
+                    double filled=BrokerNumber(a[2])??0;
+                    double oldFilled=brokerFilled.GetValueOrDefault(statusKey);
+                    brokerFilled[statusKey]=Math.Max(oldFilled,filled);
+                    if(chartBrokerOrders.TryGetValue(statusKey,out var prior)&&prior.Account==PaperAccount&&!IsLocallyTrackedOrder(prior)&&(prior.Status!=status||filled>oldFilled))
+                        AuditBrokerOrder(prior,"IBKR "+status,executed:BrokerNumber(a[4]) is >0?BrokerNumber(a[4]):null,quantity:filled);
                     if(workspaceOrders.TryGetValue(statusKey,out var o)){workspaceOrders[statusKey]=o with{Status=status};WorkspaceReportRevision++;}
                     if(chartBrokerOrders.TryGetValue(statusKey,out var co))chartBrokerOrders[statusKey]=co with{Status=status};
                 }return true;

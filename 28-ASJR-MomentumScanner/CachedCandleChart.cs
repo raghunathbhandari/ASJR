@@ -219,9 +219,15 @@ internal sealed class CachedCandleChartForm : Form
 
 internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null)
 {
-    internal string DisplayText(double price)
+    internal string DisplayText(double price,double? mark=null)
     {
-        if(Name=="Entry"&&Side!=0&&Quantity>0)return $"{(Side>0?"BUY":"SELL")} | {Quantity:0.####} | {(ClosePosition?"POS":OrderType??"LMT")}";
+        if(Name=="Entry"&&Side!=0&&Quantity>0){
+            string label=$"{(Side>0?"BUY":"SELL")} | {Quantity:0.####} | ";
+            if(!ClosePosition)return label+(OrderType??"LMT");
+            if(mark is not >0||!(Price>0))return label+"POS | P&L —";
+            double delta=Side*(mark.Value-Price),amount=delta*Quantity,pct=delta/Price*100;
+            return label+$"{(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
+        }
         if(Name is ("TP" or "SL")&&Side!=0&&Quantity>0&&EntryReference is >0){
             double delta=Side*(price-EntryReference.Value),amount=delta*Quantity,pct=delta/EntryReference.Value*100;
             return $"{Name} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
@@ -489,7 +495,7 @@ internal sealed class CandlePlot : Control
         var visibleOrders=tradeLines.Select(o=>(Order:o,Price:draggedTrade==o.Name&&draggedOrderId==o.OrderId?draggedPrice:o.Price))
             .Where(x=>double.IsFinite(x.Price)&&x.Price>=lo&&x.Price<=hi).OrderByDescending(x=>x.Price).ToArray();
         float priceW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Price.ToString("0.00"),orderFont).Width)+8;
-        float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price),orderFont).Width)+10;
+        float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price,livePrice),orderFont).Width)+10;
         float edge=Math.Min(Width-4,priceRect.Right+priceW),groupW=Math.Min(desiredLabelW+2*buttonW+priceW+space+4*gap,Math.Max(0,edge-priceRect.Left));
         float labelW=Math.Max(0,groupW-2*buttonW-priceW-space-4*gap);
         var centers=visibleOrders.Select(x=>Math.Clamp(Y(x.Price),priceRect.Top+rowH/2,Math.Max(priceRect.Top+rowH/2,priceRect.Bottom-rowH/2))).ToArray();
@@ -507,12 +513,12 @@ internal sealed class CandlePlot : Control
             var label=new RectangleF(x,cy-rowH/2,labelW,rowH);var first=new RectangleF(label.Right+gap,label.Y,buttonW,rowH);
             var second=new RectangleF(first.Right+space+2*gap,label.Y,buttonW,rowH);var priceBox=new RectangleF(second.Right+gap,label.Y,priceW,rowH);
             g.FillRectangle(fill,label);g.FillRectangle(fill,priceBox);
-            g.DrawString(order.DisplayText(price),orderFont,Brushes.White,new RectangleF(label.X+6,label.Y,Math.Max(0,label.Width-10),label.Height),labelFormat);
+            g.DrawString(order.DisplayText(price,livePrice),orderFont,Brushes.White,new RectangleF(label.X+6,label.Y,Math.Max(0,label.Width-10),label.Height),labelFormat);
             g.DrawString(price.ToString("0.00"),orderFont,Brushes.White,priceBox,centerFormat);
             foreach(var hit in new[]{first,second}){
                 using var buttonFill=new SolidBrush(order.CanCancel?color:Color.FromArgb(80,color));
                 g.FillRectangle(buttonFill,hit);g.DrawString("×",orderFont,Brushes.White,hit,centerFormat);
-                if(order.CanCancel&&order.OrderId>0)cancelHits.Add((hit,order));
+                if(order.CanCancel&&order.OrderId>=0)cancelHits.Add((hit,order));
             }
             if(order.Movable){moveHits.Add((label,order));moveHits.Add((priceBox,order));}
         }

@@ -16,6 +16,17 @@ internal static class SelfTest
         Check(longDraft.Move("Entry",151).Entry==151&&longDraft.Entry==150,"drag creates local draft only");
         Check(ChartOrderDraft.Create(true,true,10,150,1,2).Move("Entry",151).Entry==150,"market preview entry not draggable");
         var quoteNow=DateTimeOffset.UtcNow;
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,10,55,0,TimeSpan.Zero))=="LMT","UK winter premarket outside-RTH close");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,15,0,0,TimeSpan.Zero))=="MKT","regular session market close");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,21,30,0,TimeSpan.Zero))=="LMT","after-hours limit close");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,3,0,0,TimeSpan.Zero))==null&&ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,27,15,0,0,TimeSpan.Zero))==null,"overnight and weekend orders not automatically routed");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2025,12,24,18,30,0,TimeSpan.Zero))=="LMT","scheduled early close uses extended-hours limit");
+        var entryMarket=ChartOrderDraft.Create(true,true,10,150,1,2);
+        Check(!ScannerManager.EffectiveEntryDraft(entryMarket,"LMT").Market&&ScannerManager.EffectiveEntryDraft(entryMarket,"LMT").Entry==150&&ScannerManager.EffectiveEntryDraft(entryMarket,"MKT").Market,"extended market button uses confirmed limit; normal market retained");
+        Check(ScannerManager.IsScheduledOrderWarning(399,"Warning: Your order will not be placed at the exchange until 09:30")&&!ScannerManager.IsScheduledOrderWarning(399,"Other warning")&&!ScannerManager.IsScheduledOrderWarning(201,"Your order will not be placed at the exchange until"),"only known scheduled-order message is nonfatal");
+        Check(ScannerManager.CanCancelBrokerState("PreSubmitted")&&ScannerManager.CanCancelBrokerState("PendingSubmit")&&ScannerManager.CanModifyBrokerState("PreSubmitted")&&!ScannerManager.CanModifyBrokerState("Inactive")&&!ScannerManager.CanCancelBrokerState("Filled"),"held order action state guards");
+        var closeQuote=new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow,quoteNow,quoteNow);
+        Check(ScannerManager.CloseLimitPrice(closeQuote,false,quoteNow)==149&&ScannerManager.CloseLimitPrice(closeQuote,true,quoteNow)==150&&ScannerManager.CloseLimitPrice(WorkspaceQuote.Empty,true,quoteNow)==null,"long exit uses bid, short exit uses ask, stale quote blocked");
         var bracketRegistry=new Dictionary<int,string>{{101,"A"},{201,"B"},{204,"C"}};
         Check(ScannerManager.FindBracket(bracketRegistry,101)=="A"&&ScannerManager.FindBracket(bracketRegistry,203)=="B"&&ScannerManager.FindBracket(bracketRegistry,204)=="C"&&ScannerManager.FindBracket(bracketRegistry,206)=="C"&&ScannerManager.FindBracket(bracketRegistry,150)==null,"exact parent and child IDs route to independent brackets");
         var audit=new PaperActivity(quoteNow,"DU123","TEST",101,"Entry","IBKR EXECUTION",150,"MKT ref",150.12,2,"broker time","exec123");

@@ -104,7 +104,7 @@ internal sealed class IBConnection : IDisposable
         object Build(int id,int parent,string action,string kind,double price,bool transmit,string tif){
             dynamic o=Activator.CreateInstance(Type("Order"))!;
             o.OrderId=id;o.Account=account;o.Action=action;o.OrderType=kind;o.TotalQuantity=(decimal)draft.Quantity;
-            o.ParentId=parent;o.Transmit=transmit;o.Tif=tif;o.OutsideRth=false;
+            o.ParentId=parent;o.Transmit=transmit;o.Tif=tif;o.OutsideRth=kind=="LMT"; // Limit entry and TP eligible outside RTH; plain SL remains regular-hours only.
             if(kind=="LMT")o.LmtPrice=price;if(kind=="STP")o.AuxPrice=price;
             o.OrderRef="ASJR-PAPER-"+first;return (object)o;
         }
@@ -113,10 +113,11 @@ internal sealed class IBConnection : IDisposable
                 Build(first+1,first,exit,"LMT",draft.Target,false,"GTC"),
                 Build(first+2,first,exit,"STP",draft.Stop,true,"GTC")];
     }
-    public object BuildPaperMarketClose(int id,string account,bool buy,int qty,int parent){
+    public object BuildPaperPositionClose(int id,string account,bool buy,int qty,int parent,string kind,double reference){
+        if(qty<=0||kind is not ("MKT" or "LMT")||!double.IsFinite(reference)||reference<=0)throw new ArgumentException("Invalid paper close order.");
         dynamic o=Activator.CreateInstance(Type("Order"))!;
-        o.OrderId=id;o.Account=account;o.Action=buy?"BUY":"SELL";o.OrderType="MKT";o.TotalQuantity=(decimal)qty;
-        o.ParentId=0;o.Transmit=true;o.Tif="DAY";o.OutsideRth=false;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
+        o.OrderId=id;o.Account=account;o.Action=buy?"BUY":"SELL";o.OrderType=kind;o.TotalQuantity=(decimal)qty;
+        o.ParentId=0;o.Transmit=true;o.Tif="DAY";o.OutsideRth=kind=="LMT";if(kind=="LMT")o.LmtPrice=reference;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
         return (object)o;
     }
     public void PlacePaperOrder(int id,object contract,object order){

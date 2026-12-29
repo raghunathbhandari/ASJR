@@ -40,7 +40,7 @@ function paint(p){
  if(!snapshot)return;
  const key=String(p.frame.value)+(p.flags.rth.checked?"r":"a"),data=snapshot.frames[key];
  if(!data)return;
- const bars=ASJRLiveChart.merge(data,snapshot.frames["1a"]?.bars,liveRows,p.flags.rth.checked);
+ const bars=ASJRLiveChart.merge(data,snapshot.frames[p.flags.rth.checked?"1r":"1a"]?.bars,liveRows,p.flags.rth.checked);
  let s={...data,bars,symbol:snapshot.symbol,contract:snapshot.symbol,day:snapshot.day,reference_target_day:snapshot.day,session_levels:snapshot.levels,scanner_workspace:true,scanner_mark:quote?.price??null,status:quote?.price!=null?"RECEIVING":"WAITING / STALE",data_mode:"candles",volume_unit:"shares",bin_cents:1,previous_session_profile:p.flags.profiles.checked?snapshot.previous:null,current_session_profile:p.flags.profiles.checked?snapshot.current:null};
  p.name.textContent=snapshot.symbol+" · "+(p.main?"Main":"Context");
  p.packet=s;p.chart.update(s,{showReferenceLines:p.flags.levels.checked,labelsVisible:p.flags.labels.checked,vwap:p.flags.vwap.checked?data.vwap_points:[],stale:quote?.price==null,analysis:{},draft:p.main&&draft.length?{}:null});
@@ -78,7 +78,17 @@ function drawIndicators(p,bars,spacing,x,right){
 }
 function orderText(d,price){
  const side=d.side===-1?"SELL":"BUY";
- if(d.name==="Entry"&&d.side&&d.quantity>0)return side+" | "+Number(d.quantity.toFixed(4))+" | "+(d.closePosition?"POS":d.orderType||"LMT");
+ if(d.name==="Entry"&&d.side&&d.quantity>0){
+  const prefix=side+" | "+Number(d.quantity.toFixed(4))+" | ";
+  if(d.closePosition){
+   const mark=quote?.price;
+   if(!Number.isFinite(mark)||mark<=0||!(d.price>0))return prefix+"POS | P&L —";
+   const diff=d.side*(mark-d.price),amount=diff*d.quantity,pct=diff/d.price*100;
+   const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
+   return prefix+signed(amount,"$","")+" | "+signed(pct,"","%");
+  }
+  return prefix+(d.orderType||"LMT");
+ }
  if((d.name==="TP"||d.name==="SL")&&d.side&&d.quantity>0&&d.entryReference>0){
   const delta=d.side*(price-d.entryReference),amount=delta*d.quantity,pct=delta/d.entryReference*100;
   const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
@@ -108,8 +118,8 @@ function drawOrders(p){
     const b=control("button","×","order-cancel "+cls);b.type="button";
     b.onpointerdown=e=>e.stopPropagation();
     b.onclick=e=>{e.stopPropagation();const current=row.d;
-     if(row.token!==snapshot?.token)return;
-     if(current.canCancel&&Number.isInteger(current.orderId)&&current.orderId>0)send({type:"orderCancel",token:row.token,name:current.name,orderId:current.orderId});
+     if(row.token!==snapshot?.token||!draft.some(x=>x.orderId===current.orderId&&x.name===current.name&&x.caption===current.caption&&x.canCancel))return;
+     if(current.canCancel&&Number.isInteger(current.orderId)&&current.orderId>=0)send({type:"orderCancel",token:row.token,name:current.name,orderId:current.orderId});
      else status.textContent=b.title;
     };return b;
    };
@@ -140,8 +150,8 @@ function drawOrders(p){
   row.line.style.setProperty("--order-color",color);
   row.line.style.width=Math.max(0,p.host.clientWidth-4)+"px";row.line.style.top=y+"px";
   row.label.textContent=orderText(d,d.price);row.price.textContent=d.price.toFixed(2);row.label.title=d.caption||d.name;row.price.title=d.movable?"Drag to change order price":String(d.price);
-  const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0;
-  for(const b of row.buttons){b.setAttribute("aria-disabled",String(!allowed));b.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+" #"+d.orderId+" (confirmation required)":"Not currently actionable — check order/connection in IBKR";b.setAttribute("aria-label",b.title);}
+  const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>=0;
+  for(const b of row.buttons){b.setAttribute("aria-disabled",String(!allowed));b.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+(d.orderId===0?" (discard local preview)":" #"+d.orderId+" (confirmation required)"):"Not currently actionable — check order/connection in IBKR";b.setAttribute("aria-label",b.title);}
   rows.push({row,y,display:Math.max(12,Math.min(p.scale.floor-12,y))});
  }
  for(const [key,row] of p.orderRows)if(!keys.has(key)){row.line.remove();p.orderRows.delete(key);}

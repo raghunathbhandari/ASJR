@@ -1,24 +1,36 @@
 "use strict";
-// Merge live trade aggregates with immutable completed OHLCV. Cached minute
-// coverage is authoritative; never add live volume twice when history arrives.
+// Exact-minute reconciliation: an authoritative completed historical minute replaces live OHLCV
+// only for that minute. A later cached bar must never erase an uncovered earlier live minute.
 const ASJRLiveChart=(()=>{
+ function lowerBound(rows,t){let lo=0,hi=rows.length;while(lo<hi){const i=(lo+hi)>>>1;if(rows[i].time<t)lo=i+1;else hi=i;}return lo;}
  function merge(data,minuteBars,rows,rth){
   const bars=(data.bars||[]).map(b=>({...b})),byTime=new Map(bars.map(b=>[b.time,b]));
-  const cachedLast=(minuteBars||[]).at(-1)?.time??-Infinity;
-  const tf=String(data.timeframe),delta=new Map();
+  const history=(minuteBars||[]).slice().sort((a,b)=>a.time-b.time),covered=new Set(history.map(b=>b.time));
+  const tf=String(data.timeframe),seconds=Number(tf)*60,delta=new Map(),uncovered=new Map(),bucketTimes=new Set(byTime.keys());
   for(const row of rows||[]){
    if(rth&&!row.rth)continue;
    const t=row.buckets?.[tf];if(!Number.isFinite(t))continue;
+   bucketTimes.add(t);
    const d=delta.get(t)||{buy:0,sell:0,unknown:0};d.buy+=row.buy;d.sell+=row.sell;d.unknown+=row.unknown;delta.set(t,d);
-   // History is authoritative for every minute through its latest completed
-   // minute; skip stale or late live OHLC when historical data has caught up.
-   if(row.time<=cachedLast)continue;
-   let b=byTime.get(t);
-   if(!b){b={time:t,open:row.open,high:row.high,low:row.low,close:row.close,volume:row.volume,period_day:row.period_day,source:"live",partial:true};bars.push(b);byTime.set(t,b);}
-   else {b.high=Math.max(b.high,row.high);b.low=Math.min(b.low,row.low);b.close=row.close;b.volume+=row.volume;b.partial=true;b.source="mixed";}
+   if(covered.has(row.time))continue;
+   if(!uncovered.has(t))uncovered.set(t,new Map());
+   uncovered.get(t).set(row.time,row);
   }
-  for(const b of bars){const d=delta.get(b.time);b.delta=d&&d.buy+d.sell>0?d.buy-d.sell:null;b.classified=d?d.buy+d.sell:0;b.unknown=d?.unknown??0;}
-  return bars.sort((a,b)=>a.time-b.time);
+  const times=[...bucketTimes].sort((a,b)=>a-b),next=new Map(times.map((t,i)=>[t,Math.min(t+seconds,times[i+1]??Infinity)]));
+  for(const [t,live] of uncovered){
+   // Existing history defines all completed portions. Rebuild only affected buckets
+   // chronologically, respecting the next session-aligned bucket boundary.
+   const end=next.get(t),start=lowerBound(history,t),parts=[];
+   for(let i=start;i<history.length&&history[i].time<end;i++)parts.push(history[i]);
+   const historicalCount=parts.length;
+   for(const row of live.values())if(row.time>=t&&row.time<end)parts.push(row);
+   parts.sort((a,b)=>a.time-b.time);
+   if(!parts.length)continue;
+   byTime.set(t,{time:t,open:parts[0].open,high:Math.max(...parts.map(x=>x.high)),low:Math.min(...parts.map(x=>x.low)),close:parts.at(-1).close,volume:parts.reduce((v,x)=>v+x.volume,0),period_day:parts[0].period_day,source:historicalCount?"mixed":"live",partial:true});
+  }
+  const output=[...byTime.values()];
+  for(const b of output){const d=delta.get(b.time);b.delta=d&&d.buy+d.sell>0?d.buy-d.sell:null;b.classified=d?d.buy+d.sell:0;b.unknown=d?.unknown??0;}
+  return output.sort((a,b)=>a.time-b.time);
  }
  return {merge};
 })();
