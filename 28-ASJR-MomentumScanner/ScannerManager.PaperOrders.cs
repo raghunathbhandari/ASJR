@@ -223,7 +223,7 @@ internal sealed partial class ScannerManager
         var now=DateTimeOffset.UtcNow;
         if(EntrySubmissionKind(draft.Market,now)==null)return "Market orders require the US stock regular trading session (RTH). Use LIMIT outside RTH.";
         if(!OptionalDraftValid(draft,sl,tp))return "Valid order prices and quantity required.";
-        if(RequiresFreshEntryQuote(draft.Market,now)&&!ChartQuote.Fresh(now))return "Fresh real-time bid/ask required for this entry."
+        if(RequiresFreshEntryQuote(draft.Market,now)&&!ChartQuote.Fresh(now))return "Fresh real-time bid/ask required for this entry.";
         var q=ChartQuote;
         if(draft.Market&&((sl&&(draft.Buy?draft.Stop>=q.Bid!.Value:draft.Stop<=q.Ask!.Value))||(tp&&(draft.Buy?draft.Target<=q.Ask!.Value:draft.Target>=q.Bid!.Value))))return "SL/TP must remain on the correct side of the live spread for a market entry.";
         return null;
