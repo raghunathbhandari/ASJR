@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.31 — compact direct trade buttons
+
+- BUY/SELL columns each have MKT and LIMIT preview buttons. Add TP and Add SL stay separate and do not submit an entry. Initial entry confirmation and all paper-only checks are unchanged.
+
 ## Release 2.0.30 — optional entry protection and direct exit editing
 
 - Entry-only is the default. Add SL / Add TP enable optional draft exits; X removes a single preview leg. After submission, the buttons can add a missing exit to one verified pending entry or an unambiguous net position. Broker snapshot and ownership checks remain mandatory.

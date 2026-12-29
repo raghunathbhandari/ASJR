@@ -26,8 +26,8 @@ internal sealed class MainChartForm : Form
     readonly NumericUpDown slPercent=new(){DecimalPlaces=2,Minimum=.01m,Maximum=99m,Value=1,Width=120};
     readonly NumericUpDown tpPercent=new(){DecimalPlaces=2,Minimum=.01m,Maximum=99m,Value=1,Width=120};
     readonly TextBox entry=new(){Width=120},stop=new(){Width=120},target=new(){Width=120};
-    readonly ThemeButton buyButton=new(){Text="BUY",Width=109},sellButton=new(){Text="SELL",Width=109};
-    readonly ThemeButton limitButton=new(){Text="LIMIT",Width=109},marketButton=new(){Text="MARKET",Width=109};
+    readonly ThemeButton buyMarket=new(){Text="MKT",Width=109},sellMarket=new(){Text="MKT",Width=109};
+    readonly ThemeButton buyLimit=new(){Text="LIMIT",Width=109},sellLimit=new(){Text="LIMIT",Width=109};
     readonly ThemeButton okButton=new(){Text="OK",Width=109},cancelButton=new(){Text="Cancel",Width=109};
     readonly Panel chartArea=new(){Dock=DockStyle.Fill};
     readonly Panel trading=new(){Dock=DockStyle.Right,Width=260};
@@ -64,7 +64,10 @@ internal sealed class MainChartForm : Form
             Button("DOM",()=>ladder.Visible=!ladder.Visible),reportsMenu,connection]);
         Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(toolbar);
         BuildTrading();BuildLadder();
-        ScannerTheme.Get("Dark").Apply(this);CompactDom();buyButton.ForeColor=Color.MediumSeaGreen;sellButton.ForeColor=Color.LightCoral;
+        ScannerTheme.Get("Dark").Apply(this);CompactDom();
+        foreach(var b in new[]{buyMarket,buyLimit}){b.BackColor=Color.FromArgb(32,105,72);b.ForeColor=Color.White;}
+        foreach(var b in new[]{sellMarket,sellLimit}){b.BackColor=Color.FromArgb(102,52,125);b.ForeColor=Color.White;}
+        addTP.BackColor=Color.FromArgb(32,105,72);addSL.BackColor=Color.FromArgb(138,54,65);addTP.ForeColor=addSL.ForeColor=Color.White;
         okButton.Enabled=false;okButton.Text="OK (paper)";
         notice.Text="Select direction and order type. Paper Gateway 4002 only; live orders blocked.";
         ReloadSymbols(initialSymbol);
@@ -88,9 +91,11 @@ internal sealed class MainChartForm : Form
         void Heading(string title)=>panel.Controls.Add(new Label{Text=title,AutoSize=true,Font=new Font(Font,FontStyle.Bold),Padding=new Padding(0,8,0,2)});
         void Pair(Control a,Control b){var row=new FlowLayoutPanel{Width=232,Height=37,WrapContents=false,Margin=Padding.Empty};a.Height=b.Height=29;row.Controls.AddRange([a,b]);panel.Controls.Add(row);}
         void Field(string name,Control value){var row=new FlowLayoutPanel{Width=232,Height=32,WrapContents=false,Margin=Padding.Empty};row.Controls.Add(new Label{Text=name,Width=92,Padding=new Padding(0,6,0,0)});row.Controls.Add(value);panel.Controls.Add(row);}
-        Heading("Order");Heading("Direction");Pair(buyButton,sellButton);Heading("Order type & quantity");Field("Qty",quantity);Pair(limitButton,marketButton);
+        Heading("Order");Field("Qty",quantity);
+        Pair(new Label{Text="BUY",Width=109,TextAlign=ContentAlignment.MiddleCenter},new Label{Text="SELL",Width=109,TextAlign=ContentAlignment.MiddleCenter});
+        Pair(buyMarket,sellMarket);Pair(buyLimit,sellLimit);
         Heading("Default percentages");Field("SL %",slPercent);Field("TP %",tpPercent);Heading("Visual order");
-        Field("Entry",entry);Field("SL",stop);Field("TP",target);Pair(addSL,addTP);panel.Controls.Add(risk);
+        Field("Entry",entry);Field("SL",stop);Field("TP",target);Pair(addTP,addSL);panel.Controls.Add(risk);
         Heading("Confirmation");Pair(okButton,cancelButton);panel.Controls.Add(notice);
         panel.Controls.Add(new Label{Text="Drag a working chart label to modify its exact order; X cancels or closes.",AutoSize=true,MaximumSize=new Size(232,0)});
         panel.Controls.Add(brokerNotice);
@@ -99,8 +104,8 @@ internal sealed class MainChartForm : Form
         void FitActivity(){int used=panel.Controls.Cast<Control>().Where(c=>c!=activityBox).Sum(c=>c.Height+c.Margin.Vertical);int h=Math.Max(120,panel.ClientSize.Height-used-panel.Padding.Vertical-activityBox.Margin.Vertical-4);if(activityBox.Height!=h)activityBox.Height=h;}
         panel.Resize+=(_,_)=>FitActivity();panel.Layout+=(_,_)=>FitActivity();
         activityBox.Text="Waiting for verified paper account…";
-        buyButton.Click+=(_,_)=>SetDirection(true);sellButton.Click+=(_,_)=>SetDirection(false);
-        limitButton.Click+=(_,_)=>CreateDraft(false);marketButton.Click+=(_,_)=>CreateDraft(true);
+        buyMarket.Click+=(_,_)=>StartEntry(true,true);sellMarket.Click+=(_,_)=>StartEntry(false,true);
+        buyLimit.Click+=(_,_)=>StartEntry(true,false);sellLimit.Click+=(_,_)=>StartEntry(false,false);
         quantity.ValueChanged+=(_,_)=>{if(draft!=null){draft=draft with{Quantity=(int)quantity.Value};DisplayDraft();}};
         slPercent.ValueChanged+=(_,_)=>ResetPercent();tpPercent.ValueChanged+=(_,_)=>ResetPercent();
         entry.Validated+=(_,_)=>ReadDraftInputs();stop.Validated+=(_,_)=>ReadDraftInputs();target.Validated+=(_,_)=>ReadDraftInputs();
@@ -215,7 +220,7 @@ internal sealed class MainChartForm : Form
         string message=modifying?manager.ModifyPaper(contract,d,account,first):manager.SubmitPaper(contract,d,account,session!,includeSL,includeTP);
         ClearDraft();notice.Text=message;brokerNotice.Text=manager.PaperOrderMessage;
     }
-    void SetDirection(bool buy){ClearDraft();direction=buy;buyButton.BackColor=buy?Color.DarkGreen:Color.FromArgb(48,52,58);sellButton.BackColor=buy?Color.FromArgb(48,52,58):Color.Maroon;notice.Text="Select LIMIT or MARKET to create preview lines.";}
+    void StartEntry(bool buy,bool market){ClearDraft();direction=buy;CreateDraft(market);}
     void CreateDraft(bool market)
     {
         editBroker=false;editFirst=-1;
