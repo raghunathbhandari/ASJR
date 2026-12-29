@@ -37,7 +37,7 @@ internal sealed partial class ScannerManager
         }
     }
     public string? PaperStartBlock(int conId,bool buy,string account){
-        if(independentPending.Count>0||exitRestore!=null)return "A broker order change is being reconciled; wait for its result.";
+        if(IndependentChanging)return "A broker order change is being reconciled; wait for its result.";
         if(PaperCloseBusy)return "A confirmed market close is being reconciled; wait for its result.";
         if(ActivePapers(conId,account).Any(p=>p.Failed||!p.Confirmed||p.EditLeg>=0||p.CancelPending))return "An order for this ticker is unresolved; inspect broker before adding another.";
         if(ActivePapers(conId,account).Any(p=>p.Draft.Buy!=buy))return "Opposite bracket on same ticker would net against another trade; close it first.";

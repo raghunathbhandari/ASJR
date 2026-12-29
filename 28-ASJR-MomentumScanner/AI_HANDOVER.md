@@ -1,5 +1,15 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.40 — standalone exit and broker visibility diagnostics
+
+- Operator reported COHR #3150 (ASJR client 20) not visible in IBKR Mobile while the earlier external DeepChart SELL LMT #219 was visible. #3150 TP modification to 254.62 was acknowledged at 19:43:15 UK, 29 Dec 2026; cancellation was acknowledged at 19:52:50 UK (Cancelled and IBKR response 202). No exchange fill was observed. The existing order book is broker callback sourced, not a local order database.
+- On a verified already-filled net position, the first independent exit is now a straightforward LMT (TP) or STP (SL), ParentId=0, Transmit=true, GTC, no explicit OCA fields (empty group; SDK default OcaType). Extended-hours limit and regular-hours stop policies unchanged. Pending-parent and original bracket submission remain unchanged.
+- Adding the second exit to a standalone first exit attempts **one** in-place assignment of a unique OCA group (type 2, overfill protection) to the existing ID. No second order is sent unless a fresh broker order/position snapshot confirms exact group, type, permanent ID, unchanged account/contract/side/quantity/price, no fills and valid stop price. If IBKR rejects the group edit, times out, or state changes, no second exit is sent and no automatic cancellation/retry occurs; inspect IBKR. During this brief reconciliation other actions are guarded. This broker behaviour requires controlled testing.
+- Existing paired exits retain sibling preservation; if both are cancelled by IBKR and safely reconcilable after cancellation, the remaining replacement on a filled position is standalone. No automatic migration of existing working orders on startup.
+- Order activity now includes raw outgoing and broker openOrder metadata (PermId, Transmit, ParentId, OcaGroup, OcaType, TIF, OutsideRth, OrderRef) and orderStatus metadata (WhyHeld, status, filled, remaining). Report remains broker-authoritative. Repeated identical diagnostic callbacks are suppressed. A blank WhyHeld is not evidence of exchange execution.
+- Official references: [IBKR OCA group](https://interactivebrokers.github.io/tws-api/oca.html), [order submission/status](https://interactivebrokers.github.io/tws-api/order_submission.html), [order modification](https://interactivebrokers.github.io/tws-api/modifying_orders.html). OCA is a **possible**, not proven, reason for Mobile visibility; verify standalone order visibility in the same account and check permanent ID/held reason. No real orders are submitted in automated tests.
+- Regression checks: standalone versus pending-parent grouping, matching OCA echo, reject changed position/price/ownership/fill/permanent ID, raw diagnostic fields. Live broker pair promotion, Mobile visibility and exchange routing remain unverified.
+
 ## Release 2.0.39 — chart order heads and draggable exit controls
 
 - Main order/position head: one X, green TP and red SL. TP and SL lines each have only one X; no duplicate cancel buttons. Keep the compact order head anchored near the right-middle of the chart and bold price text separate from the scale.

@@ -122,7 +122,7 @@ internal sealed class IBConnection : IDisposable
         order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";order.OutsideRth=!stop;
         if(stop)order.AuxPrice=price;else order.LmtPrice=price;
         order.OrderRef="ASJR-EXIT-"+(stop?"SL":"TP");
-        order.OcaGroup=group;order.OcaType=2;
+        if(!string.IsNullOrWhiteSpace(group)){order.OcaGroup=group;order.OcaType=2;}
         // Do not request cancellation of the entry when cancelling a protective child.
         order.AutoCancelParent=false;
         return (object)order;
@@ -141,6 +141,12 @@ internal sealed class IBConnection : IDisposable
     public void ModifyPaperPrice(int id,object contract,object source,int leg,double price){
         var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
         dynamic o=clone;if(leg==2)o.AuxPrice=price;else o.LmtPrice=price;o.Transmit=true;
+        PlacePaperOrder(id,contract,clone);
+    }
+    public void AssignExitOcaGroup(int id,object contract,object source,string group){
+        if(string.IsNullOrWhiteSpace(group))throw new ArgumentException("Missing OCA group.");
+        var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
+        dynamic o=clone;o.OcaGroup=group;o.OcaType=2;o.Transmit=true;
         PlacePaperOrder(id,contract,clone);
     }
     public void CancelPaperOrder(int id){

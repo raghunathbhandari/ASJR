@@ -47,6 +47,8 @@ internal sealed partial class ScannerManager
     readonly Dictionary<(int,int,int),(object Contract,object Order)> recoveredOrderObjects=new();
     readonly Dictionary<(int,int,int),(object Contract,object Order)> chartRecoveredOrderObjects=new();
     readonly Dictionary<(int,int,int),double> brokerFilled=new();
+    readonly Dictionary<(int,int,int),string> orderApiMetadata=new();
+    readonly Dictionary<(int,int,int),string> orderHeldMetadata=new();
     DateTimeOffset chartPositionsAt,chartOrdersAt;
     bool fullReportsPending,reportIncludesExecutions,chartExecutionSnapshotRequested,brokerSnapshotDirty;
     readonly HashSet<(int Client,int Order,int Perm,string Status)> seenTerminalRefresh=new();
@@ -146,6 +148,10 @@ internal sealed partial class ScannerManager
     }
     static double? Num(object? obj,string name)=>BrokerNumber(Property(obj,name));
     static int Int(object? obj,string name)=>(int)(Num(obj,name)??0);
+    internal static string OrderApiDetails(object order){
+        string Field(string name){var value=Str(order,name);return string.IsNullOrEmpty(value)?"—":value;}
+        return $"PermId={Field("PermId")} | Transmit={Field("Transmit")} | ParentId={Field("ParentId")} | OcaGroup={Field("OcaGroup")} | OcaType={Field("OcaType")} | TIF={Field("Tif")} | OutsideRth={Field("OutsideRth")} | Ref={Field("OrderRef")}";
+    }
     bool HandleWorkspaceEvent(string name,object?[] a)
     {
         if(name=="tickByTickAllLast"&&a.Length>=5&&workspaceTradeId>0&&Convert.ToInt32(a[0])==workspaceTradeId){
@@ -194,6 +200,14 @@ internal sealed partial class ScannerManager
                 if(id==0&&perm<=0)return true;
                 workspaceOrders[orderKey]=observed;
                 recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);ObserveIndependent(observed);
+                if(PaperAccount==observed.Account){
+                    string details=OrderApiDetails(order);
+                    if(!orderApiMetadata.TryGetValue(orderKey,out var oldDetails)||oldDetails!=details){
+                        orderApiMetadata[orderKey]=details;AuditBrokerOrder(observed,"IBKR OPEN ORDER DETAILS",details);
+                    }
+                    if(orderHeldMetadata.TryGetValue(orderKey,out var heldDetails)&&!chartBrokerOrders.ContainsKey(orderKey))
+                        AuditBrokerOrder(observed,"IBKR STATUS DETAILS",heldDetails);
+                }
                 if(PaperAccount==observed.Account&&!IsLocallyTrackedOrder(observed)&&(!chartBrokerOrders.TryGetValue(orderKey,out var previousOrder)||previousOrder!=observed)){
                     // Repeated snapshot echoes are suppressed by the last broker-visible copy.
                     AuditBrokerOrder(observed,"IBKR "+observed.Status);
@@ -208,6 +222,13 @@ internal sealed partial class ScannerManager
                     string status=Convert.ToString(a[1])??"";ObserveIndependentStatus(oid,clientId,status);
                     double filled=BrokerNumber(a[2])??0;
                     double oldFilled=brokerFilled.GetValueOrDefault(statusKey);
+                    string held=Convert.ToString(a.Length>9?a[9]:null,CultureInfo.InvariantCulture)??"";
+                    string statusDetails=$"PermId={Convert.ToInt32(a[5])} | ParentId={Convert.ToInt32(a[6])} | WhyHeld={(string.IsNullOrEmpty(held)?"—":held)} | Status={status} | Filled={filled} | Remaining={BrokerNumber(a[3])}";
+                    if(!orderHeldMetadata.TryGetValue(statusKey,out var previousDetails)||previousDetails!=statusDetails){
+                        orderHeldMetadata[statusKey]=statusDetails;
+                        var metaOrder=chartBrokerOrders.GetValueOrDefault(statusKey)??workspaceOrders.GetValueOrDefault(statusKey);
+                        if(metaOrder!=null&&metaOrder.Account==PaperAccount)AuditBrokerOrder(metaOrder,"IBKR STATUS DETAILS",statusDetails);
+                    }
                     brokerFilled[statusKey]=Math.Max(oldFilled,filled);
                     if(clientId==config.Int("Connection","ClientId")&&(filled>oldFilled||IsTerminal(status)&&seenTerminalRefresh.Add((statusKey.Item1,statusKey.Item2,statusKey.Item3,status))))brokerSnapshotDirty=true;
                     if(chartBrokerOrders.TryGetValue(statusKey,out var prior)&&prior.Account==PaperAccount&&!IsLocallyTrackedOrder(prior)&&(prior.Status!=status||filled>oldFilled))
