@@ -186,7 +186,7 @@ internal sealed class MainChartForm : Form
         var lines=manager.PaperDisplay(c.ConId);
         var entries=lines.Where(x=>x.Name=="Entry"&&x.OrderId!=0).ToArray();
         if(entries.Length!=1||entries[0].OrderId!=entryId||!entries[0].CanCancel||entries[0].Side==0||lines.Any(x=>x.Name==name)){RejectExitHandle(name,price,"Exit handle is no longer actionable or the requested exit already exists.");return;}
-        notice.Text=manager.AddIndependentExit(c,account,stopExit,price);RefreshActivity();
+        notice.Text=manager.AddIndependentExit(c,account,stopExit,price,explicitPrice:true);RefreshActivity();
     }
     void AddExit(bool isStop){
         if(!contextCurrent()||selected is not {} c||historical)return;
@@ -208,7 +208,7 @@ internal sealed class MainChartForm : Form
         }else if(isStop&&reference.ClosePosition&&manager.ChartQuote.Fresh(DateTimeOffset.UtcNow)){
             var q=manager.ChartQuote;price=ChartOrderDraft.Round(buy?Math.Min(initial,q.Bid!.Value*(1-pct)):Math.Max(initial,q.Ask!.Value*(1+pct)));
         }
-        if(contextCurrent()&&selected?.ConId==c.ConId&&manager.TradingAccount==account)notice.Text=manager.AddIndependentExit(c,account,isStop,price);
+        if(contextCurrent()&&selected?.ConId==c.ConId&&manager.TradingAccount==account)notice.Text=manager.AddIndependentExit(c,account,isStop,price,explicitPrice:!string.IsNullOrWhiteSpace(field.Text));
         RefreshActivity();
     }
     void ConfirmPaper()
@@ -218,13 +218,13 @@ internal sealed class MainChartForm : Form
         if(manager.TradingAccount is not { } account){notice.Text="One verified IBKR account and ready connection required.";return;}
         if(!modifying&&manager.ValidatePaper(contract,d,account,includeSL,includeTP) is { } reason){notice.Text=reason;return;}
         if(!modifying&&manager.PaperStartBlock(contract.ConId,d.Buy,account) is { } block){notice.Text=block;return;}
-        string? session=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
-        if(!modifying&&session==null){notice.Text="New orders require US regular trading hours (RTH).";return;}
+        string? session=ScannerManager.EntrySubmissionKind(d.Market,DateTimeOffset.UtcNow);
+        if(!modifying&&session==null){notice.Text="Market orders require RTH. Use LIMIT outside RTH.";return;}
         if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.TradingAccount!=account||draft!=d||editBroker!=modifying||editFirst!=first){notice.Text="Order context or price changed — review and submit again.";return;}
         string message=modifying?manager.ModifyPaper(contract,d,account,first):manager.SubmitPaper(contract,d,account,session!,includeSL,includeTP);
         ClearDraft();notice.Text=message;brokerNotice.Text=manager.PaperOrderMessage;
     }
-    void StartEntry(bool buy,bool market){ClearDraft();direction=buy;CreateDraft(market);}
+    void StartEntry(bool buy,bool market){if(ScannerManager.EntrySubmissionKind(market,DateTimeOffset.UtcNow)==null){notice.Text="Market orders require RTH. Use LIMIT outside RTH.";return;}ClearDraft();direction=buy;CreateDraft(market);}
     void CreateDraft(bool market)
     {
         editBroker=false;editFirst=-1;
@@ -234,7 +234,7 @@ internal sealed class MainChartForm : Form
         if(price<=0||!double.IsFinite(price)){notice.Text="No price available for preview.";return;}
         includeSL=includeTP=false;
         draft=ChartOrderDraft.Create(direction.Value,market,(int)quantity.Value,price,(double)slPercent.Value,(double)tpPercent.Value);
-        notice.Text=live?"Live L1 reference. Drag or edit lines; OK submits the order to the connected IBKR account.":"Cached price reference only. No live trade transmission.";
+        notice.Text=live?"Live L1 reference. Drag or edit lines; OK submits the order to the connected IBKR account.":market?"Cached price reference only. A fresh quote is required for market orders.":"Cached price reference; verify limit price before OK. Limit orders may execute outside RTH.";
         DisplayDraft();
     }
     void ResetPercent(){if(draft!=null){draft=ChartOrderDraft.Create(draft.Buy,draft.Market,draft.Quantity,draft.Entry,(double)slPercent.Value,(double)tpPercent.Value);DisplayDraft();}}

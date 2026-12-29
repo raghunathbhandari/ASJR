@@ -152,9 +152,8 @@ internal sealed partial class ScannerManager
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,stop?"SL":"TP","EXIT NOT SENT",double.IsFinite(price)&&price>0?price:null,stop?"STP":"LMT",Detail:reason));
         return paperMessage=reason;
     }
-    public string AddIndependentExit(WorkspaceContract c,string account,bool stop,double price){
+    public string AddIndependentExit(WorkspaceContract c,string account,bool stop,double price,bool explicitPrice=false){
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return Reject("New TP/SL orders require the regular trading session (RTH).");
         if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode||PaperCloseBusy||IndependentChanging||!ExitSnapshotFresh())return Reject("Wait for a fresh verified IBKR order and position snapshot.");
         if(!double.IsFinite(price)||price<=0)return Reject("Enter a valid exit price.");
         if(ActivePapers(c.ConId,account).Any())return Reject("Reconnect to recover existing tracked orders before adding exits.");
@@ -176,7 +175,12 @@ internal sealed partial class ScannerManager
         string group=exits.Length==0?FirstExitGroup(parent,NewExitGroup()):Str(ExitSource(exits[0]),"OcaGroup");
         price=ChartOrderDraft.Round(price);
         if(parent>0&&(stop?(buy?price>=reference:price<=reference):(buy?price<=reference:price>=reference)))return Reject("Exit must be on the correct side of the pending entry.");
-        if(parent==0&&stop&&(!ChartQuote.Fresh(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=c.ConId||(buy?price>=ChartQuote.Bid!.Value:price<=ChartQuote.Ask!.Value)))return Reject("Stop must be on the correct side of a fresh matching spread.");
+        if(parent==0&&stop){
+            var now=DateTimeOffset.UtcNow;
+            bool matching=WorkspaceQuoteConId==c.ConId;
+            if(!StopSubmissionAllowed(buy,price,ChartQuote,matching,explicitPrice,now))return Reject("Stop must be on the correct side of a fresh matching spread. Outside RTH without a fresh quote, drag or enter an explicit stop price.");
+            if(!ChartQuote.Fresh(now))AddPaperActivity(new(now,account,c.Symbol,0,"SL","STOP PRICE NOTICE",price,"STP",Detail:"Explicit stop without fresh quote; execution can occur on next eligible session. Overnight native stop execution is not guaranteed."));
+        }
         if(exits.Length==1){double? other=exits[0].Type=="STP"?exits[0].Stop:exits[0].Limit;if(other is not >0||(stop?(buy?price>=other.Value:price<=other.Value):(buy?price<=other.Value:price>=other.Value)))return Reject("TP and SL prices cross.");}
         // Reserve a unique OCA group on the first exit, and join only its broker-verified group.
         // Never revise OCA properties or cancel an existing exit just to add a second one.
@@ -190,9 +194,10 @@ internal sealed partial class ScannerManager
         }
         return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group,sibling);
     }
+    internal static bool StopSubmissionAllowed(bool buy,double stop,WorkspaceQuote quote,bool matching,bool explicitPrice,DateTimeOffset now)=>
+        matching&&double.IsFinite(stop)&&stop>0&&(quote.Fresh(now)?(buy?stop<quote.Bid!.Value:stop>quote.Ask!.Value):explicitPrice&&PaperCloseKind(now)==null);
     string SendIndependentExit(WorkspaceContract c,string account,bool buy,int qty,int parent,bool stop,double price,string group,WorkspaceOrder? sibling=null){
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return Reject("RTH ended; no new exit sent. Check IBKR protection immediately.");
         if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)return Reject("Broker order ID unavailable.");
         int id=Math.Max(nextBrokerOrderId,requestId+1);
         requestId=id;nextBrokerOrderId=id+1;
@@ -272,7 +277,6 @@ internal sealed partial class ScannerManager
         SendRebuiltExitPair(r,now);
     }
     void SendRebuiltExitPair(ExitPairRebuild r,DateTimeOffset now){
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!="MKT"){paperMessage="RTH ended; OCA pair not sent. Check IBKR protection immediately.";AuditBrokerOrder(r.Existing,"OCA PAIR NOT SENT",paperMessage);return;}
         if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8){
             paperMessage="OCA pair IDs unavailable after cancellation; inspect protection immediately.";AuditBrokerOrder(r.Existing,"OCA PAIR NOT SENT",paperMessage);return;
         }

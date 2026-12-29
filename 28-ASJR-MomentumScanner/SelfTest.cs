@@ -2,6 +2,9 @@ namespace ASJR.Scanner;
 internal static class SelfTest
 {
     static void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException("Self-test failed: "+reason);}
+    sealed class EarlyOrderFlags {public bool OutsideRth{get;set;} public bool IncludeEarly{get;set;} public bool IncludeOvernight{get;set;}}
+    sealed class LegacyOrderFlags {public bool OutsideRth{get;set;} public bool IncludeOvernight{get;set;}}
+    sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
         var tone=OrderTing.BuildWave();
@@ -59,6 +62,17 @@ internal static class SelfTest
         var quoteNow=DateTimeOffset.UtcNow;
         Check(ScannerManager.PairXAllowed(false,false,true,true)&&!ScannerManager.PairXAllowed(true,false,true,true)&&!ScannerManager.PairXAllowed(false,true,true,true)&&!ScannerManager.PairXAllowed(false,false,true,false)&&!ScannerManager.PairXAllowed(false,false,false,true),"OCA recovery enables only the safe X path");
         Check(ScannerManager.PairCloseTerminalMatches(5,5,"Cancelled",0)&&ScannerManager.PairCloseTerminalMatches(0,5,"Filled",1)&&!ScannerManager.PairCloseTerminalMatches(5,6,"Cancelled",0)&&!ScannerManager.PairCloseTerminalMatches(5,5,"Submitted",0)&&!ScannerManager.PairCloseTerminalMatches(5,5,"Cancelled",null)&&!ScannerManager.PairCloseTerminalMatches(5,5,"Filled",0),"pair close requires matching terminal acknowledgement and explicit fill quantity");
+        var overnightTime=new DateTimeOffset(2026,12,29,3,0,0,TimeSpan.Zero);
+        var regularTime=new DateTimeOffset(2026,12,29,15,0,0,TimeSpan.Zero);
+        var weekendTime=new DateTimeOffset(2026,12,27,15,0,0,TimeSpan.Zero);
+        Check(ScannerManager.EntrySubmissionKind(false,overnightTime)=="LMT"&&ScannerManager.EntrySubmissionKind(false,regularTime)=="LMT"&&ScannerManager.EntrySubmissionKind(false,weekendTime)=="LMT"&&ScannerManager.EntrySubmissionKind(true,overnightTime)==null&&ScannerManager.EntrySubmissionKind(true,weekendTime)==null&&ScannerManager.EntrySubmissionKind(true,regularTime)=="MKT","limit submission anytime; market entry RTH only");
+        Check(!ScannerManager.RequiresFreshEntryQuote(false,overnightTime)&&ScannerManager.RequiresFreshEntryQuote(false,regularTime)&&ScannerManager.RequiresFreshEntryQuote(true,overnightTime),"only explicit off-session limit draft can use cached price");
+        Check(ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,true,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,false,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,false,true,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,true,regularTime),"explicit off-session stop allowed without live quote, no stale automatic or mismatched-ticker stop");
+        var earlyFlags=new EarlyOrderFlags();IBConnection.ConfigureOrderSession(earlyFlags,true);
+        Check(earlyFlags.OutsideRth&&earlyFlags.IncludeEarly&&!earlyFlags.IncludeOvernight,"LMT requests outside RTH and preferred early flag");
+        IBConnection.ConfigureOrderSession(earlyFlags,false);Check(earlyFlags.OutsideRth&&!earlyFlags.IncludeEarly&&!earlyFlags.IncludeOvernight,"MKT/STP request outside RTH but no unsupported early order routing");
+        var legacyFlags=new LegacyOrderFlags();IBConnection.ConfigureOrderSession(legacyFlags,true);Check(legacyFlags.OutsideRth&&legacyFlags.IncludeOvernight,"legacy SDK limit requests overnight flag");
+        var basicFlags=new BasicOrderFlags();IBConnection.ConfigureOrderSession(basicFlags,true);Check(basicFlags.OutsideRth,"older SDK preserves extended-hours flag");
         Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,10,55,0,TimeSpan.Zero))==null,"UK winter premarket blocked for RTH-only close");
         Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,15,0,0,TimeSpan.Zero))=="MKT","regular session market close");
         Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,21,30,0,TimeSpan.Zero))==null,"after-hours close blocked");

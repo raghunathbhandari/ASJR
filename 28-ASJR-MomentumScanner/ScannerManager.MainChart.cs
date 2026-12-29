@@ -150,7 +150,7 @@ internal sealed partial class ScannerManager
     static int Int(object? obj,string name)=>(int)(Num(obj,name)??0);
     internal static string OrderApiDetails(object order){
         string Field(string name){var value=Str(order,name);return string.IsNullOrEmpty(value)?"—":value;}
-        return $"PermId={Field("PermId")} | Transmit={Field("Transmit")} | ParentId={Field("ParentId")} | OcaGroup={Field("OcaGroup")} | OcaType={Field("OcaType")} | TIF={Field("Tif")} | OutsideRth={Field("OutsideRth")} | Ref={Field("OrderRef")}";
+        return $"PermId={Field("PermId")} | Transmit={Field("Transmit")} | ParentId={Field("ParentId")} | OcaGroup={Field("OcaGroup")} | OcaType={Field("OcaType")} | TIF={Field("Tif")} | OutsideRth={Field("OutsideRth")} | IncludeEarly={Field("IncludeEarly")} | IncludeOvernight={Field("IncludeOvernight")} | Ref={Field("OrderRef")}";
     }
     bool HandleWorkspaceEvent(string name,object?[] a)
     {

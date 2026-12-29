@@ -100,13 +100,23 @@ internal sealed class IBConnection : IDisposable
     public void ReadPositions()=>client!.reqPositions();
     public void StopPositions(){if(Ready)client!.cancelPositions();}
     // Optional children retain broker-side overfill protection when both exits exist.
+    // Request outside-RTH on every new order. The broker may ignore unsupported flags
+    // for market/stops. Limit orders additionally request the SDK-supported 24h session.
+    internal static void ConfigureOrderSession(object order,bool limit){
+        var type=order.GetType();
+        var outside=type.GetProperty("OutsideRth")??throw new InvalidOperationException("IBKR SDK lacks OutsideRth.");
+        outside.SetValue(order,true);
+        var early=type.GetProperty("IncludeEarly");var overnight=type.GetProperty("IncludeOvernight");
+        if(early is {CanWrite:true}&&early.PropertyType==typeof(bool))early.SetValue(order,limit);
+        else if(overnight is {CanWrite:true}&&overnight.PropertyType==typeof(bool))overnight.SetValue(order,limit);
+    }
     public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft,bool sl=true,bool tp=true)
     {
         string side=draft.Buy?"BUY":"SELL";
         var result=new List<object>();
         dynamic entry=Activator.CreateInstance(Type("Order"))!;
         entry.OrderId=first;entry.Account=account;entry.Action=side;entry.OrderType=draft.Market?"MKT":"LMT";
-        entry.TotalQuantity=(decimal)draft.Quantity;entry.ParentId=0;entry.Transmit=!sl&&!tp;entry.Tif="DAY";entry.OutsideRth=false;
+        entry.TotalQuantity=(decimal)draft.Quantity;entry.ParentId=0;entry.Transmit=!sl&&!tp;entry.Tif="DAY";ConfigureOrderSession((object)entry,!draft.Market);
         if(!draft.Market)entry.LmtPrice=draft.Entry;entry.OrderRef="ASJR-PAPER-"+first;
         result.Add((object)entry);
         string group="ASJR-EXIT-"+account+"-"+first;
@@ -119,7 +129,7 @@ internal sealed class IBConnection : IDisposable
         if(qty<=0||price<=0||!double.IsFinite(price))throw new ArgumentException("Invalid exit.");
         dynamic order=Activator.CreateInstance(Type("Order"))!;
         order.OrderId=id;order.Account=account;order.Action=longPosition?"SELL":"BUY";order.OrderType=stop?"STP":"LMT";
-        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";order.OutsideRth=false;
+        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";ConfigureOrderSession((object)order,!stop);
         if(stop)order.AuxPrice=price;else order.LmtPrice=price;
         order.OrderRef="ASJR-EXIT-"+(stop?"SL":"TP");
         if(!string.IsNullOrWhiteSpace(group)){order.OcaGroup=group;order.OcaType=2;}
@@ -131,7 +141,7 @@ internal sealed class IBConnection : IDisposable
         if(qty<=0||kind is not ("MKT" or "LMT")||!double.IsFinite(reference)||reference<=0)throw new ArgumentException("Invalid paper close order.");
         dynamic o=Activator.CreateInstance(Type("Order"))!;
         o.OrderId=id;o.Account=account;o.Action=buy?"BUY":"SELL";o.OrderType=kind;o.TotalQuantity=(decimal)qty;
-        o.ParentId=0;o.Transmit=true;o.Tif="DAY";o.OutsideRth=false;if(kind=="LMT")o.LmtPrice=reference;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
+        o.ParentId=0;o.Transmit=true;o.Tif="DAY";ConfigureOrderSession((object)o,kind=="LMT");if(kind=="LMT")o.LmtPrice=reference;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
         return (object)o;
     }
     public void PlacePaperOrder(int id,object contract,object order){

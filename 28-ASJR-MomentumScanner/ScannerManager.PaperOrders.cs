@@ -220,19 +220,23 @@ internal sealed partial class ScannerManager
     {
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account||nextBrokerOrderId<0)return "One verified IBKR account, current date and ready API required.";
         if(c.ConId<=0||Str(c.Contract,"SecType")!="STK"||Str(c.Contract,"Currency")!="USD"||Str(c.Contract,"Exchange")!="SMART"||WorkspaceQuoteConId!=c.ConId)return "Resolved USD stock/ETF and matching quote required.";
-        if(PaperCloseKind(DateTimeOffset.UtcNow)==null)return "New orders require the US stock regular trading session (RTH).";
-        if(!OptionalDraftValid(draft,sl,tp)||!ChartQuote.Fresh(DateTimeOffset.UtcNow))return "Valid order and fresh real-time bid/ask required.";
+        var now=DateTimeOffset.UtcNow;
+        if(EntrySubmissionKind(draft.Market,now)==null)return "Market orders require the US stock regular trading session (RTH). Use LIMIT outside RTH.";
+        if(!OptionalDraftValid(draft,sl,tp))return "Valid order prices and quantity required.";
+        if(RequiresFreshEntryQuote(draft.Market,now)&&!ChartQuote.Fresh(now))return "Fresh real-time bid/ask required for this entry."
         var q=ChartQuote;
         if(draft.Market&&((sl&&(draft.Buy?draft.Stop>=q.Bid!.Value:draft.Stop<=q.Ask!.Value))||(tp&&(draft.Buy?draft.Target<=q.Ask!.Value:draft.Target>=q.Bid!.Value))))return "SL/TP must remain on the correct side of the live spread for a market entry.";
         return null;
     }
+    internal static string? EntrySubmissionKind(bool market,DateTimeOffset now)=>market?PaperCloseKind(now):"LMT";
+    internal static bool RequiresFreshEntryQuote(bool market,DateTimeOffset now)=>market||PaperCloseKind(now)=="MKT";
     internal static ChartOrderDraft EffectiveEntryDraft(ChartOrderDraft draft,string session)=>draft;
     internal static bool OptionalDraftValid(ChartOrderDraft d,bool sl,bool tp)=>d.Quantity>0&&double.IsFinite(d.Entry)&&d.Entry>0&&
         (!sl||double.IsFinite(d.Stop)&&d.Stop>0&&(d.Buy?d.Stop<d.Entry:d.Stop>d.Entry))&&
         (!tp||double.IsFinite(d.Target)&&d.Target>0&&(d.Buy?d.Target>d.Entry:d.Target<d.Entry));
     public string SubmitPaper(WorkspaceContract c,ChartOrderDraft draft,string account,string session,bool sl=true,bool tp=true)
     {
-        if(session!="MKT"||PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return "New orders require the US stock regular trading session (RTH).";
+        if(EntrySubmissionKind(draft.Market,DateTimeOffset.UtcNow)!=session)return "Session or order type changed; market orders require RTH. Use LIMIT outside RTH.";
         if(PaperStartBlock(c.ConId,draft.Buy,account) is { } block)return block;
         if(ValidatePaper(c,draft,account,sl,tp) is { } error)return error;
         draft=EffectiveEntryDraft(draft,session);
@@ -248,7 +252,7 @@ internal sealed partial class ScannerManager
         try{
             foreach(var order in orders)RegisterIndependent(c,account,order);
             foreach(var order in orders)ib.PlacePaperOrder(Int(order,"OrderId"),c.Contract,order);
-            return paperMessage=$"Entry #{first} submitted; awaiting IBKR acknowledgement.";
+            return paperMessage=$"Entry #{first} submitted; awaiting IBKR acknowledgement."+(sl?" Native stop execution outside regular hours depends on IBKR support.":"");
         }catch(Exception ex){return paperMessage="Submission uncertain — inspect Gateway/TWS before retrying: "+ex.GetBaseException().Message;}
     }
     public string ModifyPaper(WorkspaceContract c,ChartOrderDraft change,string account,int first)
