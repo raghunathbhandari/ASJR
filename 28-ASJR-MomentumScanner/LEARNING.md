@@ -34,6 +34,11 @@
 - ANT new BUY market entry #3329 filled 150.49 ×1. Standalone TP #3332 SELL LMT 151.57 reached Submitted (PermId 1725712865, ParentId 0, empty OcaGroup, returned OcaType 3).
 - At 20:13:56 UK, dragging SL requested assignment of OCA type 2 to existing #3332. IBKR rejected it with error 10327, “OCA group type revision is not allowed.” At 20:14:26 ASJR timed out and correctly sent no second exit. During the reconciliation window controls were disabled. The last log does not establish the status of #3332 after the rejection; inspect a fresh broker snapshot. No SL was submitted. The in-place OCA conversion path is not supported for this observed order; a future safe cancel/rebuild transition must require confirmed zero-fill cancellation, unchanged verified position, no competing orders, fresh quote and paired submission with no automatic blind retry. Do not send an unprotected second full-size exit.
 
+
+### Operator follow-up — 29 Dec 2026, 20:16–20:18 UK
+
+- Standalone SL #3349 (ANT SELL STP 149.86 ×1, PermId 1725712866, ParentId 0) reached PreSubmitted with WhyHeld=trigger; operator confirmed standalone SL works. Adding TP at 20:17:45 attempted OCA assignment to #3349 and IBKR again rejected it with 10327 (OCA group type revision is not allowed); timeout at 20:18:15 sent no second order. This establishes the same restriction in either direction (TP→SL or SL→TP). No second TP was submitted. After rejection, verify the existing SL from a fresh snapshot. A cancel/rebuild transition would temporarily remove protection; requires agreed design, conservative broker reconciliation and no blind resends. No code changes for this diagnostic follow-up.
+
 ## Release 2.0.39 — chart order heads and draggable exit controls
 
 - Main order/position head: one X, green TP and red SL. TP and SL lines each have only one X; no duplicate cancel buttons. Keep the compact order head anchored near the right-middle of the chart and bold price text separate from the scale.
