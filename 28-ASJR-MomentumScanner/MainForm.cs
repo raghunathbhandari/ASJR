@@ -1,6 +1,6 @@
 using System.Globalization;
 namespace ASJR.Scanner;
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     ScannerTheme theme=ScannerTheme.Get("Monk");
     readonly AppLog log;
@@ -14,6 +14,7 @@ internal sealed class MainForm : Form
     readonly YahooWorker yahoo;
     readonly ScanHistory scanHistory;
     Guid lastArchivedCycle;
+    Guid lastYahooCompletedCycle;
     DateTimeOffset nextArchiveRetry=DateTimeOffset.MinValue;
     string[] lastWatchlist=[];
     string[] yahooSymbols=[];
@@ -26,12 +27,13 @@ internal sealed class MainForm : Form
     readonly Label rawHeading=new(){Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label detailHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
     readonly Label momentumHeading=new(){Dock=DockStyle.Top,Height=38,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-    readonly Button rescanButton=new(){Text="Rescan now",Dock=DockStyle.Top,Height=36,Enabled=false};
+    readonly ThemeButton rescanButton=new(){Text="Rescan now",Dock=DockStyle.Top,Height=36,Enabled=false};
     readonly Panel rawHeader=new(){Dock=DockStyle.Top,Height=86};
     readonly ToolTip headerHints=new(){AutoPopDelay=15000,InitialDelay=500,ReshowDelay=100};
     readonly StatusStrip footer=new(){Dock=DockStyle.Bottom,SizingGrip=false,ShowItemToolTips=true};
     readonly ToolStripStatusLabel status=new(){Spring=true,TextAlign=ContentAlignment.MiddleLeft};
     readonly ToolStripStatusLabel logsLink=new(){Text="View Logs",IsLink=true};
+    readonly ToolStripMenuItem backdateIndicator=new(){Alignment=ToolStripItemAlignment.Right};
     readonly ToolStripMenuItem ibIndicator=new(){Alignment=ToolStripItemAlignment.Right,ToolTipText="Click to view IBKR connection logs"};
     readonly System.Windows.Forms.Timer timer=new(){Interval=100};
     DateTimeOffset nextRender=DateTimeOffset.MinValue;
@@ -40,19 +42,21 @@ internal sealed class MainForm : Form
     readonly MenuStrip menu=new(){ShowItemToolTips=true};
     public MainForm()
     {
-        Text="ASJR Trading — Momentum Scanner V1";Width=1450;Height=980;MinimumSize=new Size(900,640);
+        Text=$"ASJR Trading — Momentum Scanner V2 | Release {typeof(MainForm).Assembly.GetName().Version!.ToString(3)}";Width=1450;Height=980;MinimumSize=new Size(900,640);
         WindowState=FormWindowState.Maximized;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
         Directory.CreateDirectory(home);log=new AppLog(home);log.Write("INFO","ASJR Momentum Scanner started");
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
             config=Ini.Load(ConfigPath);
-            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo();
+            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo(),v2=V2.Upgrade(config);
+            if(v2){string backup=ConfigPath+".pre-v2."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","V2 INI backup: "+backup);}
             if(preset){var backup=ConfigPath+".pre-momentum-preset."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","Applied separate scanner preset; previous INI backed up: "+backup);}
             config.Validate();
-            if(preset||bulk||yf){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
+            if(preset||bulk||yf||v2){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         scanHistory=new ScanHistory(home);
         yahoo=new YahooWorker(home,log,scanHistory);
+        marketView=new MarketViewWorker(home,log);
         try{if(File.Exists(WatchlistPath))lastWatchlist=File.ReadAllLines(WatchlistPath).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
         var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Open scan history folder",null,(_,_)=>OpenScanHistory());file.DropDownItems.Add("Exit",null,(_,_)=>Close());
@@ -60,13 +64,14 @@ internal sealed class MainForm : Form
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
         var sectors=new ToolStripMenuItem("Sector Gainers",null,(_,_)=>OpenWeb("https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/","TradingView US sector performance")){ToolTipText="Open US sector performance; sort by Change %"};
-        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V1\nWatchlist discovery only. No orders.\nN/A = unavailable or insufficient current-session data.\nConfig: "+ConfigPath));
+        var help=new ToolStripMenuItem("Help");help.DropDownItems.Add("About",null,(_,_)=>MessageBox.Show(this,"ASJR Momentum Scanner V2\nWatchlist discovery and MainChart (paper bracket orders only).\nN/A = unavailable or insufficient current-date data.\nConfig: "+ConfigPath));
         connection.DropDownItems.Add("View Connection Logs",null,(_,_)=>ShowLogs());
         var logs=new ToolStripMenuItem("Logs",null,(_,_)=>ShowLogs());
         var themes=new ToolStripMenuItem("Theme");
         foreach(var name in ScannerTheme.Names){var item=new ToolStripMenuItem(name);item.Click+=(_,_)=>ChangeTheme(name);themeChoices[name]=item;themes.DropDownItems.Add(item);}
         ibIndicator.Click+=(_,_)=>ShowLogs();
-        menu.Items.AddRange([file,connection,settings,logs,themes,heatmap,sectors,help,ibIndicator]);MainMenuStrip=menu;
+        var dateMenu=new ToolStripMenuItem("Date",null,(_,_)=>EditBackdate());
+        menu.Items.AddRange([file,connection,settings,dateMenu,new ToolStripMenuItem("MainChart",null,(_,_)=>OpenMainChart()),new ToolStripMenuItem("Portfolio",null,(_,_)=>OpenPortfolio()),new ToolStripMenuItem("Reports",null,(_,_)=>OpenAccountReports()),logs,themes,heatmap,sectors,help,ibIndicator,backdateIndicator]);MainMenuStrip=menu;
         logsLink.Click+=(_,_)=>ShowLogs();footer.Items.AddRange([status,logsLink]);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,8,12,8),ColumnCount=1,RowCount=3};
         body.RowStyles.Add(new RowStyle(SizeType.Percent,34));body.RowStyles.Add(new RowStyle(SizeType.Percent,40));body.RowStyles.Add(new RowStyle(SizeType.Percent,26));
@@ -98,14 +103,23 @@ internal sealed class MainForm : Form
         momentumGrid.CellDoubleClick+=(_,ev)=>OpenDataLink(momentumGrid,ev);
         body.Controls.Add(rawPanel,0,0);body.Controls.Add(detailPanel,0,1);body.Controls.Add(momentumPanel,0,2);
         rescanButton.Click+=(_,_)=>{if(scanner?.Rescan()==true){Render();RefreshStatus();}};
-        Controls.Add(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
+        BuildV2(body);Controls.Add(footer);Controls.Add(menu);ApplyTheme();RefreshStatus();
         timer.Tick+=(_,_)=>{
-            scanner?.Pump();yahoo.Pump(config,yahooSymbols);
+            PumpMarketView();scanner?.Pump();
             if(DateTimeOffset.UtcNow>=nextRender || (scanner?.Revision??-1)!=renderedRevision || yahoo.Revision!=renderedYahooRevision){Render();nextRender=DateTimeOffset.UtcNow.AddSeconds(config.Int("General","RefreshInterval",30));}
-            RefreshStatus();
+            // Enrichment always uses real current time, never the candle cutoff.
+            // Queue once after every manual scan too (including fast cache hits).
+            var completed=scanner?.CompletedCycleId??Guid.Empty;
+            bool finalYahoo=completed!=Guid.Empty&&completed!=lastYahooCompletedCycle;
+            bool idleYahoo=!yahoo.Busy;
+            if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true||finalYahoo||yahoo.Busy){
+                yahoo.Pump(config,yahooSymbols);
+                if(finalYahoo&&idleYahoo)lastYahooCompletedCycle=completed;
+            }
+            RefreshStatus();RefreshV2Status();
         };
-        Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else log.Write("INFO","AutoConnect disabled; use Connection menu.");};
-        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
+        Shown+=(_,_)=>{Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else {log.Write("INFO","AutoConnect disabled; use Connection menu.");scanner=new(config,home,log,scanHistory,false);} OpenMainChart();};
+        FormClosed+=(_,_)=>{headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static string? SelectedTicker(DataGridView grid,bool raw)
     {
@@ -130,7 +144,7 @@ internal sealed class MainForm : Form
         }
         return null;
     }
-    static string FindBrowser()
+    static string FindBrowser(string preference)
     {
         var browserPaths=new (string Exe,string Relative)[]{
             ("msedge.exe",@"Microsoft\Edge\Application\msedge.exe"),
@@ -142,7 +156,8 @@ internal sealed class MainForm : Form
         };
         string progId=Convert.ToString(Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice","ProgId",""))??"";
-        string preferred=progId.ToLowerInvariant() switch {
+        string? explicitBrowser=V2.BrowserExecutable(preference);
+        string preferred=explicitBrowser??(progId.ToLowerInvariant() switch {
             var p when p.StartsWith("chrome")=>"chrome.exe",
             var p when p.StartsWith("msedge")=>"msedge.exe",
             var p when p.StartsWith("firefox")=>"firefox.exe",
@@ -150,8 +165,8 @@ internal sealed class MainForm : Form
             var p when p.StartsWith("vivaldi")=>"vivaldi.exe",
             var p when p.StartsWith("opera")=>"opera.exe",
             _=>""
-        };
-        foreach(var browser in browserPaths.OrderByDescending(b=>b.Exe==preferred)){
+        });
+        foreach(var browser in browserPaths.Where(b=>explicitBrowser==null||b.Exe==explicitBrowser).OrderByDescending(b=>b.Exe==preferred)){
             var registered=RegisteredBrowser(browser.Exe);
             if(registered!=null)return registered;
             foreach(var folder in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86,Environment.SpecialFolder.LocalApplicationData}){
@@ -161,13 +176,14 @@ internal sealed class MainForm : Form
                 if(File.Exists(path))return path;
             }
         }
+        if(explicitBrowser!=null)throw new InvalidOperationException("Selected browser not found: "+preference+". Choose an installed browser in Setup → UI → Browser.");
         throw new InvalidOperationException("No supported web browser was found. Install Edge, Chrome, Firefox, Brave, Vivaldi or Opera.");
     }
     void OpenWeb(string url,string description)
     {
         try{
             if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||uri.Scheme!=Uri.UriSchemeHttps)throw new ArgumentException("Only HTTPS links can be opened.");
-            var browser=FindBrowser();
+            var browser=FindBrowser(config.Get("UI","Browser","System Default"));
             var start=new System.Diagnostics.ProcessStartInfo(browser){UseShellExecute=false};
             start.ArgumentList.Add(uri.AbsoluteUri);
             System.Diagnostics.Process.Start(start);
@@ -185,31 +201,33 @@ internal sealed class MainForm : Form
         if(ev.RowIndex<0 || ev.ColumnIndex<0)return;
         string? symbol=Convert.ToString(grid.Rows[ev.RowIndex].Cells[0].Value);
         if(string.IsNullOrWhiteSpace(symbol))return;
+        if(grid.Columns[ev.ColumnIndex].Name=="Cached Chart")return;
         if(ev.ColumnIndex==0)OpenChart(symbol);
         else if(ev.ColumnIndex==1)OpenYahooNews(symbol);
         else if(ev.ColumnIndex==2)OpenYahooFinancials(symbol);
         else if(ev.ColumnIndex==3)OpenYahooEarnings(symbol);
         else CopyTicker(grid,false);
     }
-    void AddCopyMenu(DataGridView grid,bool raw)
+    void AddCopyMenu(DataGridView grid,bool raw,bool tickerOnly=false)
     {
         var menu=new ContextMenuStrip();
-        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible).OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
+        void CopyRow(){if(grid.CurrentRow!=null)Clipboard.SetText(string.Join("\t",grid.CurrentRow.Cells.Cast<DataGridViewCell>().Where(c=>c.OwningColumn.Visible&&c.OwningColumn.Name!="Cached Chart").OrderBy(c=>c.OwningColumn.DisplayIndex).Select(c=>Convert.ToString(c.Value)??"")));}
         menu.Items.Add("Copy ticker",null,(_,_)=>CopyTicker(grid,raw));menu.Items.Add("Copy row",null,(_,_)=>CopyRow());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Open TradingView chart",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenChart(ticker);});
         menu.Items.Add("Open Yahoo news",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooNews(ticker);});
         menu.Items.Add("Open Yahoo financials",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooFinancials(ticker);});
         menu.Items.Add("Open Yahoo earnings estimates",null,(_,_)=>{if(SelectedTicker(grid,raw) is string ticker)OpenYahooEarnings(ticker);});
-        if(!raw)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
+        if(!raw&&!tickerOnly)menu.Items.Add("View scored headlines",null,(_,_)=>{if(grid.CurrentRow!=null)ShowNews(grid,grid.CurrentRow.Index);});
         if(raw){grid.Columns[1].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";grid.Columns[2].HeaderCell.ToolTipText="Double-click a ticker to open TradingView";}
+        else if(tickerOnly)grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView web chart";
         else{
             grid.Columns[0].HeaderCell.ToolTipText="Double-click ticker to open TradingView web chart";
             grid.Columns[1].HeaderCell.ToolTipText="Double-click to open Yahoo Finance news";
             grid.Columns[2].HeaderCell.ToolTipText="Double-click to open Yahoo Finance income statement and fundamentals";
             grid.Columns[3].HeaderCell.ToolTipText="Double-click to open Yahoo Finance earnings and analyst estimates";
         }
-        grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
+        grid.CellMouseEnter+=(_,ev)=>grid.Cursor=ev.RowIndex>=0&&(raw?ev.ColumnIndex is 1 or 2:tickerOnly?ev.ColumnIndex==0:ev.ColumnIndex is >=0 and <=3)?Cursors.Hand:Cursors.Default;
         grid.CellMouseLeave+=(_,_)=>grid.Cursor=Cursors.Default;
         grid.ContextMenuStrip=menu;
         grid.CellMouseDown+=(_,e)=>{if(e.Button==MouseButtons.Right && e.RowIndex>=0 && e.ColumnIndex>=0)grid.CurrentCell=grid.Rows[e.RowIndex].Cells[e.ColumnIndex];};
@@ -221,7 +239,7 @@ internal sealed class MainForm : Form
         // Tint the inherited alternating background lightly with the theme accent;
         // preserve each cell's semantic foreground colour and keyboard focus.
         grid.CellPainting+=(_,e)=>{
-            if(e.RowIndex<0||e.ColumnIndex<0||(e.State&DataGridViewElementStates.Selected)==0)return;
+            if(e.RowIndex<0||e.ColumnIndex<0||e.CellStyle==null||(e.State&DataGridViewElementStates.Selected)==0)return;
             e.CellStyle.SelectionBackColor=ScannerTheme.Mix(e.CellStyle.BackColor,grid.ColumnHeadersDefaultCellStyle.ForeColor,.12);
             e.CellStyle.SelectionForeColor=e.CellStyle.ForeColor;
             e.Paint(e.ClipBounds,e.PaintParts);
@@ -321,12 +339,12 @@ internal sealed class MainForm : Form
         float size=(float)Math.Clamp(config.Num("UI","FontSize",10),9,13);
         if(Math.Abs(Font.SizeInPoints-size)>.01f)Font=new Font("Segoe UI",size);
         menu.Font=Font;footer.Font=Font;menu.Padding=new Padding(8,4,8,4);footer.Padding=new Padding(10,3,10,3);
-        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid})grid.Font=Font;
+        foreach(var grid in new[]{rawGrid,dataGrid,momentumGrid}.Concat(v2Grids.Values).Concat(v2RawGrids.Values))grid.Font=Font;
         foreach(var h in new[]{rawHeading,detailHeading,momentumHeading})if(Math.Abs(h.Font.SizeInPoints-size)>.01f||!h.Font.Bold)h.Font=new Font(Font,FontStyle.Bold);
         rawHeader.Height=Math.Max(82,rawHeading.Font.Height*3+22);
         detailHeading.Height=momentumHeading.Height=Math.Max(34,Font.Height+17);
     }
-    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshStatus();}
+    void ApplyTheme(){ApplyTypography();theme.Apply(this);RefreshSortHeaders(dataGrid);RefreshSortHeaders(momentumGrid);rawHeading.ForeColor=theme.Accent;detailHeading.ForeColor=theme.Accent;momentumHeading.ForeColor=theme.Accent;foreach(var choice in themeChoices)choice.Value.Checked=choice.Key==theme.Name;logsLink.LinkColor=theme.Accent;logsLink.ActiveLinkColor=theme.Accent;logsLink.VisitedLinkColor=theme.Accent;if(logForm is {IsDisposed:false})theme.Apply(logForm);RefreshV2Theme();RefreshMarketTheme();RefreshStatus();}
     void ShowLogs(){if(logForm is {IsDisposed:false}){logForm.Activate();return;}logForm=new LogForm(log,theme);logForm.Show(this);}
     string Applied(string list,string name)
     {
@@ -338,6 +356,7 @@ internal sealed class MainForm : Form
     }
     void RefreshStatus()
     {
+        backdateIndicator.Text=Backdate.Enabled(config)?"BACKDATE ENABLED | "+Backdate.Day(config)+" "+MarketMath.ET(Backdate.Cutoff(config)).ToString("HH:mm")+" ET":"Default Date";backdateIndicator.ForeColor=Backdate.Enabled(config)?theme.Warning:theme.Text;
         string state=scanner?.ConnectionState??"DISCONNECTED";
         string display=state=="FAILED" && scanner?.PortReachable==true?"PORT OPEN / API FAILED":state;
         ibIndicator.Text=$"● IBKR :{config.Int("Connection","Port")}  {display}";
@@ -360,10 +379,30 @@ internal sealed class MainForm : Form
         try{Directory.CreateDirectory(scanHistory.DirectoryPath);System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(scanHistory.DirectoryPath){UseShellExecute=true});}
         catch(Exception ex){log.Write("ERROR","Open scan history failed: "+ex.Message);MessageBox.Show(this,ex.Message,"Scan history");}
     }
-    void Connect(){scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
-    void Disconnect(){scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
+    void EditBackdate()
+    {
+        using var dialog=new Form{Text="Date Setup",Width=440,Height=230,StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false};
+        var enabled=new CheckBox{Text="Enable Backdate",Checked=Backdate.Enabled(config),AutoSize=true};
+        var picker=new DateTimePicker{Format=DateTimePickerFormat.Short,Width=230,MaxDate=MarketMath.ET(DateTimeOffset.UtcNow).Date.AddDays(-1)};
+        if(DateTime.TryParse(config.Get("V2","Backdate"),out var saved)&&saved<=picker.MaxDate&&saved>=picker.MinDate)picker.Value=saved;else{var d=picker.MaxDate;while(d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)d=d.AddDays(-1);picker.Value=d;}
+        picker.Enabled=enabled.Checked;enabled.CheckedChanged+=(_,_)=>picker.Enabled=enabled.Checked;
+        var note=new Label{Text="US calendar date • 24h observed data • past dates end at midnight ET",AutoSize=true,MaximumSize=new Size(380,0)};
+        var apply=new ThemeButton{Text="Apply",AutoSize=true};var cancel=new ThemeButton{Text="Cancel",AutoSize=true,DialogResult=DialogResult.Cancel};
+        var flow=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(14)};
+        var buttons=new FlowLayoutPanel{AutoSize=true};buttons.Controls.AddRange([apply,cancel]);flow.Controls.AddRange([enabled,picker,note,buttons]);dialog.Controls.Add(flow);dialog.CancelButton=cancel;theme.Apply(dialog);
+        apply.Click+=(_,_)=>{try{if(enabled.Checked)_=Backdate.Cutoff(picker.Value);dialog.DialogResult=DialogResult.OK;dialog.Close();}catch(Exception ex){MessageBox.Show(dialog,ex.Message);}};
+        if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+        string day=picker.Value.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);if(enabled.Checked==Backdate.Enabled(config)&&(!enabled.Checked||day==config.Get("V2","Backdate")))return;
+        void Change(){config.Sections["V2"]["BackdateEnabled"]=enabled.Checked.ToString();config.Sections["V2"]["Backdate"]=enabled.Checked?day:"";}
+        if(scanner!=null)scanner.ChangeDate(Change);else Change();
+        try{config.Save(ConfigPath);}catch(Exception ex){log.Write("WARN","Date setting save: "+ex.Message);}
+        foreach(var k in v2Grids.Keys){v2Rows[k]=[];v2ScanInfo[k]="Date changed — waiting for calculation";PaintV2Rows(k);v2DetailHeadings[k].Text="Ticker details • waiting for selected date";}
+        RefreshBothMarketViews();Render();RefreshStatus();RefreshV2Status();
+    }
+    void Connect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
+    void Disconnect(){accountReports?.Close();mainChart?.Close();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
-        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner!=null || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
+        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner is {ConnectionState:not "DISCONNECTED"} || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }}
     static string Number(double? n,string fmt)=>n?.ToString(fmt,CultureInfo.InvariantCulture)??"N/A";
@@ -437,6 +476,7 @@ internal sealed class MainForm : Form
     void ArchiveCompletedScan(DateTimeOffset now,List<BoardItem> items,int brokerDetailCount,BoardItem[] top,string[] gainers,string[] active)
     {
         var manager=scanner;
+        if(Backdate.Enabled(config))return; // separate V2 backdate archive, no live snapshot
         if(manager==null||!manager.ApiConnected||manager.Cycling||manager.CompletedCycleId==Guid.Empty||manager.CompletedCycleId==lastArchivedCycle||now<nextArchiveRetry)return;
         var id=manager.CompletedCycleId;
         try{
@@ -463,7 +503,7 @@ internal sealed class MainForm : Form
     {
         renderedRevision=scanner?.Revision??-1;renderedYahooRevision=yahoo.Revision;
         var gainers=scanner?.Raw("Gainers")??[];var active=scanner?.Raw("MostActive")??[];
-        var union=gainers.Concat(active).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var union=V2.DecisionOrder.SelectMany(k=>scanner?.Raw(k)??[]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if(union.Length>0 && !lastWatchlist.SequenceEqual(union,StringComparer.OrdinalIgnoreCase)){
             lastWatchlist=union;try{File.WriteAllLines(WatchlistPath,lastWatchlist);log.Write("INFO",$"Saved {lastWatchlist.Length} discovered tickers for offline Yahoo enrichment.");}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         }
@@ -506,7 +546,9 @@ internal sealed class MainForm : Form
             var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
         }
+        RenderV2(items,now);
         momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Selected by strength; display sorted by numbered headers");
         if(scanner?.DataProgress.Contains("No current-session candles found")==true)momentumHeading.Text+=" • No current-session candles found";
     }
 }
+

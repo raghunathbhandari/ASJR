@@ -7,11 +7,23 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>ASJR.Scanner</AssemblyName>
+    <!-- Increment this single release version for every published update. -->
+    <Version>2.0.35</Version>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <None Update="MainChartWeb/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Google.Protobuf" Version="3.30.0" />
     <None Update="ASJR.ini" CopyToOutputDirectory="PreserveNewest" />
     <None Update="yahoo_enrichment.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="market_overview.py" CopyToOutputDirectory="PreserveNewest" />
     <None Update="sentiment-config.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The SDK imports WPF as well as WinForms; this project uses no WPF. -->
+  <Target Name="RemoveUnusedWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>
+

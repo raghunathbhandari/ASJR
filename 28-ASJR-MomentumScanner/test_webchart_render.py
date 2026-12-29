@@ -1,0 +1,153 @@
+"""Optional browser regression: pip install playwright pillow; playwright install chromium.
+Set ASJR_TEST_CHROMIUM to a compatible local Chromium executable if needed.
+No broker, network feeds or real orders are used.
+"""
+import functools
+import http.server
+import io
+import os
+from pathlib import Path
+import threading
+from collections import Counter
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+FIXTURE = r"""
+window.chrome=window.chrome||{};
+let receive;
+window.chrome.webview={addEventListener:(n,fn)=>receive=fn,postMessage:m=>{
+ if(m.type==="orderCancel"){document.body.dataset.orderCancel=JSON.stringify(m);return;}
+ if(m.type==="draftMove"){document.body.dataset.draftMove=JSON.stringify(m);return;}
+ if(m.type==="error"){document.body.dataset.error=m.message;return;}
+ if(m.type==="ready"){
+  const bars=Array.from({length:1800},(_,i)=>{
+    const open=150+Math.sin(i/10),close=open+(i%3===0?-.45:.45);
+    return {time:1798452000+i*60,open,high:Math.max(open,close)+.2,low:Math.min(open,close)-.2,close,volume:3300,period_day:"2026-12-28",source:"historical"};
+  });
+  const frames={};
+  for(const tf of [1,5,15,30,60])for(const r of ["a","r"]){
+    const grouped=[];
+    for(let i=0;i<bars.length;i+=tf){
+      const a=bars.slice(i,i+tf);grouped.push({...a[0],high:Math.max(...a.map(b=>b.high)),low:Math.min(...a.map(b=>b.low)),close:a.at(-1).close,volume:a.reduce((n,b)=>n+b.volume,0)});
+    }
+    frames[tf+r]={timeframe:tf,bars:grouped,vwap_points:grouped.map(b=>({time:b.time,vwap:150}))};
+  }
+  setTimeout(()=>receive({data:{type:"snapshot",token:1,symbol:"TEST",day:"2026-12-28",frames,levels:{"2026-12-28":{scanner_levels:[{name:"PDH",price:151,color:"#eecc44",lineStyle:2,lineWidth:1}]}},previous:{bottom:149,step:.5,rows:[100,200,500]},current:{bottom:149,step:.5,rows:[{price:150,volume:300}]},summary:"Fixture"}}),50);
+ }
+ if(m.type==="rendered"){
+  document.body.dataset.rendered="yes";
+  receive({data:{type:"quote",token:1,price:151.25}});
+ }
+}};
+window.addEventListener("error",e=>document.body.dataset.error=e.message);
+window.sendFixture=m=>receive({data:m});
+"""
+
+def main():
+    root = Path(__file__).resolve().parent / "MainChartWeb"
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("ASJR_TEST_CHROMIUM") or None,
+                                                args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
+            try:
+                page = browser.new_page(viewport={"width": 1300, "height": 760}, device_scale_factor=1)
+                page.add_init_script(FIXTURE)
+                page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+                page.wait_for_function("document.body.dataset.rendered==='yes'")
+                page.wait_for_timeout(250)
+                assert page.locator("body").get_attribute("data-error") is None
+                for plot in page.locator(".plot").all():
+                    overlay = plot.locator(".overlay")
+                    assert overlay.evaluate("e=>getComputedStyle(e).pointerEvents") == "none"
+                    im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
+                    pixels = Counter(im.getdata())
+                    assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "Candles hidden behind chart canvas"
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',price:150,color:'#ffffff',movable:true},{name:'SL',price:149.5,color:'#f66',movable:true},{name:'TP',price:150.5,color:'#6f6',movable:true}]})""")
+                page.wait_for_function("document.querySelectorAll('#main .order-line').length===3")
+                assert page.locator("#context1 .order-line,#context2 .order-line").count() == 0
+                assert page.evaluate("""()=>Array.from(document.querySelectorAll('#main .order-line')).every(e=>getComputedStyle(e).borderTopStyle==='solid'&&parseFloat(e.style.left)>0&&Math.abs(parseFloat(e.style.left)-panels[2].lastCandleX)<1)""")
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'Entry filled',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'SL',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:103},{name:'TP',price:150.5,color:'#6f6',movable:true,canCancel:true,orderId:102}]})""")
+                page.wait_for_function("document.querySelectorAll('#main .order-cancel').length===3")
+                assert page.locator("#context1 .order-cancel,#context2 .order-cancel").count()==0
+                assert page.locator("#main .order-line.drag").count()==2
+                assert page.locator("#main .order-head span").first.inner_text()=="Entry filled 150.00"
+                assert page.locator("#main .order-head span").first.evaluate("e=>getComputedStyle(e).fontSize")=="13px"
+                page.locator("#main .order-cancel").first.click()
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).orderId")==101
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).token")==1
+                handle=page.locator("#main .order-line.drag span").first
+                box=handle.bounding_box()
+                page.mouse.move(box["x"]+8,box["y"]+6)
+                page.mouse.down()
+                page.mouse.move(box["x"]+8,box["y"]-12,steps=4)
+                page.mouse.up()
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).name")=="SL"
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).orderId")==103
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'BUY filled #101',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'Entry',caption:'BUY filled #201',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:201,closePosition:true},{name:'SL',caption:'SL #201',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:203}]})""")
+                page.wait_for_function("document.querySelector('#main .order-head span')?.textContent.includes('#101')")
+                second=page.locator("#main .order-line").filter(has_text="BUY filled #201")
+                first=page.locator("#main .order-line").filter(has_text="BUY filled #101")
+                assert second.locator(".order-head").bounding_box()["x"] < first.locator(".order-head").bounding_box()["x"]
+                second.locator(".order-cancel").click()
+                assert page.evaluate("JSON.parse(document.body.dataset.orderCancel).orderId")==201
+                handle=page.locator("#main .order-line.drag span").first
+                box=handle.bounding_box()
+                page.mouse.move(box["x"]+8,box["y"]+6)
+                page.mouse.down()
+                page.mouse.move(box["x"]+8,box["y"]-12,steps=4)
+                page.mouse.up()
+                assert page.evaluate("JSON.parse(document.body.dataset.draftMove).orderId")==203
+                page.evaluate("()=>window.sendFixture({type:'draft',token:1,lines:[]})")
+                assert page.locator(".hist-panel").count() == 2
+                page.evaluate("""()=>{const t=snapshot.frames['1a'].bars.at(-1).time+60; const row={time:t,open:150,high:152,low:149,close:151.5,volume:120,buy:80,sell:30,unknown:10,period_day:'2026-12-28',rth:true,buckets:{}}; for(const tf of [1,5,15,30,60])row.buckets[tf]=t;window.sendFixture({type:'liveMinutes',token:1,rows:[row],status:'Live trade ticks'});}""")
+                page.wait_for_function("panels.every(p=>p.chart.bars.at(-1).close===151.5)")
+                assert page.evaluate("panels[2].chart.bars.at(-1).delta") == 50
+                assert page.locator("#main .hist-title").nth(1).inner_text().find("classified live") >= 0
+                grip = page.locator("#main .grip").first
+                volume = page.locator("#main .hist-panel").first
+                start = volume.bounding_box()["height"]
+                box = grip.bounding_box()
+                page.mouse.move(box["x"]+20,box["y"]+3)
+                page.mouse.down()
+                page.mouse.move(box["x"]+20,box["y"]-35,steps=5)
+                page.mouse.up()
+                assert volume.bounding_box()["height"] > start, "Volume height did not resize"
+                page.locator("#main label").filter(has_text="Vol").first.click()
+                assert not volume.is_visible()
+                page.locator("#main label").filter(has_text="Vol").first.click()
+                assert volume.is_visible()
+                plot = page.locator("#main .plot")
+                before = plot.screenshot()
+                # Use real mouse input, not a programmatic range change.
+                box = plot.bounding_box()
+                page.mouse.move(box["x"]+box["width"]*.6, box["y"]+box["height"]*.55)
+                page.mouse.wheel(0, -500)
+                page.wait_for_timeout(250)
+                assert before != plot.screenshot(), "Chart did not respond to scroll/zoom"
+                # Reproduce the operator's ticker change after manually dragging
+                # the price scale (which disables the library's autoscale).
+                b = plot.bounding_box()
+                page.mouse.move(b["x"]+b["width"]-20,b["y"]+b["height"]*.5)
+                page.mouse.down()
+                page.mouse.move(b["x"]+b["width"]-20,b["y"]+b["height"]*.7,steps=8)
+                page.mouse.up()
+                page.wait_for_timeout(200)
+                page.evaluate("""()=>{const m=structuredClone(snapshot);m.token=2;m.symbol='TEST2';m.previous=null;m.current=null;m.levels={};for(const f of Object.values(m.frames)){for(const b of f.bars)for(const k of ['open','high','low','close'])b[k]+=100;for(const v of f.vwap_points)v.vwap+=100;}window.sendFixture(m);}""")
+                page.wait_for_function("panels[2].chart.bars.at(-1).close > 249")
+                page.wait_for_timeout(300)
+                assert page.evaluate("()=>{const p=panels[2],y=p.scale.y(p.chart.bars.at(-1).close);return y>=0&&y<=p.scale.floor;}"), "Main chart retained previous ticker's price scale"
+                im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
+                pixels = Counter(im.getdata())
+                assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "New ticker candles are off-screen"
+                assert page.locator("body").get_attribute("data-error") is None
+                print("PASS: real Chromium compositing shows candles in all three charts; scroll/zoom responds")
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+
+if __name__ == "__main__":
+    main()

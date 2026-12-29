@@ -21,8 +21,9 @@ internal sealed class IBConnection : IDisposable
     volatile bool disposed;
     public bool Ready {get;private set;}
     public bool TryRead(out (string Name,object?[] Args) message)=>events.TryDequeue(out message);
-    public IBConnection(Ini c,string basePath)
+    public IBConnection(Ini c,string basePath,bool connect=true)
     {
+        if(!connect)return;
         _=Task.Run(async()=>{
             try {
                 // One TCP reachability check per Connect action; closed immediately.
@@ -70,6 +71,12 @@ internal sealed class IBConnection : IDisposable
         return list;
     }
     public void MarkReady(int dataType){Ready=true;client!.reqMarketDataType(dataType);client.reqScannerParameters();}
+    public void LookupEtf(int id,string symbol)
+    {
+        dynamic c=Activator.CreateInstance(Type("Contract"))!;
+        c.Symbol=symbol;c.SecType="STK";c.Exchange="SMART";c.Currency="USD";
+        client!.reqContractDetails(id,c);
+    }
     public void Scan(int id,string group,string code,Ini c)
     {
         dynamic sub=Activator.CreateInstance(Type("ScannerSubscription"))!;
@@ -83,8 +90,79 @@ internal sealed class IBConnection : IDisposable
     }
     public void CancelScan(int id){if(Ready)client!.cancelScannerSubscription(id);}
     public void CancelHistory(int id){if(Ready)client!.cancelHistoricalData(id);}
+    public void TradeTicks(int id,object contract)=>client!.reqTickByTickData(id,(dynamic)contract,"Last",0,false);
+    public void CancelTradeTicks(int id){if(Ready)client!.cancelTickByTickData(id);}
+    public void CancelQuote(int id){if(Ready)client!.cancelMktData(id);}
+    public void ReadAccountSummary(int id)=>client!.reqAccountSummary(id,"All","NetLiquidation");
+    public void StopAccountSummary(int id){if(Ready)client!.cancelAccountSummary(id);}
+    public void ReadAccountPnl(int id,string account)=>client!.reqPnL(id,account,"");
+    public void StopAccountPnl(int id){if(Ready)client!.cancelPnL(id);}
+    public void ReadPositions()=>client!.reqPositions();
+    public void StopPositions(){if(Ready)client!.cancelPositions();}
+    // Optional children retain broker-side overfill protection when both exits exist.
+    public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft,bool sl=true,bool tp=true)
+    {
+        string side=draft.Buy?"BUY":"SELL";
+        var result=new List<object>();
+        dynamic entry=Activator.CreateInstance(Type("Order"))!;
+        entry.OrderId=first;entry.Account=account;entry.Action=side;entry.OrderType=draft.Market?"MKT":"LMT";
+        entry.TotalQuantity=(decimal)draft.Quantity;entry.ParentId=0;entry.Transmit=!sl&&!tp;entry.Tif="DAY";entry.OutsideRth=!draft.Market;
+        if(!draft.Market)entry.LmtPrice=draft.Entry;entry.OrderRef="ASJR-PAPER-"+first;
+        result.Add((object)entry);
+        string group="ASJR-EXIT-"+account+"-"+first;
+        if(tp)result.Add(BuildPaperExit(first+1,account,draft.Buy,draft.Quantity,first,false,draft.Target,group,!sl));
+        if(sl)result.Add(BuildPaperExit(first+2,account,draft.Buy,draft.Quantity,first,true,draft.Stop,group,true));
+        return result.ToArray();
+    }
+    public object BuildPaperExit(int id,string account,bool longPosition,int qty,int parent,bool stop,double price,string group,bool transmit=true)
+    {
+        if(qty<=0||price<=0||!double.IsFinite(price))throw new ArgumentException("Invalid exit.");
+        dynamic order=Activator.CreateInstance(Type("Order"))!;
+        order.OrderId=id;order.Account=account;order.Action=longPosition?"SELL":"BUY";order.OrderType=stop?"STP":"LMT";
+        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";order.OutsideRth=!stop;
+        if(stop)order.AuxPrice=price;else order.LmtPrice=price;
+        order.OrderRef="ASJR-EXIT-"+(stop?"SL":"TP");
+        order.OcaGroup=group;order.OcaType=2;
+        // Do not request cancellation of the entry when cancelling a protective child.
+        order.AutoCancelParent=false;
+        return (object)order;
+    }
+    public object BuildPaperPositionClose(int id,string account,bool buy,int qty,int parent,string kind,double reference){
+        if(qty<=0||kind is not ("MKT" or "LMT")||!double.IsFinite(reference)||reference<=0)throw new ArgumentException("Invalid paper close order.");
+        dynamic o=Activator.CreateInstance(Type("Order"))!;
+        o.OrderId=id;o.Account=account;o.Action=buy?"BUY":"SELL";o.OrderType=kind;o.TotalQuantity=(decimal)qty;
+        o.ParentId=0;o.Transmit=true;o.Tif="DAY";o.OutsideRth=kind=="LMT";if(kind=="LMT")o.LmtPrice=reference;o.OrderRef="ASJR-PAPER-CLOSE-"+parent;
+        return (object)o;
+    }
+    public void PlacePaperOrder(int id,object contract,object order){
+        if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
+        client.placeOrder(id,(dynamic)contract,(dynamic)order);
+    }
+    public void ModifyPaperPrice(int id,object contract,object source,int leg,double price){
+        var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
+        dynamic o=clone;if(leg==2)o.AuxPrice=price;else o.LmtPrice=price;o.Transmit=true;
+        PlacePaperOrder(id,contract,clone);
+    }
+    public void CancelPaperOrder(int id){
+        if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
+        object socket=client;
+        var method=socket.GetType().GetMethods().FirstOrDefault(m=>m.Name=="cancelOrder"&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(int));
+        if(method!=null){
+            var t=method.GetParameters()[1].ParameterType;
+            object arg=t==typeof(string)?"":Activator.CreateInstance(t)!;
+            method.Invoke(socket,[id,arg]);return;
+        }
+        method=socket.GetType().GetMethod("cancelOrder",[typeof(int)])??throw new InvalidOperationException("Unsupported SDK cancellation signature.");
+        method.Invoke(socket,[id]);
+    }
+    public void ReadOrders()=>client!.reqAllOpenOrders();
+    public void ReadExecutions(int id){dynamic filter=Activator.CreateInstance(Type("ExecutionFilter"))!;client!.reqExecutions(id,filter);}
     public void Quote(int id,object contract)=>client!.reqMktData(id,(dynamic)contract,"",false,false,(dynamic)Tags());
-    public void History(int id,object contract,Ini c)=>client!.reqHistoricalData(id,(dynamic)contract,"",c.Get("Volume","HistoryDuration"),c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
+    public void History(int id,object contract,Ini c,string duration)=>client!.reqHistoricalData(id,(dynamic)contract,"",duration,c.Get("Volume","HistoryBarSize"),"TRADES",1,2,true,(dynamic)Tags());
+    public void SnapshotHistory(int id,object contract,string duration,bool daily)
+        =>client!.reqHistoricalData(id,(dynamic)contract,"",duration,daily?"1 day":"1 min","TRADES",daily?1:0,2,false,(dynamic)Tags());
+    public void HistoricalSnapshot(int id,object contract,string duration,int kind,DateTimeOffset cutoff)
+        =>client!.reqHistoricalData(id,(dynamic)contract,Backdate.End(cutoff),duration,kind==0?"1 day":kind==5?"5 mins":"1 min","TRADES",kind==1?0:1,2,false,(dynamic)Tags());
     public void CancelStock(Stock s){if(!Ready)return; if(s.QuoteId>0)client!.cancelMktData(s.QuoteId);if(s.HistoryId>0)client!.cancelHistoricalData(s.HistoryId);}
     public void Dispose()
     {
