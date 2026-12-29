@@ -15,7 +15,7 @@ internal sealed partial class ScannerManager
     }
     PaperClose? paperClose;
     readonly Dictionary<int,PaperClose> closeOrders=new();
-    bool PaperCloseBusy=>paperClose is {Done:false,Failed:false}||recoveredClose!=null;
+    bool PaperCloseBusy=>IndependentChanging||paperClose is {Done:false,Failed:false}||recoveredClose!=null;
     static double RemainingPaper(PaperBracket p)=>p.Filled[0]-p.Filled[1]-p.Filled[2]-p.MarketExitFilled;
     public bool PaperCanClosePosition(int conId,int id)=>!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&IsTerminal(p.States[0])&&RemainingPaper(p)>0;
     // Use New York exchange time, not UK clock time. Overnight routing is deliberately not enabled.

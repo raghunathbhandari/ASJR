@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.30 — optional entry protection and direct exit editing
+
+- Entry-only is the default. Add SL / Add TP enable optional draft exits; X removes a single preview leg. After submission, the buttons can add a missing exit to one verified pending entry or an unambiguous net position. Broker snapshot and ownership checks remain mandatory.
+- TP/SL drag submits immediately on release using the same broker order ID; a beep is played on confirmed modification. Entry drag still confirms.
+- IBKR OCA type 2 retains overfill protection. IBKR can cancel both linked exits on manual cancellation. The requested sibling is preserved by verifying terminal zero-fill callbacks, a fresh position/order snapshot, and unchanged quantity before submitting a replacement with a new ID. This is not atomic; protection may be temporarily absent, and uncertain or changed states are not automatically restored. The app never automatically recreates an entry. Existing ambiguous/mixed orders remain restricted.
+- Copy / Clear below the activity box; clear hides displayed history only.
+- Paper only. Requires paper Gateway integration testing for actual IBKR routing, adding children, OCA sibling replacement, and rejection races. 
+
 ## Release 2.0.29 — broker order lifecycle and candle reconciliation
 
 Approved ASJR behavior:

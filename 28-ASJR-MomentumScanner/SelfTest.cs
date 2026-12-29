@@ -11,6 +11,9 @@ internal static class SelfTest
         var longDraft=ChartOrderDraft.Create(true,false,10,150,1,2);
         Check(longDraft.Valid&&longDraft.Stop==148.5&&longDraft.Target==153&&longDraft.Risk==15&&longDraft.Reward==30,"MainChart long bracket preview");
         var shortDraft=ChartOrderDraft.Create(false,false,10,150,1,2);
+        Check(ScannerManager.OptionalDraftValid(longDraft with{Stop=0,Target=0},false,false),"entry-only valid");
+        Check(ScannerManager.OptionalDraftValid(longDraft with{Stop=0},false,true)&&!ScannerManager.OptionalDraftValid(longDraft with{Stop=0},true,true),"optional stop validation");
+        Check(ScannerManager.OptionalDraftValid(shortDraft with{Target=0},true,false)&&!ScannerManager.OptionalDraftValid(shortDraft with{Target=0},true,true),"optional target validation");
         Check(shortDraft.Valid&&shortDraft.Stop==151.5&&shortDraft.Target==147,"MainChart short bracket preview");
         Check(!longDraft.Move("SL",151).Valid,"MainChart invalid stop side blocks OK");
         Check(longDraft.Move("Entry",151).Entry==151&&longDraft.Entry==150,"drag creates local draft only");

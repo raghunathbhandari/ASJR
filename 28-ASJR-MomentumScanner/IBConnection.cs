@@ -99,19 +99,33 @@ internal sealed class IBConnection : IDisposable
     public void StopAccountPnl(int id){if(Ready)client!.cancelPnL(id);}
     public void ReadPositions()=>client!.reqPositions();
     public void StopPositions(){if(Ready)client!.cancelPositions();}
-    public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft)
+    // Optional children retain broker-side overfill protection when both exits exist.
+    public object[] BuildPaperBracket(int first,string account,ChartOrderDraft draft,bool sl=true,bool tp=true)
     {
-        object Build(int id,int parent,string action,string kind,double price,bool transmit,string tif){
-            dynamic o=Activator.CreateInstance(Type("Order"))!;
-            o.OrderId=id;o.Account=account;o.Action=action;o.OrderType=kind;o.TotalQuantity=(decimal)draft.Quantity;
-            o.ParentId=parent;o.Transmit=transmit;o.Tif=tif;o.OutsideRth=kind=="LMT"; // Limit entry and TP eligible outside RTH; plain SL remains regular-hours only.
-            if(kind=="LMT")o.LmtPrice=price;if(kind=="STP")o.AuxPrice=price;
-            o.OrderRef="ASJR-PAPER-"+first;return (object)o;
-        }
-        string side=draft.Buy?"BUY":"SELL",exit=draft.Buy?"SELL":"BUY";
-        return [Build(first,0,side,draft.Market?"MKT":"LMT",draft.Entry,false,"DAY"),
-                Build(first+1,first,exit,"LMT",draft.Target,false,"GTC"),
-                Build(first+2,first,exit,"STP",draft.Stop,true,"GTC")];
+        string side=draft.Buy?"BUY":"SELL";
+        var result=new List<object>();
+        dynamic entry=Activator.CreateInstance(Type("Order"))!;
+        entry.OrderId=first;entry.Account=account;entry.Action=side;entry.OrderType=draft.Market?"MKT":"LMT";
+        entry.TotalQuantity=(decimal)draft.Quantity;entry.ParentId=0;entry.Transmit=!sl&&!tp;entry.Tif="DAY";entry.OutsideRth=!draft.Market;
+        if(!draft.Market)entry.LmtPrice=draft.Entry;entry.OrderRef="ASJR-PAPER-"+first;
+        result.Add((object)entry);
+        string group="ASJR-EXIT-"+account+"-"+first;
+        if(tp)result.Add(BuildPaperExit(first+1,account,draft.Buy,draft.Quantity,first,false,draft.Target,group,!sl));
+        if(sl)result.Add(BuildPaperExit(first+2,account,draft.Buy,draft.Quantity,first,true,draft.Stop,group,true));
+        return result.ToArray();
+    }
+    public object BuildPaperExit(int id,string account,bool longPosition,int qty,int parent,bool stop,double price,string group,bool transmit=true)
+    {
+        if(qty<=0||price<=0||!double.IsFinite(price))throw new ArgumentException("Invalid exit.");
+        dynamic order=Activator.CreateInstance(Type("Order"))!;
+        order.OrderId=id;order.Account=account;order.Action=longPosition?"SELL":"BUY";order.OrderType=stop?"STP":"LMT";
+        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";order.OutsideRth=!stop;
+        if(stop)order.AuxPrice=price;else order.LmtPrice=price;
+        order.OrderRef="ASJR-EXIT-"+(stop?"SL":"TP");
+        order.OcaGroup=group;order.OcaType=2;
+        // Do not request cancellation of the entry when cancelling a protective child.
+        order.AutoCancelParent=false;
+        return (object)order;
     }
     public object BuildPaperPositionClose(int id,string account,bool buy,int qty,int parent,string kind,double reference){
         if(qty<=0||kind is not ("MKT" or "LMT")||!double.IsFinite(reference)||reference<=0)throw new ArgumentException("Invalid paper close order.");

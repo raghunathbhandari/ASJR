@@ -1,0 +1,130 @@
+namespace ASJR.Scanner;
+
+internal sealed partial class ScannerManager
+{
+    // Only request/acknowledgement locks are local. Working orders and positions remain broker sourced.
+    readonly Dictionary<int,(string Account,int Contract,string Symbol,DateTimeOffset Sent)> independentPending=new();
+    DateTimeOffset independentChangedAt;
+    sealed record ExitRestore(WorkspaceContract Contract,string Account,WorkspaceOrder Removed,WorkspaceOrder Keep,int Parent,double Position,
+        double Price,DateTimeOffset Started);
+    ExitRestore? exitRestore;
+    DateTimeOffset restoreSnapshot;
+    bool IndependentChanging=>independentPending.Count>0||exitRestore!=null;
+    void RegisterIndependent(WorkspaceContract c,string account,object order){
+        int id=Int(order,"OrderId");
+        independentPending.Add(id,(account,c.ConId,c.Symbol,DateTimeOffset.UtcNow));
+        independentChangedAt=DateTimeOffset.UtcNow;
+        string type=Str(order,"OrderType"),role=Str(order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal)?(type=="STP"?"SL":"TP"):"Entry";
+        AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,id,role,"SUBMIT REQUEST",Num(order,type=="STP"?"AuxPrice":"LmtPrice"),type,null,Num(order,"TotalQuantity"),Detail:Str(order,"Action")));
+    }
+    void ObserveIndependent(WorkspaceOrder o){
+        if(o.ClientId!=config.Int("Connection","ClientId")||!independentPending.TryGetValue(o.Id,out var p)||p.Account!=o.Account||p.Contract!=o.ConId)return;
+        if(o.Status is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled"){
+            independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;
+        }
+    }
+    bool ExitSnapshotFresh()=>chartPositionsAt!=default&&chartOrdersAt!=default&&
+        DateTimeOffset.UtcNow-chartPositionsAt<TimeSpan.FromSeconds(30)&&DateTimeOffset.UtcNow-chartOrdersAt<TimeSpan.FromSeconds(30)&&
+        chartPositionsAt>=independentChangedAt&&chartOrdersAt>=independentChangedAt&&(!workspaceReportsActive||positionsDone&&ordersDone);
+    WorkspaceOrder[] WorkingFor(int conId,string account)=>chartBrokerOrders.Values.Where(o=>o.ConId==conId&&(o.Account==account||string.IsNullOrWhiteSpace(o.Account))&&!IsTerminal(o.Status)).ToArray();
+    object? ExitSource(WorkspaceOrder o)=>chartRecoveredOrderObjects.TryGetValue(OrderKey(o.ClientId,o.Id,o.PermId),out var source)?source.Order:null;
+    double ObservedFilled(WorkspaceOrder o)=>brokerFilled.GetValueOrDefault(OrderKey(o.ClientId,o.Id,o.PermId));
+    bool OwnedWorking(WorkspaceOrder o,string account)=>o.Account==account&&o.ClientId==config.Int("Connection","ClientId")&&o.Id>0&&CanModifyBrokerState(o.Status)&&ExitSource(o)!=null;
+    bool IsNamedExit(WorkspaceOrder o)=>Int(ExitSource(o),"ParentId")>0||Str(ExitSource(o),"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal);
+    public string AddIndependentExit(WorkspaceContract c,string account,bool stop,double price){
+        if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode||PaperCloseBusy||IndependentChanging||!ExitSnapshotFresh())return "Wait for a fresh verified IBKR order and position snapshot.";
+        if(!double.IsFinite(price)||price<=0)return "Enter a valid exit price.";
+        if(ActivePapers(c.ConId,account).Any())return "Reconnect to recover existing tracked orders before adding exits.";
+        var all=WorkingFor(c.ConId,account);
+        if(all.Any(o=>!OwnedWorking(o,account)))return "Unverified or other-client orders exist; cannot safely add an exit.";
+        double pos=chartBrokerPositions.TryGetValue((account,c.ConId),out var position)?position.Quantity:0;
+        var entries=all.Where(o=>!IsNamedExit(o)).ToArray();
+        var exits=all.Where(IsNamedExit).ToArray();
+        int parent=0;double qty;bool buy;double reference;
+        if(pos==0&&entries.Length==1&&entries[0].Type=="LMT"&&ObservedFilled(entries[0])==0&&entries[0].Limit is >0){
+            var entry=entries[0];parent=entry.Id;qty=entry.Quantity;buy=entry.Action=="BUY";reference=entry.Limit.Value;
+            if(exits.Any(o=>Int(ExitSource(o),"ParentId")!=parent))return "Ambiguous entry/exit association.";
+        }else if(pos!=0&&entries.Length==0&&position is not null&&position.Average>0){
+            qty=Math.Abs(pos);buy=pos>0;reference=position.Average;
+        }else return "Select a ticker with one unfilled limit entry or a verified filled position and no other pending entries.";
+        if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty))return "Unsupported exit quantity.";
+        if(exits.Any(o=>o.Type==(stop?"STP":"LMT")))return "That exit already exists; drag its chart line instead.";
+        if(exits.Length>1||exits.Any(o=>o.Action!=(buy?"SELL":"BUY")||o.Quantity!=qty||ObservedFilled(o)!=0||o.Type is not ("LMT" or "STP")))return "Existing exits are not safe to pair.";
+        string group=exits.Length==0?"ASJR-EXIT-"+account+"-"+Math.Max(nextBrokerOrderId,requestId+1):Str(ExitSource(exits[0]),"OcaGroup");
+        if(exits.Length==1&&(string.IsNullOrWhiteSpace(group)||Int(ExitSource(exits[0]),"OcaType")!=2))return "Existing exit lacks verified overfill-protected grouping. Cancel it first, then add the exits.";
+        price=ChartOrderDraft.Round(price);
+        if(parent>0&&(stop?(buy?price>=reference:price<=reference):(buy?price<=reference:price>=reference)))return "Exit must be on the correct side of the pending entry.";
+        if(parent==0&&stop&&(!ChartQuote.Fresh(DateTimeOffset.UtcNow)||WorkspaceQuoteConId!=c.ConId||(buy?price>=ChartQuote.Bid!.Value:price<=ChartQuote.Ask!.Value)))return "Stop must be on the correct side of a fresh matching spread.";
+        if(exits.Length==1){double? other=exits[0].Type=="STP"?exits[0].Stop:exits[0].Limit;if(other is not >0||(stop?(buy?price>=other.Value:price<=other.Value):(buy?price<=other.Value:price>=other.Value)))return "TP and SL prices cross.";}
+        return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group);
+    }
+    string SendIndependentExit(WorkspaceContract c,string account,bool buy,int qty,int parent,bool stop,double price,string group){
+        if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)return "Broker order ID unavailable.";
+        int id=Math.Max(nextBrokerOrderId,requestId+1);
+        requestId=id;nextBrokerOrderId=id+1;
+        try{var order=ib.BuildPaperExit(id,account,buy,qty,parent,stop,price,group);RegisterIndependent(c,account,order);ib.PlacePaperOrder(id,c.Contract,order);
+            return paperMessage=$"{(stop?"SL":"TP")} #{id} submitted; waiting for IBKR.";}
+        catch(Exception ex){return paperMessage="Exit submission uncertain — check Gateway/TWS: "+ex.GetBaseException().Message;}
+    }
+    // IBKR may cancel an entire OCA group on a manual cancel. Preserve the other exit only
+    // after terminal zero-fill observations and a new, unambiguous broker snapshot. Never recreate an entry.
+    bool HasExitSibling(WorkspaceContract c,string account,WorkspaceOrder remove){
+        int parent=Int(ExitSource(remove),"ParentId");string group=Str(ExitSource(remove),"OcaGroup");
+        return WorkingFor(c.ConId,account).Any(o=>o.Id!=remove.Id&&IsNamedExit(o)&&(parent>0&&Int(ExitSource(o),"ParentId")==parent||group.Length>0&&Str(ExitSource(o),"OcaGroup")==group));
+    }
+    void PrepareExitRestore(WorkspaceContract c,string account,WorkspaceOrder remove){
+        if(!IsNamedExit(remove)||!ExitSnapshotFresh()||IndependentChanging||ObservedFilled(remove)!=0)return;
+        int parent=Int(ExitSource(remove),"ParentId");string group=Str(ExitSource(remove),"OcaGroup");
+        var all=WorkingFor(c.ConId,account);
+        var siblings=all.Where(o=>o.Id!=remove.Id&&IsNamedExit(o)&&o.Type!=remove.Type&&o.Action==remove.Action&&
+            (parent>0&&Int(ExitSource(o),"ParentId")==parent||group.Length>0&&Str(ExitSource(o),"OcaGroup")==group)).ToArray();
+        if(siblings.Length!=1)return;
+        var keep=siblings[0];double? price=keep.Type=="STP"?keep.Stop:keep.Limit;
+        if(!OwnedWorking(keep,account)||ObservedFilled(keep)!=0||keep.Quantity!=remove.Quantity||price is not >0)return;
+        double pos=chartBrokerPositions.TryGetValue((account,c.ConId),out var p)?p.Quantity:0;
+        if(all.Any(o=>o.Id!=remove.Id&&o.Id!=keep.Id&&!(pos==0&&parent>0&&o.Id==parent)))return;
+        exitRestore=new(c,account,remove,keep,parent,pos,price.Value,DateTimeOffset.UtcNow);restoreSnapshot=default;
+        AuditBrokerOrder(remove,"PRESERVE SIBLING REQUEST",detail:$"Keep #{keep.Id} if IBKR cascades cancellation.");
+    }
+    void PumpIndependent(DateTimeOffset now){
+        if(independentPending.Count>0&&independentPending.Values.Any(p=>now-p.Sent>TimeSpan.FromSeconds(30)))
+            paperMessage="Unacknowledged order request; verify Gateway/TWS before restarting. No automatic resend.";
+        if(exitRestore is not {} r)return;
+        void Finish(string msg){paperMessage=msg;AuditBrokerOrder(r.Keep,"SIBLING RECONCILIATION",msg);exitRestore=null;restoreSnapshot=default;}
+        if(!ApiConnected||!ib.Ready||PaperAccount!=r.Account||HistoricalMode||now-r.Started>TimeSpan.FromSeconds(30)){Finish("Exit cancellation reconciliation uncertain — inspect IBKR; the other exit may have been cancelled.");return;}
+        if(ObservedFilled(r.Keep)!=0||ObservedFilled(r.Removed)!=0){Finish("Exit filled during cancellation; no replacement sent. Verify position.");return;}
+        if(now-r.Started<TimeSpan.FromSeconds(2))return;
+        if(restoreSnapshot==default){
+            if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
+            RequestWorkspaceReports(false,true,false);restoreSnapshot=workspaceReportStart;return;
+        }
+        if(workspaceReportStart!=restoreSnapshot||!positionsDone||!ordersDone||!executionsDone||workspaceReportCompleted<restoreSnapshot)return;
+        var working=WorkingFor(r.Contract.ConId,r.Account);
+        if(working.Any(o=>o.Id==r.Removed.Id)){restoreSnapshot=default;return;}
+        if(working.Any(o=>o.Id==r.Keep.Id)){Finish("Requested exit cancelled; sibling still working at IBKR.");return;}
+        // Absence alone is not confirmation of cancellation; require terminal callbacks.
+        if(!terminalIndependent.TryGetValue(r.Removed.Id,out var removed)||removed is not ("Cancelled" or "ApiCancelled")||
+           !terminalIndependent.TryGetValue(r.Keep.Id,out var kept)||kept is not ("Cancelled" or "ApiCancelled")){restoreSnapshot=default;return;}
+        double pos=chartBrokerPositions.TryGetValue((r.Account,r.Contract.ConId),out var p)?p.Quantity:0;
+        int parent=0;double qty;bool buy=r.Keep.Action=="SELL";
+        if(pos!=r.Position){Finish("Position changed; sibling cannot safely be replaced.");return;}
+        if(pos==0){
+            var entry=working.SingleOrDefault(o=>o.Id==r.Parent&&OwnedWorking(o,r.Account)&&ObservedFilled(o)==0&&o.Quantity==r.Keep.Quantity&&o.Action==(buy?"BUY":"SELL"));
+            if(entry==null||working.Length!=1){Finish("Parent is no longer verified working; no replacement sent.");return;}
+            parent=entry.Id;qty=entry.Quantity;
+        }else{
+            if(working.Length!=0||Math.Sign(pos)!=(buy?1:-1)||Math.Abs(pos)!=r.Keep.Quantity){Finish("Position or other orders changed; no replacement sent.");return;}
+            qty=Math.Abs(pos);
+            if(r.Keep.Type=="STP"&&(!ChartQuote.Fresh(now)||WorkspaceQuoteConId!=r.Contract.ConId||(buy?r.Price>=ChartQuote.Bid!.Value:r.Price<=ChartQuote.Ask!.Value))){Finish("Cannot safely replace stop at its old price; review IBKR immediately.");return;}
+        }
+        if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty)){Finish("Invalid remaining quantity; no replacement sent.");return;}
+        Finish("IBKR cancelled both exits; replacing only the preserved sibling with a new broker ID.");
+        SendIndependentExit(r.Contract,r.Account,buy,(int)qty,parent,r.Keep.Type=="STP",r.Price,"ASJR-EXIT-"+r.Account+"-"+Math.Max(nextBrokerOrderId,requestId+1));
+    }
+    readonly Dictionary<int,string> terminalIndependent=new();
+    void ObserveIndependentStatus(int id,int client,string status){
+        if(client!=config.Int("Connection","ClientId"))return;
+        if(IsTerminal(status))terminalIndependent[id]=status;
+        if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;}
+    }
+}

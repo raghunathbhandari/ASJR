@@ -190,7 +190,7 @@ internal sealed partial class ScannerManager
                 // Unbound manual orders share order ID 0; permanent ID distinguishes them.
                 if(id==0&&perm<=0)return true;
                 workspaceOrders[orderKey]=observed;
-                recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);
+                recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);ObserveIndependent(observed);
                 if(PaperAccount==observed.Account&&!IsLocallyTrackedOrder(observed)&&(!chartBrokerOrders.TryGetValue(orderKey,out var previousOrder)||previousOrder!=observed)){
                     // Repeated snapshot echoes are suppressed by the last broker-visible copy.
                     AuditBrokerOrder(observed,"IBKR "+observed.Status);
@@ -202,7 +202,7 @@ internal sealed partial class ScannerManager
                 if(a.Length>=9){
                     int oid=Convert.ToInt32(a[0]),clientId=Convert.ToInt32(a[8]);
                     var statusKey=OrderKey(clientId,oid,Convert.ToInt32(a[5]));
-                    string status=Convert.ToString(a[1])??"";
+                    string status=Convert.ToString(a[1])??"";ObserveIndependentStatus(oid,clientId,status);
                     double filled=BrokerNumber(a[2])??0;
                     double oldFilled=brokerFilled.GetValueOrDefault(statusKey);
                     brokerFilled[statusKey]=Math.Max(oldFilled,filled);
