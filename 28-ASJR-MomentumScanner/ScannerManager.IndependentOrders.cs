@@ -7,7 +7,7 @@ internal sealed partial class ScannerManager
     // Broker execution prices are separate from commission-adjusted position AvgCost.
     sealed record IndependentRequest(string Account,int ConId,string Role,string Type,double? Price,string Action,double Quantity);
     readonly Dictionary<int,IndependentRequest> independentRequests=new();
-    readonly Dictionary<(string Account,int ConId),DateTimeOffset> entryFillAcknowledgedAt=new();
+    readonly Dictionary<(string Account,int ConId),DateTimeOffset> exitSnapshotRequiredAt=new();
     bool HasPendingIndependentEntry=>independentPending.Keys.Any(id=>independentRequests.TryGetValue(id,out var r)&&r.Role=="Entry");
     sealed record GrossBasis(double Quantity,double Average);
     readonly Dictionary<(string,int),GrossBasis> grossBasis=new();
@@ -57,7 +57,7 @@ internal sealed partial class ScannerManager
         if(!FullEntryExecutionMatches(request.Action,row.Side,request.Quantity,shares,Num(execution,"CumQty"),price,perm))return;
         var now=DateTimeOffset.UtcNow;
         independentPending.Remove(id);
-        independentChangedAt=now;entryFillAcknowledgedAt[(row.Account,row.ConId)]=now;brokerSnapshotDirty=true;
+        independentChangedAt=now;exitSnapshotRequiredAt[(row.Account,row.ConId)]=now;brokerSnapshotDirty=true;
         terminalIndependent[id]="Filled";
         var orderKey=OrderKey(config.Int("Connection","ClientId"),id,perm);
         brokerFilled[orderKey]=Math.Max(brokerFilled.GetValueOrDefault(orderKey),request.Quantity);
@@ -167,14 +167,14 @@ internal sealed partial class ScannerManager
         independentChangedAt=DateTimeOffset.UtcNow;
         string type=Str(order,"OrderType"),role=Str(order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal)?(type=="STP"?"SL":"TP"):"Entry";
         RememberIndependentRequest(c,account,order,role);
-        if(role=="Entry")brokerSnapshotDirty=true;
+        brokerSnapshotDirty=true;
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,id,role,"SUBMIT REQUEST",Num(order,type=="STP"?"AuxPrice":"LmtPrice"),type,null,Num(order,"TotalQuantity"),Detail:Str(order,"Action")+" | "+OrderApiDetails(order)));
     }
     void ObserveIndependent(WorkspaceOrder o){
         if(o.ClientId!=config.Int("Connection","ClientId")||!independentPending.TryGetValue(o.Id,out var p)||p.Account!=o.Account||p.Contract!=o.ConId)return;
         BeepOrderAcknowledgement(o.Id,o.Status);
         if(o.Status is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled"){
-            independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;paperMessage=$"IBKR {o.Status} #{o.Id}";
+            independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;brokerSnapshotDirty=true;paperMessage=$"IBKR {o.Status} #{o.Id}";
         }
     }
     bool ExitSnapshotFresh()=>chartPositionsAt!=default&&chartOrdersAt!=default&&
@@ -193,7 +193,7 @@ internal sealed partial class ScannerManager
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
         if(PaperAccount!=account||!ApiConnected||!ib.Ready||HistoricalMode)return Reject("Verified IBKR account and connection required.");
         if(PositionChangeBlocked(account,c.ConId))return Reject(PositionChangeBlockReason(account,c.ConId));
-        if(!ExitSnapshotFresh()||entryFillAcknowledgedAt.TryGetValue((account,c.ConId),out var fillAt)&&workspaceReportStart<fillAt)return Reject("Wait for a fresh IBKR position and order snapshot; retry after refresh.");
+        if(!ExitSnapshotFresh()||exitSnapshotRequiredAt.TryGetValue((account,c.ConId),out var fillAt)&&workspaceReportStart<fillAt)return Reject("Wait for a fresh IBKR position and order snapshot; retry after refresh.");
         if(!double.IsFinite(price)||price<=0)return Reject("Enter a valid exit price.");
         if(ActivePapers(c.ConId,account).Any())return Reject("Reconnect to recover existing tracked orders before adding exits.");
         var all=WorkingFor(c.ConId,account);
@@ -355,7 +355,7 @@ internal sealed partial class ScannerManager
         paperMessage=$"IBKR confirmed OCA exits #{r.StopId}/#{r.TargetId}, group {sl.Group}.";
         AuditBrokerOrder(r.Previous,"OCA PAIR CONFIRMED",paperMessage);
         orderBeepAcks.Add((r.StopId,"Accepted"));orderBeepAcks.Add((r.TargetId,"Accepted"));OrderTing.Play();
-        ClearPairIds(r.Account,r.Contract.ConId,[r.StopId,r.TargetId]);exitPairSubmission=null;pairEchoes.Clear();independentChangedAt=DateTimeOffset.UtcNow;
+        ClearPairIds(r.Account,r.Contract.ConId,[r.StopId,r.TargetId]);exitPairSubmission=null;pairEchoes.Clear();independentChangedAt=DateTimeOffset.UtcNow;brokerSnapshotDirty=true;
     }
     void PumpExitPairSubmission(DateTimeOffset now){
         if(exitPairSubmission is not {} r)return;
@@ -434,11 +434,31 @@ internal sealed partial class ScannerManager
         if(action=="Accepted"&&exitPairSubmission is {} pair&&(id==pair.StopId||id==pair.TargetId))return;
         if(action!=null&&orderBeepAcks.Add((id,action)))OrderTing.Play();
     }
+    // Only explicit submit rejections resolve a pending request. Warnings (e.g. 2109/399),
+    // connectivity errors and cancellation notices still await actual broker order evidence.
+    internal static bool DefinitiveSubmissionReject(int code,string message)=>
+        code==201||code==10052&&message.Contains("Invalid time in force",StringComparison.OrdinalIgnoreCase);
+    void ObserveIndependentRejection(int id,int code,string message){
+        if(!DefinitiveSubmissionReject(code,message)||!independentPending.TryGetValue(id,out var p)||!independentRequests.TryGetValue(id,out var request)||
+           request.Account!=p.Account||request.ConId!=p.Contract)return;
+        var now=DateTimeOffset.UtcNow;
+        independentPending.Remove(id);terminalIndependent[id]="Rejected";
+        independentChangedAt=now;exitSnapshotRequiredAt[(p.Account,p.Contract)]=now;brokerSnapshotDirty=true;
+        // A rejected join never resends or cancels the previous sibling. Re-read the broker.
+        if(exitPairSubmission is {} pair&&pair.Account==p.Account&&pair.Contract.ConId==p.Contract&&(id==pair.StopId||id==pair.TargetId)){
+            if(pair.Previous.Id==pair.StopId||pair.Previous.Id==pair.TargetId)
+                ClearPairIds(p.Account,p.Contract,[pair.StopId,pair.TargetId]); // single new leg joined an existing verified sibling
+            else ClearPairIds(p.Account,p.Contract,[id]); // rebuild: preserve the other new leg's exact ID
+            exitPairSubmission=null;pairEchoes.Clear();
+        }else ClearPairIds(p.Account,p.Contract,[id]);
+        paperMessage=$"IBKR rejected #{id} ({code}): {message} — refreshing broker position and orders.";
+        AddPaperActivity(new(now,p.Account,p.Symbol,id,request.Role,"SUBMISSION REJECTED",request.Price,request.Type,Detail:paperMessage));
+    }
     void ObserveIndependentStatus(int id,int client,string status){
         if(client!=config.Int("Connection","ClientId"))return;
         BeepOrderAcknowledgement(id,status);
         if(IsTerminal(status))terminalIndependent[id]=status;
         if(independentRequests.ContainsKey(id))paperMessage=$"IBKR {status} #{id}";
-        if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;}
+        if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;brokerSnapshotDirty=true;}
     }
 }

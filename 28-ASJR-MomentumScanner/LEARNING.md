@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.49 — overnight TP time-in-force and rejection handling (29 Dec 2026)
+
+- Live ANT entry #3574 filled 151.28; native SL #3584 accepted as PreSubmitted but IBKR warning 2109 and openOrder showed OutsideRth=False. This is a broker limitation, not a failed SL submission. Retain native STP/GTC and request OutsideRth=True; do not invent an overnight stop or report it as active outside RTH.
+- TP #3597 rejected with 10052 Invalid time in force:GTC because IncludeOvernight=True. All new TP limit orders use TIF=DAY with existing early/overnight SDK flag, consistent with the accepted entry/close limit. Applies to standalone, bracket, paired and recreated TP. DAY is not persistent GTC; broker expiry and OCA effects remain broker-controlled. No automatic renewal.
+- Exact pending submission rejection code 10052 with invalid-TIF message, or broker code 201 (order rejected), clears only the matching local request, records terminal rejection, logs SUBMISSION REJECTED and immediately requests a fresh broker position/open-order snapshot before adding exits. Warnings 2109/399, cancellation notices and connection errors do not clear a pending order. A rejected OCA join leaves its sibling untouched; no automatic resend/cancellation. Existing close always re-verifies position and working orders.
+- Submission registration, normal acknowledgement and successful OCA confirmation now mark broker snapshots dirty, so adding a second exit after a confirmed first exit no longer waits for the normal 15-second refresh if the API is responsive. Preserve fresh broker evidence and the existing automatic coalescing.
+- Tests cover DAY/GTC exit policy and rejection versus warnings, plus existing overnight close/entry/OCA tests. User must verify broker/mobile after-hours TP and SL, and real order expiry. No live orders submitted by development.
+
 ## Release 2.0.48 — one-click limit close outside RTH (29 Dec 2026)
 
 - User approved X creating a normal opposite-side LMT order outside RTH and keeping it visible on MainChart. RTH X stays MKT. Market entry remains RTH-only; explicit LMT entry, TP/SL, OCA and chart appearance unchanged.

@@ -124,12 +124,14 @@ internal sealed class IBConnection : IDisposable
         if(sl)result.Add(BuildPaperExit(first+2,account,draft.Buy,draft.Quantity,first,true,draft.Stop,group,true));
         return result.ToArray();
     }
+    // Overnight/early routing supports DAY limit orders, not GTC. Native stops retain GTC.
+    internal static string ExitTimeInForce(bool stop)=>stop?"GTC":"DAY";
     public object BuildPaperExit(int id,string account,bool longPosition,int qty,int parent,bool stop,double price,string group,bool transmit=true)
     {
         if(qty<=0||price<=0||!double.IsFinite(price))throw new ArgumentException("Invalid exit.");
         dynamic order=Activator.CreateInstance(Type("Order"))!;
         order.OrderId=id;order.Account=account;order.Action=longPosition?"SELL":"BUY";order.OrderType=stop?"STP":"LMT";
-        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif="GTC";ConfigureOrderSession((object)order,!stop);
+        order.TotalQuantity=(decimal)qty;order.ParentId=parent;order.Transmit=transmit;order.Tif=ExitTimeInForce(stop);ConfigureOrderSession((object)order,!stop);
         if(stop)order.AuxPrice=price;else order.LmtPrice=price;
         order.OrderRef="ASJR-EXIT-"+(stop?"SL":"TP");
         if(!string.IsNullOrWhiteSpace(group)){order.OcaGroup=group;order.OcaType=2;}

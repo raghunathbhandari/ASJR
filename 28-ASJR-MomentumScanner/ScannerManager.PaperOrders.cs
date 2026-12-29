@@ -285,7 +285,7 @@ internal sealed partial class ScannerManager
     void PaperError(int id,int code,string message)
     {
         if(CloseError(id,code,message))return;
-        if(independentPending.TryGetValue(id,out var pending)){AddPaperActivity(new(DateTimeOffset.UtcNow,pending.Account,pending.Symbol,id,"Broker","IBKR RESPONSE "+code,Detail:message));if(!IsScheduledOrderWarning(code,message)&&code!=202)paperMessage="IBKR order response — "+message;}
+        if(independentPending.TryGetValue(id,out var pending)){AddPaperActivity(new(DateTimeOffset.UtcNow,pending.Account,pending.Symbol,id,"Broker","IBKR RESPONSE "+code,Detail:message));if(!IsScheduledOrderWarning(code,message)&&code!=202)paperMessage="IBKR order response — "+message;ObserveIndependentRejection(id,code,message);}
         if(FindPaper(id) is not { } p||id<p.First||id>p.First+2){var o=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==id&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==PaperAccount);if(o!=null)AuditBrokerOrder(o,"IBKR RESPONSE "+code,message);return;}
         Audit(p,id-p.First,"IBKR RESPONSE "+code,message);
         if(code==202){paperMessage="Broker cancellation reported: "+message;return;}
