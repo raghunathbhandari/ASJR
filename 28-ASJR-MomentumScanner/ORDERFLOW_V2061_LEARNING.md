@@ -1,5 +1,73 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Current ASJR integration — 2.0.35 (29 December 2026)
+
+**Current verified source baseline (29 December 2026, UK): Release 2.0.35**, commit `72175812ad40fe415c9fab6a4bab4d1debf48430`. [Windows CI run 52525420704](https://github.com/raghunathbhandari/ASJR/actions/runs/52525420704) succeeded (Release build, deterministic self-tests, offline checks). This is build/test evidence, not live broker certification. The owner has exercised entry fills, drag modifications, exit cancellation/replacement and position P&L on the test connection; the full 2.0.35 lifecycle, Windows UI and real-account execution remain unverified.
+
+This file preserves the historical renderer/source review, not the current order workflow. Use [README current operator guide](README.md#current-operator-guide), [LEARNING.md](LEARNING.md) and [AI_HANDOVER.md](AI_HANDOVER.md) as the current contract. Since 2.0.26: compact measured tags and exact X/drag IDs; exact-minute candle reconciliation; optional independent entry/TP/SL and add-back; no order modals, broker acknowledgement beep, broker-sourced fill/COST distinction and live P&L; connected-account routing same for both ports; Reports Cancel/Close and dirty snapshot refresh. The earlier paper-only/mandatory-bracket limitations below are historical. No live execution has been validated. Multiple MainChart windows are requested for future development, not implemented in 2.0.35.
+
+## Release 2.0.35 — unified IBKR connection and position-row close
+
+- Reports → Positions has a Close button per row. It uses the same close workflow as the chart, including fresh verified position and order snapshots, matching real-time bid/ask, regular market / extended marketable limit routing, broker exit cancellation/reconciliation, and no automatic uncertain resend. Report quote subscriptions now include bid/ask as well as last, with active action subscriptions retained while a close is being reconciled. The Portfolio view remains read-only.
+- The former 4002-only gate is replaced by a verified single connected IBKR account (U or DU format). Both accounts use the same order logic; the configured port selects the actual broker connection. The default port and connection settings are unchanged. The UI displays the connected account and port; orders may reach a real account when connected to one. Multiple account identities remain blocked until a deliberate account selector exists.
+- Fill/terminal callbacks request a coalesced position/order refresh on the next 500 ms UI tick rather than waiting for the 15-second periodic poll; overlapping unnumbered broker snapshots are still prohibited. This improves display latency, not exchange execution speed.
+- Existing chart layout, preview, no-modal order actions and sounds are retained. No live order execution has been tested by the automated build.
+
+## Release 2.0.34 — recover execution basis from IBKR
+
+- MainChart requests broker execution callbacks on the initial account snapshot. Current-session broker execution observations and actual commission/fee callbacks (not saved journal values) can reconstruct a complete position when recent same-direction fills exactly cover reported quantity and weighted fill plus signed fees corroborates IBKR AvgCost.
+- This is a conservative fallback for a missing in-memory fill ledger, including restart. A partial lot, opposite-side or ambiguous same-time sequence, missing commission/currency, or cost mismatch remains explicitly marked COST. Corrections invalidate the previous running basis. The existing order execution, cancellation, UI and sound behavior is unchanged.
+- Regression cases recreate the 141.45 fill / 142.45 cost gap and two same-direction fills. Actual IBKR callbacks still require paper runtime verification.
+
+## Release 2.0.33 — chart and Order Book P&L, direct paper actions
+
+- Recovered chart positions show estimated amount and percent from broker AvgCost and fresh real-time last; COST distinguishes this from gross fill-based P&L. Stale/unavailable marks remain blank.
+- Reports → Order Book shows projected P&L on identified protective exits (not entry orders), basis, and a Cancel action for verified cancellable paper orders. Position rows show live mark, amount, percent, and fill/cost basis. Up to 24 additional real-time subscriptions are requested for non-chart open positions; no delayed or stale marks are presented as current. Portfolio stays read-only.
+- The existing OK (paper) entry preview action submits without a modal. Chart X, working order price drags and Add TP/SL no longer open order confirmation dialogs. Add TP/SL uses typed price if provided or the default percentage. Order Book Cancel is direct. Beeps are issued for broker acknowledgements, not optimistic UI clicks. Paper-only validation, fresh quotes and reconciliation safeguards remain.
+- Broker-side cascade cancellation and possible temporary protection gap still apply; no atomic independent OCA cancellation is promised.
+
+## Release 2.0.32 — requested limit versus actual execution
+
+- New independent orders retain the confirmed in-memory request price by account, contract, client and broker order ID. Matching execution logs show both the requested price and actual fill. Recovered close orders also retain their requested limit.
+- A known-flat broker position followed by matched execution callbacks uses the quantity-weighted gross fill price for chart position levels and gross running P&L. Broker position quantity is still authoritative; partial exits do not shift entry price. Commission-adjusted IBKR cost basis is not a fill price.
+- If exact execution basis cannot be reconciled (including positions recovered after restart), the broker cost basis is explicitly marked COST, without misleading gross P&L. No local saved order database is used to infer execution price.
+- Order acknowledgement status now updates the right panel.
+
+## Release 2.0.31 — compact direct trade buttons
+
+- BUY/SELL columns each have MKT and LIMIT preview buttons. Add TP and Add SL stay separate and do not submit an entry. Initial entry confirmation and all paper-only checks are unchanged.
+
+## Release 2.0.30 — optional entry protection and direct exit editing
+
+- Entry-only is the default. Add SL / Add TP enable optional draft exits; X removes a single preview leg. After submission, the buttons can add a missing exit to one verified pending entry or an unambiguous net position. Broker snapshot and ownership checks remain mandatory.
+- TP/SL drag submits immediately on release using the same broker order ID; a beep is played on confirmed modification. Entry drag still confirms.
+- IBKR OCA type 2 retains overfill protection. IBKR can cancel both linked exits on manual cancellation. The requested sibling is preserved by verifying terminal zero-fill callbacks, a fresh position/order snapshot, and unchanged quantity before submitting a replacement with a new ID. This is not atomic; protection may be temporarily absent, and uncertain or changed states are not automatically restored. The app never automatically recreates an entry. Existing ambiguous/mixed orders remain restricted.
+- Copy / Clear below the activity box; clear hides displayed history only.
+- Paper only. Requires paper Gateway integration testing for actual IBKR routing, adding children, OCA sibling replacement, and rejection races. 
+
+## Release 2.0.29 — broker order lifecycle and candle reconciliation
+
+Approved ASJR behavior:
+- Paper Gateway 4002 / one verified DU account only. Regular market orders stay MKT; in US pre-market or after-hours the Market button creates a confirmed, marketable DAY limit at the reference bid/ask; limit entries and GTC limit TP use OutsideRth=true. Plain GTC STP loss protection remains regular hours only. The confirmation states this explicitly. Session gate uses New York time, 04:00–20:00 on weekdays and the existing scheduled early-close calculation; no automatic overnight routing. Broker contract/session eligibility still applies.
+- Entry, TP and SL remain draggable while their verified price order is working. Both compact X controls address the exact order. Local previews can be discarded without a broker call. Working entry cancellation cancels its remainder; held TP/SL can be cancelled before or after entry fill. Drag opens an editable price confirmation and issues one modification with the same broker ID. Cancel is quote-independent; modification checks broker identity and price validity. A scheduled-session 399 warning is logged, not treated as rejection. Other uncertain responses remain conservative. Broker-confirmed price updates override preview values.
+- Filled positions show gross running P&L from a fresh live last price. Recovered position average is broker reported; no historical fill price is invented. Partial entry fills show a working remainder and a separate position line; cancel the pending entry remainder before closing the filled portion. Bracket exits are identified by broker parent ID, not by guessed price levels.
+- X on verified filled position: regular market exit, extended-hours marketable limit SELL at fresh bid / BUY at fresh ask, with OutsideRth=true. Confirm first, reconcile position and attached exits, cancel verified exits, re-read quantity, and submit once. A close limit still not confirmed filled after 30 seconds requests cancellation of the remaining exit; a terminal cancellation reports the remaining position rather than silently resubmitting. Working children and close orders from IBKR are shown; unsupported/other-client/uncertain broker orders remain read-only until reconciled. Paper-only safeguards remain enabled.
+- Right-hand IBKR activity records tracked and recovered order requests, observed status/price changes, broker warnings/errors, fills, cancellations and modifications. Logs are for audit; not an order-state database.
+- Candle chart: historical OHLCV is authoritative **per exact minute**, missing live minutes are retained, affected 1/5/15/30/60-minute buckets are rebuilt chronologically at session boundaries. Live real trade volume is never added again to a covered historical minute; live classified delta stays separately observed. Quote-only messages do not manufacture candles. Ticker switch clears stale quote/live state; live subscription can start while history is loading. Existing web chart, indicator UI and compact measured order-tag layout are retained.
+- Test coverage: deterministic C# cases for session and warning routing, verified state guards, and bid/ask selection; JavaScript exact-minute reconciliation and simulated event-routing tests. A local Chromium launch was unavailable; visual rendering needs Windows verification. Windows CI and actual Gateway paper lifecycle must be checked separately. No live broker orders are sent during development tests.
+
+## Release 2.0.28 — compact chart trading tags
+
+- Only the trading-line presentation changes: the three description heads share the width required by the longest visible text, the price tags fit the price text, and the X buttons retain their existing actions. Tags are right-aligned and short connectors replace chart-wide order strokes to leave the candles unobstructed.
+- The original candle/chart renderer, indicators, broker validation, cancellation and market-close logic are unchanged. Native fallback uses the same compact measured-width principle.
+
+## Release 2.0.27 — aligned order lines and chart actions
+
+- MainChart uses fixed-width, right-aligned entry, TP and SL heads, with matching left/right X controls and a separate price box. TP is green and SL is red; entry colour follows BUY/SELL. Display estimated gross dollar gain/loss and percentage where quantity and entry reference are known (before commissions and slippage).
+- Both X buttons on the same row send that row's broker action ID to the existing confirmation and paper-only validation path. A working order cancels; a verified filled entry requests a market close. Unverified/read-only orders remain visibly non-actionable.
+- Drag working entry/TP/SL heads or prices; the price preview moves immediately, and one modification request is emitted on release. Existing confirmation, same-client, account, fresh-quote and paper-session checks remain. Recovered bracket exit labels use IBKR parent IDs and, when the parent is no longer working, the recovered net position average where available. Unlinked exits remain generic working orders rather than guessed TP/SL.
+- JavaScript event-routing and amount/percentage calculations were checked using simulated order data. Windows Release compilation and IBKR Paper execution remain to be verified.
+
 ## Release 2.0.26 — IBKR Portfolio account card and broker chart recovery
 
 - Portfolio adds an ASJR-styled read-only account card per managed IBKR account: account ID, connection mode, net liquidation (balance), account daily and unrealised/open P&L, currency and last broker callback times in UK time. Uses reqAccountSummary (NetLiquidation) and reqPnL, with subscriptions restricted to the Portfolio view; cancel on exit/refresh. Missing values show — rather than zero. No cash balance or P&L inferred from positions.
