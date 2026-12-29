@@ -1,5 +1,10 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.28 — compact chart trading tags
+
+- Only the trading-line presentation changes: the three description heads share the width required by the longest visible text, the price tags fit the price text, and the X buttons retain their existing actions. Tags are right-aligned and short connectors replace chart-wide order strokes to leave the candles unobstructed.
+- The original candle/chart renderer, indicators, broker validation, cancellation and market-close logic are unchanged. Native fallback uses the same compact measured-width principle.
+
 ## Release 2.0.27 — aligned order lines and chart actions
 
 - MainChart uses fixed-width, right-aligned entry, TP and SL heads, with matching left/right X controls and a separate price box. TP is green and SL is red; entry colour follows BUY/SELL. Display estimated gross dollar gain/loss and percentage where quantity and entry reference are known (before commissions and slippage).
