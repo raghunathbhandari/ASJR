@@ -18,6 +18,7 @@ window.chrome=window.chrome||{};
 let receive;
 window.chrome.webview={addEventListener:(n,fn)=>receive=fn,postMessage:m=>{
  if(m.type==="orderCancel"){document.body.dataset.orderCancel=JSON.stringify(m);return;}
+ if(m.type==="exitDrag"){document.body.dataset.exitDrag=JSON.stringify(m);return;}
  if(m.type==="draftMove"){document.body.dataset.draftMove=JSON.stringify(m);return;}
  if(m.type==="error"){document.body.dataset.error=m.message;return;}
  if(m.type==="ready"){
@@ -65,12 +66,27 @@ def main():
                     im = Image.open(io.BytesIO(plot.screenshot())).convert("RGB")
                     pixels = Counter(im.getdata())
                     assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "Candles hidden behind chart canvas"
-                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',price:150,color:'#ffffff',movable:true},{name:'SL',price:149.5,color:'#f66',movable:true},{name:'TP',price:150.5,color:'#6f6',movable:true}]})""")
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',price:150,color:'#ffffff',movable:true,orderId:0,canCancel:true,canDragTP:true,canDragSL:true,exitHandleVersion:7},{name:'SL',price:149.5,color:'#f66',movable:true},{name:'TP',price:150.5,color:'#6f6',movable:true}]})""")
                 page.wait_for_function("document.querySelectorAll('#main .order-line').length===3")
                 assert page.locator("#context1 .order-line,#context2 .order-line").count() == 0
                 assert page.evaluate("""()=>Array.from(document.querySelectorAll('#main .order-line')).every(e=>{const p=panels[2],head=e.querySelector('.order-head').getBoundingClientRect(),price=e.querySelector('.order-price').getBoundingClientRect(),plot=p.plot.getBoundingClientRect();const w=e.getBoundingClientRect().width,style=getComputedStyle(e),g=parseFloat(style.getPropertyValue('--order-group-width')),pw=parseFloat(style.getPropertyValue('--order-price-width')),expected=Math.max(0,Math.min(.62*w,.80*w-g,w-pw-g-12));return Math.abs(head.left-plot.left-4-expected)<2&&head.right<price.left&&price.right<=plot.left+p.scale.axis&&getComputedStyle(e.querySelector('.order-price')).fontWeight==='700'&&getComputedStyle(e.querySelector('.order-price')).backgroundColor==='rgba(0, 0, 0, 0)'})""")
+                assert page.locator("#main .order-cancel").count()==3
+                assert page.locator("#main .order-exit").count()==2
+                assert page.locator("#main .order-head.with-exits").count()==1
+                for leg,dy in [("tp",-30),("sl",30)]:
+                    grip=page.locator("#main .order-exit."+leg)
+                    grip.click()
+                    assert page.evaluate("document.body.dataset.exitDrag===undefined || JSON.parse(document.body.dataset.exitDrag).name!=="+repr(leg.upper()))
+                    box=grip.bounding_box()
+                    page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
+                    page.mouse.down()
+                    page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2+dy,steps=4)
+                    page.mouse.up()
+                    result=page.evaluate("JSON.parse(document.body.dataset.exitDrag)")
+                    assert result["name"]==leg.upper() and result["orderId"]==0 and result["version"]==7 and result["token"]==1
+                assert page.evaluate("document.body.dataset.orderCancel===undefined && document.body.dataset.draftMove===undefined")
                 page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'Entry filled',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'SL',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:103},{name:'TP',price:150.5,color:'#6f6',movable:true,canCancel:true,orderId:102}]})""")
-                page.wait_for_function("document.querySelector('.order-label[title=\"Entry filled\"]')!==null && document.querySelectorAll('#main .order-cancel').length===6")
+                page.wait_for_function("document.querySelector('.order-label[title=\"Entry filled\"]')!==null && document.querySelectorAll('#main .order-cancel').length===3")
                 assert page.locator("#context1 .order-cancel,#context2 .order-cancel").count()==0
                 assert page.locator("#main .order-line.drag").count()==2
                 assert page.locator("#main .order-label").first.inner_text()=="Entry"

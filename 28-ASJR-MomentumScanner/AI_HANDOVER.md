@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.39 — chart order heads and draggable exit controls
+
+- Main order/position head: one X, green TP and red SL. TP and SL lines each have only one X; no duplicate cancel buttons. Keep the compact order head anchored near the right-middle of the chart and bold price text separate from the scale.
+- Drag TP/SL from an unsubmitted entry to the desired price to stage that optional leg. OK submits the resulting entry with the selected exits; a simple click or aborted drag sends no order. Existing preview exit lines remain draggable.
+- For one unambiguous verified working entry or filled position, a missing TP/SL handle uses the existing independent-exit route on drop (no popup); an existing exit is modified via its own line. Ambiguous/missing broker context disables these handles; stale gesture IDs are rejected.
+- Preserve independent cancellation, close-position routing, order acknowledgements, P&L, and connection/port logic. No broker orders are submitted by automated tests. Browser regression coverage checks button counts and isolated drag messages.
+
 ## Release 2.0.38 — independent Scanner and MainChart windows
 
 - Startup uses the launch monitor's available work area (taskbar excluded), Scanner left 25%, MainChart right 75%, full available height. On narrow displays minimum dimensions are capped at the allocated bounds; existing grid scroll remains available. Both windows are normal independently resizable/maximizable/minimizable top-level taskbar windows; MainChart is no longer an owned window. MainChart's Scanner menu activates/restores Scanner without closing the chart; scanner Eye uses the existing chart and does not force maximize. Reopening a closed chart places it at the right 75% of the scanner monitor. Manual resizing is not overridden during the session. Closing Scanner still ends the application and closes chart before disposing shared broker manager; closing just the chart leaves Scanner running. Existing reconnection teardown and the single shared broker manager are unchanged.

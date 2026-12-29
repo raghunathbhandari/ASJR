@@ -128,7 +128,31 @@ function drawOrders(p){
      else status.textContent=b.title;
     };return b;
    };
-   row.buttons=[button("first"),button("second")];head.append(label,...row.buttons);line.append(stroke,leader,priceLeader,head,price);p.orders.append(line);p.orderRows.set(key,row);
+   row.buttons=[button("first")];row.exitButtons=[];
+   if(d.name==="Entry"){
+    head.classList.add("with-exits");
+    for(const name of ["TP","SL"]){
+     const flag="canDrag"+name,grip=control("button",name,"order-exit "+name.toLowerCase());grip.type="button";row.exitButtons.push(grip);
+     grip.onclick=e=>e.stopPropagation();
+     grip.onpointerdown=e=>{
+      const current=row.d;if(e.button!==0||!current[flag]||p.dragging||row.token!==snapshot?.token||!Number.isInteger(current.exitHandleVersion)||!Number.isInteger(current.orderId))return;
+      e.preventDefault();e.stopPropagation();const origin=e.clientY;let moved=false;
+      const ghost=control("div","","order-exit-ghost "+name.toLowerCase()),ghostText=control("span","","");ghost.append(ghostText);p.orders.append(ghost);ghost.hidden=true;
+      p.dragging=row;grip.setPointerCapture(e.pointerId);
+      const getPrice=ev=>p.scale.price(Math.max(0,Math.min(p.scale.floor,ev.clientY-p.plot.getBoundingClientRect().top)));
+      grip.onpointermove=ev=>{if(!moved&&Math.abs(ev.clientY-origin)<3)return;moved=true;const value=getPrice(ev);if(Number.isFinite(value)&&value>0){ghost.hidden=false;const left=line.offsetLeft+head.offsetLeft;ghost.style.left=left+"px";ghost.style.width=Math.max(0,p.scale.axis-left-4)+"px";ghost.style.top=p.scale.y(value)+"px";ghostText.textContent=name+" "+value.toFixed(2);}};
+      const finish=(ev,commit)=>{
+       if(p.dragging!==row)return;p.dragging=null;grip.onpointermove=grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=null;ghost.remove();
+       const fresh=draft.find(x=>x.name===current.name&&x.orderId===current.orderId&&x.caption===current.caption),bounds=p.plot.getBoundingClientRect(),y=ev.clientY-bounds.top,x=ev.clientX-bounds.left,value=commit?getPrice(ev):NaN;
+       if(commit&&moved&&x>=0&&x<=p.scale.axis&&y>=0&&y<=p.scale.floor&&fresh?.[flag]&&fresh.exitHandleVersion===current.exitHandleVersion&&row.token===snapshot?.token&&Number.isFinite(value)&&value>0)
+        send({type:"exitDrag",token:row.token,name,price:value,orderId:current.orderId,version:current.exitHandleVersion});
+       drawOrders(p);
+      };
+      grip.onpointerup=ev=>finish(ev,true);grip.onpointercancel=ev=>finish(ev,false);grip.onlostpointercapture=ev=>finish(ev,false);
+     };
+    }
+   }
+   head.append(label,...row.buttons,...row.exitButtons);line.append(stroke,leader,priceLeader,head,price);p.orders.append(line);p.orderRows.set(key,row);
    const startDrag=e=>{
     const current=row.d;if(e.button!==0||!current.movable||p.dragging||row.token!==snapshot?.token)return;
     e.preventDefault();e.stopPropagation();const grip=e.currentTarget,origin=e.clientY,start=p.scale.y(current.price),original=current.price;
@@ -157,6 +181,7 @@ function drawOrders(p){
   row.label.textContent=orderText(d,d.price);row.price.textContent=d.price.toFixed(2);row.label.title=d.caption||d.name;row.price.title=d.movable?"Drag to change order price":String(d.price);
   const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>=0;
   for(const b of row.buttons){b.setAttribute("aria-disabled",String(!allowed));b.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+(d.orderId===0?" (discard local preview)":" #"+d.orderId):"Not currently actionable — check order/connection in IBKR";b.setAttribute("aria-label",b.title);}
+  for(const b of row.exitButtons){const name=b.textContent,enabled=!!d["canDrag"+name];b.setAttribute("aria-disabled",String(!enabled));b.title=enabled?"Drag "+name+" to desired price"+(d.orderId===0?" (preview, then OK)":" (submit on drop)"):"Exit already exists or entry is not uniquely actionable";b.setAttribute("aria-label",b.title);}
   rows.push({row,y,display:Math.max(12,Math.min(p.scale.floor-12,y))});
  }
  for(const [key,row] of p.orderRows)if(!keys.has(key)){row.line.remove();p.orderRows.delete(key);}
@@ -168,7 +193,8 @@ function drawOrders(p){
   const priceStyle=getComputedStyle(rows[0].row.price);ctx.font=priceStyle.fontWeight+" "+priceStyle.fontSize+" "+priceStyle.fontFamily;
   const priceWidth=Math.ceil(Math.max(...rows.map(({row})=>ctx.measureText(row.price.textContent).width)))+8;
   p.orders.style.setProperty("--order-price-width",priceWidth+"px");
-  p.orders.style.setProperty("--order-group-width",(labelWidth+52)+"px");
+  p.orders.style.setProperty("--order-label-width",labelWidth+"px");
+  p.orders.style.setProperty("--order-group-width",(labelWidth+(rows.some(({row})=>row.d.name==="Entry")?88:26))+"px");
  }
  // Keep close price levels independently clickable without changing the actual order price.
  rows.sort((a,b)=>a.y-b.y);const spacing=Math.min(27,Math.max(1,(p.scale.floor-24)/Math.max(1,rows.length-1)));

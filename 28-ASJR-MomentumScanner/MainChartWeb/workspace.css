@@ -9,13 +9,19 @@ footer{display:flex;gap:12px}footer span{min-width:0;overflow:hidden;text-overfl
 .order-stroke{position:absolute;left:var(--order-start);right:calc(var(--order-price-width,0px) + 3px);height:1px;top:0;background:var(--order-color);opacity:.75}
 .order-leader,.order-price-leader{position:absolute;width:1px;background:var(--order-color);pointer-events:none}
 .order-leader{left:var(--order-start)}.order-price-leader{right:calc(var(--order-price-width,0px) + 3px)}
-.order-head{position:absolute;left:var(--order-start);width:min(var(--order-group-width,0px),max(0px,calc(100% - var(--order-start) - var(--order-price-width,0px) - 12px)));height:24px;display:grid;grid-template-columns:minmax(0,1fr) 23px 23px;gap:3px;align-items:center;transform:translateY(-50%);pointer-events:none}
+.order-head{position:absolute;left:var(--order-start);--order-controls:26px;width:min(calc(var(--order-label-width,0px) + var(--order-controls)),max(0px,calc(100% - var(--order-start) - var(--order-price-width,0px) - 12px)));height:24px;display:grid;grid-template-columns:minmax(0,1fr) 23px;gap:3px;align-items:center;transform:translateY(-50%);pointer-events:none}
 .order-head::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--order-color);z-index:-1}
-.order-label,.order-cancel{height:24px;border:0;border-radius:3px;background:var(--order-color);color:white;font:13px "Segoe UI",system-ui,sans-serif;line-height:24px;white-space:nowrap}
+.order-label,.order-cancel,.order-exit{height:24px;border:0;border-radius:3px;background:var(--order-color);color:white;font:13px "Segoe UI",system-ui,sans-serif;line-height:24px;white-space:nowrap}
 .order-label{padding:0 6px;overflow:hidden;text-overflow:ellipsis;grid-column:1}
 .order-price{position:absolute;right:0;width:var(--order-price-width,0px);transform:translateY(-50%);height:24px;line-height:24px;text-align:right;font:700 13px/24px "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:white;text-shadow:0 1px 3px #111315,0 -1px 3px #111315;white-space:nowrap;background:transparent}
 .order-cancel{width:23px;padding:0;font-size:17px;line-height:22px;pointer-events:auto;cursor:pointer}
-.order-cancel.first{grid-column:2}.order-cancel.second{grid-column:3}
+.order-cancel.first{grid-column:2}
+.order-head.with-exits{--order-controls:88px;grid-template-columns:minmax(0,1fr) 23px 28px 28px}
+.order-exit{width:28px;padding:0;font-size:12px;pointer-events:auto;cursor:ns-resize;touch-action:none}
+.order-exit.tp{grid-column:3;background:#28754e}.order-exit.sl{grid-column:4;background:#9a3b48}
+.order-exit[aria-disabled=true]{opacity:.55;cursor:not-allowed}
+.order-exit-ghost{position:absolute;pointer-events:none;border-top:1px dashed #28754e;color:white;z-index:6}
+.order-exit-ghost.sl{border-color:#9a3b48}.order-exit-ghost span{display:inline-block;background:#28754e;padding:2px 6px;transform:translateY(-50%);border-radius:3px}.order-exit-ghost.sl span{background:#9a3b48}
 .order-cancel:hover:not([aria-disabled=true]){filter:brightness(1.22);color:white}
 .order-cancel[aria-disabled=true]{opacity:.55;cursor:not-allowed}
 .order-cancel:focus-visible{outline:2px solid white;outline-offset:1px}

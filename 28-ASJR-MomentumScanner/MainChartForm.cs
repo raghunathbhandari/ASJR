@@ -17,6 +17,7 @@ internal sealed class MainChartForm : Form
     int activityRevision=-1;string? activityAccount;
     readonly HashSet<string> clearedActivity=new(StringComparer.Ordinal);
     bool includeSL,includeTP;
+    int draftHandleVersion,brokerHandleVersion;
     readonly ThemeButton addSL=new(){Text="+ Add SL",Width=109},addTP=new(){Text="+ Add TP",Width=109};
     readonly Label brokerNotice=new(){AutoSize=true,MaximumSize=new Size(239,0)};
     bool editBroker;
@@ -164,6 +165,24 @@ internal sealed class MainChartForm : Form
         else notice.Text="Broker bracket changed; review again.";
         RefreshActivity();
     }
+    void DragExitHandle(string name,double price,int entryId,int version){
+        if(name is not ("TP" or "SL")||!contextCurrent()||selected is not {} c||historical||!double.IsFinite(price)||price<=0)return;
+        price=ChartOrderDraft.Round(price);if(price<=0)return;
+        bool stopExit=name=="SL";
+        if(entryId==0){
+            if(draft==null||editBroker||version!=draftHandleVersion)return;
+            // A drag only stages the chosen leg; OK is the sole entry submission action.
+            draft=draft.Move(name,price);if(stopExit)includeSL=true;else includeTP=true;
+            DisplayDraft();return;
+        }
+        // Broker-side additions retain the existing direct Add Exit workflow. Never
+        // reinterpret a stale entry handle, an ambiguous net position or a local preview.
+        if(draft!=null||version!=brokerHandleVersion||manager.TradingAccount is not {} account)return;
+        var lines=manager.PaperDisplay(c.ConId);
+        var entries=lines.Where(x=>x.Name=="Entry"&&x.OrderId!=0).ToArray();
+        if(entries.Length!=1||entries[0].OrderId!=entryId||!entries[0].CanCancel||entries[0].Side==0||lines.Any(x=>x.Name==name))return;
+        notice.Text=manager.AddIndependentExit(c,account,stopExit,price);RefreshActivity();
+    }
     void AddExit(bool isStop){
         if(!contextCurrent()||selected is not {} c||historical)return;
         if(draft!=null&&!editBroker){
@@ -215,7 +234,7 @@ internal sealed class MainChartForm : Form
     }
     void ResetPercent(){if(draft!=null){draft=ChartOrderDraft.Create(draft.Buy,draft.Market,draft.Quantity,draft.Entry,(double)slPercent.Value,(double)tpPercent.Value);DisplayDraft();}}
     void ClearDraft(){
-        editBroker=false;editFirst=-1;paperLineSignature="!";quantity.Enabled=slPercent.Enabled=tpPercent.Enabled=true;draft=null;includeSL=includeTP=false;entry.ReadOnly=stop.ReadOnly=target.ReadOnly=false;entry.Clear();stop.Clear();target.Clear();risk.Text="Risk —\nReward —\nR:R —";okButton.Enabled=false;
+        draftHandleVersion++;editBroker=false;editFirst=-1;paperLineSignature="!";quantity.Enabled=slPercent.Enabled=tpPercent.Enabled=true;draft=null;includeSL=includeTP=false;entry.ReadOnly=stop.ReadOnly=target.ReadOnly=false;entry.Clear();stop.Clear();target.Clear();risk.Text="Risk —\nReward —\nR:R —";okButton.Enabled=false;
         SendTradeLines(selected==null?[]:manager.PaperDisplay(selected.ConId));
         notice.Text="No pending preview; no broker orders changed.";
     }
@@ -231,7 +250,12 @@ internal sealed class MainChartForm : Form
     }
     void SendTradeLines(ChartTradeLine[] working){
         // A local preview never disables unrelated verified broker actions.
-        var lines=draft==null?working:working.Concat(draft.Lines(true).Where(x=>x.Name=="Entry"||x.Name=="SL"&&includeSL||x.Name=="TP"&&includeTP).Select(x=>x with{CanCancel=true,Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?(ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow)=="LMT"?"LMT":"MKT"):"LMT"})).ToArray();
+        brokerHandleVersion++;
+        bool single=draft==null&&!historical&&manager.TradingAccount!=null&&working.Count(x=>x.Name=="Entry"&&x.OrderId!=0)==1;
+        var brokerLines=working.Select(x=>x.Name=="Entry"?x with{
+            CanDragTP=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="TP"),
+            CanDragSL=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="SL"),ExitHandleVersion=brokerHandleVersion}:x).ToArray();
+        var lines=draft==null?brokerLines:brokerLines.Concat(draft.Lines(true).Where(x=>x.Name=="Entry"||x.Name=="SL"&&includeSL||x.Name=="TP"&&includeTP).Select(x=>x with{CanCancel=true,Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?(ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow)=="LMT"?"LMT":"MKT"):"LMT",CanDragTP=x.Name=="Entry"&&!editBroker&&!historical,CanDragSL=x.Name=="Entry"&&!editBroker&&!historical,ExitHandleVersion=draftHandleVersion})).ToArray();
         for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);
     }
     bool ReadDraftInputs(){
@@ -297,6 +321,7 @@ internal sealed class MainChartForm : Form
                 webChart=new WebChartWorkspace(Path.GetDirectoryName(settingsPath)!){Dock=DockStyle.Fill};
                 webChart.OrderCancelRequested+=CancelChartOrder;
                 webChart.DraftMoved+=MoveChartOrder;
+                webChart.ExitHandleDragged+=DragExitHandle;
                 webChart.Failed+=reason=>{
                     if(closed)return;
                     webUnavailable=true;var old=webChart;webChart=null;
@@ -324,6 +349,7 @@ internal sealed class MainChartForm : Form
         foreach(var chart in charts)chart.Show();
         charts[2].TradeCancelRequested+=CancelChartOrder;
         charts[2].TradeDragged+=MoveChartOrder;
+        charts[2].ExitHandleDragged+=DragExitHandle;
     }
     void RefreshCharts(bool force){
         if(selected==null||!contextCurrent())return;
