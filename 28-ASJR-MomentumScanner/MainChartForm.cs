@@ -122,9 +122,9 @@ internal sealed class MainChartForm : Form
             string? kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
             if(kind==null){notice.Text="US stock close unavailable outside 04:00–20:00 New York time.";return;}
             string method=kind=="MKT"?"market order":"extended-hours limit order at the current bid (long) or ask (short)";
-            string warning=kind=="LMT"?"\nLimit execution is not guaranteed. If not confirmed filled within 30 seconds, the app will request cancellation of the remaining exit.":"";
+            string closeWarning=kind=="LMT"?"\nLimit execution is not guaranteed. If not confirmed filled within 30 seconds, the app will request cancellation of the remaining exit.":"";
             string position=recovered?"entire recovered net position":"filled position";
-            if(MessageBox.Show(this,$"PAPER {c.Symbol}: close {position} using a {method}?\nAttached exits will be cancelled first and remaining quantity verified. If closure fails, verify IBKR immediately; protection may be removed."+warning,"Confirm paper position close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            if(MessageBox.Show(this,$"PAPER {c.Symbol}: close {position} using a {method}?\nAttached exits will be cancelled first and remaining quantity verified. If closure fails, verify IBKR immediately; protection may be removed."+closeWarning,"Confirm paper position close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=recovered?manager.BeginRecoveredClose(c,account,orderId,kind):manager.BeginPaperClose(c,account,orderId,kind);
             return;
         }
