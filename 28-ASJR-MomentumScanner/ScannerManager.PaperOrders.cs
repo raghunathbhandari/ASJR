@@ -74,7 +74,9 @@ internal sealed partial class ScannerManager
             if(tracked.Length>0&&chartPositionsAt<tracked.Max(p=>p.LastUpdate))continue;
             double qty=active.Where(p=>p.Account==pos.Account&&!p.ClosedAtMarket).Sum(p=>(p.Draft.Buy?1:-1)*RemainingPaper(p));
             if(Math.Abs(qty-pos.Quantity)<.000001)continue;
-            lines.Add(new("Entry",pos.Average,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR position avg ({pos.Quantity:0.####}) {pos.Account}",OrderId:RecoveredPositionActionId,CanCancel:PaperCanCloseRecovered(conId,RecoveredPositionActionId),ClosePosition:true,Side:pos.Quantity>0?1:-1,Quantity:Math.Abs(pos.Quantity),EntryReference:pos.Average,OrderType:"POS"));
+            double? fillReference=GrossFillReference(pos.Account,conId,pos.Quantity);
+            double linePrice=fillReference??pos.Average;
+            lines.Add(new("Entry",linePrice,pos.Quantity>0?Color.MediumSeaGreen:Color.IndianRed,false,true,Caption:$"IBKR {(fillReference.HasValue?"execution average":"cost basis")} ({pos.Quantity:0.####}) {pos.Account}",OrderId:RecoveredPositionActionId,CanCancel:PaperCanCloseRecovered(conId,RecoveredPositionActionId),ClosePosition:true,Side:pos.Quantity>0?1:-1,Quantity:Math.Abs(pos.Quantity),EntryReference:fillReference,OrderType:"POS"));
         }
         int client=config.Int("Connection","ClientId");
         foreach(var pair in chartBrokerOrders.Where(k=>k.Value.ConId==conId&&managed.Contains(k.Value.Account)&&!IsTerminal(k.Value.Status))){
@@ -92,7 +94,7 @@ internal sealed partial class ScannerManager
             if((parentId>0||chartRecoveredOrderObjects.TryGetValue(pair.Key,out var exitSource)&&Str(exitSource.Order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal))&&side!=0&&order.Type is ("LMT" or "STP")){
                 var parent=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==parentId&&o.ClientId==order.ClientId&&o.Account==order.Account&&o.ConId==conId&&o.Action!=order.Action&&o.Action is ("BUY" or "SELL"));
                 if(parent is {Type:"LMT",Limit:>0})reference=parent.Limit;
-                else if((parentId==0||parent is null)&&!active.Any(p=>p.Account==order.Account)&&chartBrokerPositions.TryGetValue((order.Account,conId),out var position)&&position.Quantity*side<0&&position.Average>0)reference=position.Average;
+                else if((parentId==0||parent is null)&&!active.Any(p=>p.Account==order.Account)&&chartBrokerPositions.TryGetValue((order.Account,conId),out var position)&&position.Quantity*side<0&&position.Average>0)reference=GrossFillReference(position.Account,conId,position.Quantity);
                 name=order.Type=="STP"?"SL":"TP";displaySide=-side;
             }
             quantity=Math.Max(0,quantity-brokerFilled.GetValueOrDefault(pair.Key));
@@ -138,7 +140,7 @@ internal sealed partial class ScannerManager
     void ConfirmRecoveredEdit(WorkspaceOrder observed){
         if(observed.ClientId!=config.Int("Connection","ClientId")||observed.Account!=PaperAccount||!recoveredEditPrice.TryGetValue(observed.Id,out var expected))return;
         double? actual=observed.Type=="STP"?observed.Stop:observed.Limit;
-        if(CanModifyBrokerState(observed.Status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);try{System.Media.SystemSounds.Beep.Play();}catch{}}
+        if(CanModifyBrokerState(observed.Status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);try{System.Media.SystemSounds.Beep.Play();}catch{}}
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
@@ -209,6 +211,7 @@ internal sealed partial class ScannerManager
         try{orders=ib.BuildPaperBracket(first,account,draft,sl,tp);}
         catch(Exception ex){return "SDK order construction failed: "+ex.GetBaseException().Message;}
         LoadWorkspaceJournal();
+        BeginGrossBasis(c,account);
         // New submissions are displayed/recovered by broker identity, never by a locally assumed three-ID bracket.
         try{
             foreach(var order in orders)RegisterIndependent(c,account,order);

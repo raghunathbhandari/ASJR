@@ -4,7 +4,67 @@ internal sealed partial class ScannerManager
 {
     // Only request/acknowledgement locks are local. Working orders and positions remain broker sourced.
     readonly Dictionary<int,(string Account,int Contract,string Symbol,DateTimeOffset Sent)> independentPending=new();
+    // Broker execution prices are separate from commission-adjusted position AvgCost.
+    sealed record IndependentRequest(string Account,int ConId,string Role,string Type,double? Price);
+    readonly Dictionary<int,IndependentRequest> independentRequests=new();
+    sealed record GrossBasis(double Quantity,double Average);
+    readonly Dictionary<(string,int),GrossBasis> grossBasis=new();
+    readonly HashSet<(string,int)> grossVerified=new();
+    readonly HashSet<string> basisExecutions=new(StringComparer.Ordinal);
     DateTimeOffset independentChangedAt;
+    void RememberIndependentRequest(WorkspaceContract c,string account,object order,string role){
+        string type=Str(order,"OrderType");
+        double? price=type=="STP"?Num(order,"AuxPrice"):type=="LMT"?Num(order,"LmtPrice"):null;
+        independentRequests[Int(order,"OrderId")]=new(account,c.ConId,role,type,price);
+    }
+    // Establish a known-flat starting point only from a verified broker snapshot, not a local log.
+    void BeginGrossBasis(WorkspaceContract c,string account){
+        var key=(account,c.ConId);
+        double actual=chartBrokerPositions.TryGetValue(key,out var pos)?pos.Quantity:0;
+        if(actual==0&&!WorkingFor(c.ConId,account).Any()){grossBasis[key]=new(0,0);grossVerified.Remove(key);}
+        else if(grossBasis.TryGetValue(key,out var existing)&&Math.Abs(existing.Quantity-actual)>.000001)grossBasis.Remove(key);
+    }
+    internal static (double Quantity,double Average) ApplyGrossFill(double quantity,double average,double signedFill,double price){
+        double next=quantity+signedFill;
+        if(Math.Abs(next)<.000001)return (0,0);
+        if(quantity==0||Math.Sign(quantity)!=Math.Sign(next))return (next,price);
+        if(Math.Sign(quantity)==Math.Sign(signedFill))return (next,(Math.Abs(quantity)*average+Math.Abs(signedFill)*price)/Math.Abs(next));
+        return (next,average);
+    }
+    double? GrossFillReference(string account,int conId,double quantity){
+        if(grossBasis.TryGetValue((account,conId),out var basis)&&Math.Abs(basis.Quantity-quantity)<.000001&&basis.Average>0){grossVerified.Add((account,conId));return basis.Average;}
+        return null;
+    }
+    void CheckGrossPosition(string account,int conId,double quantity){
+        // A verified flat position ends the previous round trip. Never reuse a prior fill at the same quantity.
+        if(quantity==0&&grossVerified.Contains((account,conId))&&grossBasis.TryGetValue((account,conId),out var basis)&&basis.Quantity!=0&&
+           !independentPending.Values.Any(x=>x.Account==account&&x.Contract==conId)&&!WorkingFor(conId,account).Any()){grossBasis.Remove((account,conId));grossVerified.Remove((account,conId));}
+    }
+    bool AuditIndependentExecution(WorkspaceExecution row,object execution){
+        int id=Int(execution,"OrderId"),client=Int(execution,"ClientId");
+        bool matched=client==config.Int("Connection","ClientId")&&independentRequests.TryGetValue(id,out var req)&&req.Account==row.Account&&req.ConId==row.ConId;
+        string key=row.Account+"|"+row.ExecId;
+        double executedQty=Num(execution,"Shares")??0,executedPrice=Num(execution,"Price")??0;
+        // Ignore replayed execution IDs; the persisted journal is only a deduplication/audit record, never a price source.
+        bool first=basisExecutions.Add(key)&&!workspaceExecutions.ContainsKey(key);
+        var posKey=(row.Account,row.ConId);
+        if(first&&grossBasis.TryGetValue(posKey,out var basis)){
+            if(!matched||row.Side is not ("BOT" or "SLD")||executedQty<=0||executedPrice<=0)grossBasis.Remove(posKey);
+            else{
+                var next=ApplyGrossFill(basis.Quantity,basis.Average,row.Side=="BOT"?executedQty:-executedQty,executedPrice);
+                grossBasis[posKey]=new(next.Quantity,next.Average);
+            }
+        }
+        if(!matched)return false;
+        if(first){
+            var request=independentRequests[id];
+            AddPaperActivity(new(DateTimeOffset.UtcNow,row.Account,row.Symbol,id,row.Side,"IBKR EXECUTION",request.Price,request.Type,executedPrice,executedQty,Str(execution,"Time"),row.ExecId,Detail:"Matched original in-memory order request."));
+        }
+        return true;
+    }
+    void UpdateIndependentRequestPrice(int id,double price){
+        if(independentRequests.TryGetValue(id,out var request))independentRequests[id]=request with{Price=price};
+    }
     sealed record ExitRestore(WorkspaceContract Contract,string Account,WorkspaceOrder Removed,WorkspaceOrder Keep,int Parent,double Position,
         double Price,DateTimeOffset Started);
     ExitRestore? exitRestore;
@@ -15,12 +75,13 @@ internal sealed partial class ScannerManager
         independentPending.Add(id,(account,c.ConId,c.Symbol,DateTimeOffset.UtcNow));
         independentChangedAt=DateTimeOffset.UtcNow;
         string type=Str(order,"OrderType"),role=Str(order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal)?(type=="STP"?"SL":"TP"):"Entry";
+        RememberIndependentRequest(c,account,order,role);
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,id,role,"SUBMIT REQUEST",Num(order,type=="STP"?"AuxPrice":"LmtPrice"),type,null,Num(order,"TotalQuantity"),Detail:Str(order,"Action")));
     }
     void ObserveIndependent(WorkspaceOrder o){
         if(o.ClientId!=config.Int("Connection","ClientId")||!independentPending.TryGetValue(o.Id,out var p)||p.Account!=o.Account||p.Contract!=o.ConId)return;
         if(o.Status is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled"){
-            independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;
+            independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;paperMessage=$"IBKR {o.Status} #{o.Id}";
         }
     }
     bool ExitSnapshotFresh()=>chartPositionsAt!=default&&chartOrdersAt!=default&&
@@ -45,7 +106,7 @@ internal sealed partial class ScannerManager
             var entry=entries[0];parent=entry.Id;qty=entry.Quantity;buy=entry.Action=="BUY";reference=entry.Limit.Value;
             if(exits.Any(o=>Int(ExitSource(o),"ParentId")!=parent))return "Ambiguous entry/exit association.";
         }else if(pos!=0&&entries.Length==0&&position is not null&&position.Average>0){
-            qty=Math.Abs(pos);buy=pos>0;reference=position.Average;
+            qty=Math.Abs(pos);buy=pos>0;reference=GrossFillReference(account,c.ConId,pos)??position.Average;
         }else return "Select a ticker with one unfilled limit entry or a verified filled position and no other pending entries.";
         if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty))return "Unsupported exit quantity.";
         if(exits.Any(o=>o.Type==(stop?"STP":"LMT")))return "That exit already exists; drag its chart line instead.";
@@ -125,6 +186,7 @@ internal sealed partial class ScannerManager
     void ObserveIndependentStatus(int id,int client,string status){
         if(client!=config.Int("Connection","ClientId"))return;
         if(IsTerminal(status))terminalIndependent[id]=status;
+        if(independentRequests.ContainsKey(id))paperMessage=$"IBKR {status} #{id}";
         if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;}
     }
 }

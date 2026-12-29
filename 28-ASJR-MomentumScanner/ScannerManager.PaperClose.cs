@@ -248,7 +248,7 @@ internal sealed partial class ScannerManager
             var order=ib.BuildPaperPositionClose(id,c.Account,actual<0,(int)Math.Abs(actual),0,c.Kind,reference);
             requestId=id;nextBrokerOrderId=id+1;c.ExitId=id;c.ExitQuantity=(int)Math.Abs(actual);c.Stage=2;c.Snapshot=default;c.Deadline=now.AddSeconds(c.Kind=="LMT"?30:60);
             paperMessage=$"Recovered {c.Kind} exit #{id} submitted{(c.Kind=="LMT"?$" at {reference:0.####}":"")}; awaiting broker position.";
-            AuditRecoveredClose(c,c.Kind+" EXIT SUBMIT",quantity:Math.Abs(actual));ib.PlacePaperOrder(id,c.Contract.Contract,order);
+            RememberIndependentRequest(c.Contract,c.Account,order,"Close");AuditRecoveredClose(c,c.Kind+" EXIT SUBMIT",quantity:Math.Abs(actual));ib.PlacePaperOrder(id,c.Contract.Contract,order);
         }catch(Exception ex){FailRecoveredClose(c,ex.GetBaseException().Message);}
     }
 }

@@ -178,10 +178,10 @@ internal sealed partial class ScannerManager
                 if(cid>0&&BrokerNumber(a[2]) is { } qty){
                     var p=new WorkspacePosition(account,cid,Str(c,"Symbol"),Str(c,"Currency"),qty,BrokerNumber(a[3])??0);
                     workspacePositions[(account,cid)]=p;
-                    if(positionsDone){chartBrokerPositions[(account,cid)]=p;chartPositionsAt=DateTimeOffset.UtcNow;}
+                    if(positionsDone){chartBrokerPositions[(account,cid)]=p;chartPositionsAt=DateTimeOffset.UtcNow;CheckGrossPosition(account,cid,qty);}
                 }
                 WorkspaceReportRevision++;return true;
-            case "positionEnd":chartBrokerPositions.Clear();foreach(var p in workspacePositions)chartBrokerPositions[p.Key]=p.Value;chartPositionsAt=DateTimeOffset.UtcNow;positionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
+            case "positionEnd":foreach(var keyForBasis in grossBasis.Keys.ToArray())CheckGrossPosition(keyForBasis.Item1,keyForBasis.Item2,workspacePositions.TryGetValue(keyForBasis,out var basisPosition)?basisPosition.Quantity:0);chartBrokerPositions.Clear();foreach(var p in workspacePositions)chartBrokerPositions[p.Key]=p.Value;chartPositionsAt=DateTimeOffset.UtcNow;positionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;return true;
             case "openOrder":
                 if(a.Length<4)return true;
                 var contract=a[1];var order=a[2];int id=Convert.ToInt32(a[0]),client=Int(order,"ClientId");
@@ -219,7 +219,7 @@ internal sealed partial class ScannerManager
                 var row=new WorkspaceExecution(acct,exec,Int(ec,"ConId"),Str(ec,"Symbol"),Str(x,"Side"),Num(x,"Shares")??0,Num(x,"Price")??0,Str(ec,"Currency"),Str(x,"Time"),DateTimeOffset.UtcNow);
                 if(workspaceExecutions.TryGetValue(key,out var existing))row=row with{Received=existing.Received,Commission=existing.Commission,Realized=existing.Realized,CommissionCurrency=existing.CommissionCurrency};
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};
-                AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
+                if(!AuditIndependentExecution(row,x))AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
             case "execDetailsEnd":
                 if(workspaceExecRequest>0&&a.Length>0&&Convert.ToInt32(a[0])==workspaceExecRequest){executionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;}return true;
             case "commissionReport":

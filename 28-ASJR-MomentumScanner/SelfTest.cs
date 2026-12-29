@@ -8,6 +8,13 @@ internal static class SelfTest
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
         Check(ScannerManager.NormalizeWorkspaceSymbol(" ant ")=="ANT"&&ScannerManager.NormalizeWorkspaceSymbol("COHR")=="COHR","MainChart manual ticker normalization");
         Check(ScannerManager.NormalizeWorkspaceSymbol("BRK B")=="BRK B"&&ScannerManager.NormalizeWorkspaceSymbol("")==null&&ScannerManager.NormalizeWorkspaceSymbol("ANT<script>")==null,"MainChart typed ticker validation");
+        var shortFill=ScannerManager.ApplyGrossFill(0,0,-1,141.18);
+        Check(shortFill.Quantity==-1&&Math.Abs(shortFill.Average-141.18)<.000001,"short position uses actual execution price, not commission cost");
+        var addedFill=ScannerManager.ApplyGrossFill(-1,141.18,-1,141.20);
+        Check(addedFill.Quantity==-2&&Math.Abs(addedFill.Average-141.19)<.000001,"weighted multiple same-side fills");
+        var reducedFill=ScannerManager.ApplyGrossFill(-2,141.19,1,141.10);
+        Check(reducedFill.Quantity==-1&&Math.Abs(reducedFill.Average-141.19)<.000001,"partial exit does not shift gross entry reference");
+        Check(ScannerManager.ApplyGrossFill(-1,141.18,1,141.10)==(0d,0d),"flat position clears gross entry reference");
         var longDraft=ChartOrderDraft.Create(true,false,10,150,1,2);
         Check(longDraft.Valid&&longDraft.Stop==148.5&&longDraft.Target==153&&longDraft.Risk==15&&longDraft.Reward==30,"MainChart long bracket preview");
         var shortDraft=ChartOrderDraft.Create(false,false,10,150,1,2);

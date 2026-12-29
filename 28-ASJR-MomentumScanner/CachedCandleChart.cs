@@ -224,6 +224,7 @@ internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool 
         if(Name=="Entry"&&Side!=0&&Quantity>0){
             string label=$"{(Side>0?"BUY":"SELL")} | {Quantity:0.####} | ";
             if(!ClosePosition)return label+(OrderType??"LMT");
+            if(EntryReference is not >0)return label+"COST | P&L —";
             if(mark is not >0||!(Price>0))return label+"POS | P&L —";
             double delta=Side*(mark.Value-Price),amount=delta*Quantity,pct=delta/Price*100;
             return label+$"{(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";

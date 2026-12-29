@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.32 — requested limit versus actual execution
+
+- New independent orders retain the confirmed in-memory request price by account, contract, client and broker order ID. Matching execution logs show both the requested price and actual fill. Recovered close orders also retain their requested limit.
+- A known-flat broker position followed by matched execution callbacks uses the quantity-weighted gross fill price for chart position levels and gross running P&L. Broker position quantity is still authoritative; partial exits do not shift entry price. Commission-adjusted IBKR cost basis is not a fill price.
+- If exact execution basis cannot be reconciled (including positions recovered after restart), the broker cost basis is explicitly marked COST, without misleading gross P&L. No local saved order database is used to infer execution price.
+- Order acknowledgement status now updates the right panel.
+
 ## Release 2.0.31 — compact direct trade buttons
 
 - BUY/SELL columns each have MKT and LIMIT preview buttons. Add TP and Add SL stay separate and do not submit an entry. Initial entry confirmation and all paper-only checks are unchanged.

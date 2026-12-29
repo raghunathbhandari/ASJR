@@ -81,6 +81,7 @@ function orderText(d,price){
  if(d.name==="Entry"&&d.side&&d.quantity>0){
   const prefix=side+" | "+Number(d.quantity.toFixed(4))+" | ";
   if(d.closePosition){
+   if(!(d.entryReference>0))return prefix+"COST | P&L —";
    const mark=quote?.price;
    if(!Number.isFinite(mark)||mark<=0||!(d.price>0))return prefix+"POS | P&L —";
    const diff=d.side*(mark-d.price),amount=diff*d.quantity,pct=diff/d.price*100;
