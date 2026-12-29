@@ -56,7 +56,7 @@ internal sealed partial class ScannerManager
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
     public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
     public void RefreshChartBrokerOrders(bool force=false){
-        if(!ApiConnected||HistoricalMode||PaperCloseBusy)return;
+        if(!ApiConnected||HistoricalMode||PaperCloseBusy&&!(PairXRecoveryAvailable&&exitPairRebuild==null&&exitPairSubmission==null))return;
         if(!BrokerRefreshDue(DateTimeOffset.UtcNow-workspaceReportStart,brokerSnapshotDirty,force))return;
         RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested);
     }
@@ -230,7 +230,7 @@ internal sealed partial class ScannerManager
                         if(metaOrder!=null&&metaOrder.Account==PaperAccount)AuditBrokerOrder(metaOrder,"IBKR STATUS DETAILS",statusDetails);
                     }
                     brokerFilled[statusKey]=Math.Max(oldFilled,filled);
-                    ObserveExitPairCancellation(oid,clientId,Convert.ToInt32(a[5]),status,BrokerNumber(a[2]));ObserveExitPairStatus(oid,clientId,Convert.ToInt32(a[5]),status);
+                    ObserveExitPairCancellation(oid,clientId,Convert.ToInt32(a[5]),status,BrokerNumber(a[2]));ObserveExitPairStatus(oid,clientId,Convert.ToInt32(a[5]),status);ObserveClosePairTerminal(oid,clientId,Convert.ToInt32(a[5]),status,BrokerNumber(a[2]));
                     if(clientId==config.Int("Connection","ClientId")&&(filled>oldFilled||IsTerminal(status)&&seenTerminalRefresh.Add((statusKey.Item1,statusKey.Item2,statusKey.Item3,status))))brokerSnapshotDirty=true;
                     if(chartBrokerOrders.TryGetValue(statusKey,out var prior)&&prior.Account==PaperAccount&&!IsLocallyTrackedOrder(prior)&&(prior.Status!=status||filled>oldFilled))
                         AuditBrokerOrder(prior,"IBKR "+status,executed:BrokerNumber(a[4]) is >0?BrokerNumber(a[4]):null,quantity:filled);

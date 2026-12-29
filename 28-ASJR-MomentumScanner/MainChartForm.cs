@@ -132,7 +132,7 @@ internal sealed class MainChartForm : Form
         bool recovered=leg==0&&manager.PaperCanCloseRecovered(c.ConId,orderId);
         if(recovered||leg==0&&manager.PaperCanClosePosition(c.ConId,orderId)){
             string? kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
-            if(kind==null){notice.Text="US stock close unavailable outside 04:00–20:00 New York time.";return;}
+            if(kind==null){notice.Text="Close is RTH-only (09:30 to regular close, New York time).";return;}
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=recovered?manager.BeginRecoveredClose(c,account,orderId,kind):manager.BeginPaperClose(c,account,orderId,kind);
             return;
         }
@@ -214,7 +214,7 @@ internal sealed class MainChartForm : Form
         if(!modifying&&manager.ValidatePaper(contract,d,account,includeSL,includeTP) is { } reason){notice.Text=reason;return;}
         if(!modifying&&manager.PaperStartBlock(contract.ConId,d.Buy,account) is { } block){notice.Text=block;return;}
         string? session=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
-        if(!modifying&&session==null){notice.Text="New orders require US pre-market, regular or after-hours.";return;}
+        if(!modifying&&session==null){notice.Text="New orders require US regular trading hours (RTH).";return;}
         if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.TradingAccount!=account||draft!=d||editBroker!=modifying||editFirst!=first){notice.Text="Order context or price changed — review and submit again.";return;}
         string message=modifying?manager.ModifyPaper(contract,d,account,first):manager.SubmitPaper(contract,d,account,session!,includeSL,includeTP);
         ClearDraft();notice.Text=message;brokerNotice.Text=manager.PaperOrderMessage;
@@ -255,7 +255,7 @@ internal sealed class MainChartForm : Form
         var brokerLines=working.Select(x=>x.Name=="Entry"?x with{
             CanDragTP=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="TP"),
             CanDragSL=single&&x.CanCancel&&x.Side!=0&&!working.Any(y=>y.Name=="SL"),ExitHandleVersion=brokerHandleVersion}:x).ToArray();
-        var lines=draft==null?brokerLines:brokerLines.Concat(draft.Lines(true).Where(x=>x.Name=="Entry"||x.Name=="SL"&&includeSL||x.Name=="TP"&&includeTP).Select(x=>x with{CanCancel=true,Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?(ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow)=="LMT"?"LMT":"MKT"):"LMT",CanDragTP=x.Name=="Entry"&&!editBroker&&!historical,CanDragSL=x.Name=="Entry"&&!editBroker&&!historical,ExitHandleVersion=draftHandleVersion})).ToArray();
+        var lines=draft==null?brokerLines:brokerLines.Concat(draft.Lines(true).Where(x=>x.Name=="Entry"||x.Name=="SL"&&includeSL||x.Name=="TP"&&includeTP).Select(x=>x with{CanCancel=true,Side=draft.Buy?1:-1,Quantity=draft.Quantity,EntryReference=draft.Entry,OrderType=draft.Market?"MKT":"LMT",CanDragTP=x.Name=="Entry"&&!editBroker&&!historical,CanDragSL=x.Name=="Entry"&&!editBroker&&!historical,ExitHandleVersion=draftHandleVersion})).ToArray();
         for(int i=0;i<charts.Length;i++)charts[i].SetTradeLines(i==2?lines:[]);webChart?.SetDraft(lines);
     }
     bool ReadDraftInputs(){

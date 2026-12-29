@@ -67,11 +67,11 @@ internal sealed partial class ScannerManager
     }
     public string BookClose(WorkspacePosition position){
         if(TradingAccount!=position.Account||!ApiConnected||!ib.Ready||HistoricalMode)return "One verified connected IBKR account is required.";
-        if(PaperCloseBusy)return "Another broker order action is being reconciled; wait for its result.";
+        if(PaperCloseBusy&&!PairXRecoveryAvailable)return "Another broker order action is being reconciled; wait for its result.";
         if(!chartBrokerPositions.TryGetValue((position.Account,position.ConId),out var current)||current.Quantity!=position.Quantity||current.Quantity==0)return "Position changed; refresh the position row.";
         var now=DateTimeOffset.UtcNow;
         if(now-chartPositionsAt>TimeSpan.FromSeconds(30)||now-chartOrdersAt>TimeSpan.FromSeconds(30))return "Wait for fresh IBKR position and order snapshots.";
-        if(PaperCloseKind(now) is not {} kind)return "US stock close unavailable outside the supported trading session.";
+        if(PaperCloseKind(now) is not {} kind)return "Close is RTH-only (09:30 to regular close, New York time).";
         if(!CloseQuoteReady(position.ConId,kind,now))return "Fresh real-time bid/ask unavailable for this ticker; wait for its quote.";
         if(BookCloseContract(current) is not {} raw)return "Only resolved USD stock/ETF positions are supported for direct close.";
         var c=new WorkspaceContract(current.ConId,current.Symbol,raw);

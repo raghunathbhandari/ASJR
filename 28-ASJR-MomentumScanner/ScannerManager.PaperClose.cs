@@ -15,15 +15,16 @@ internal sealed partial class ScannerManager
     }
     PaperClose? paperClose;
     readonly Dictionary<int,PaperClose> closeOrders=new();
-    bool PaperCloseBusy=>IndependentChanging||paperClose is {Done:false,Failed:false}||recoveredClose!=null;
+    bool ActualCloseBusy=>paperClose is {Done:false,Failed:false}||recoveredClose!=null;
+    bool PaperCloseBusy=>IndependentChanging||ActualCloseBusy;
     static double RemainingPaper(PaperBracket p)=>p.Filled[0]-p.Filled[1]-p.Filled[2]-p.MarketExitFilled;
-    public bool PaperCanClosePosition(int conId,int id)=>!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&IsTerminal(p.States[0])&&RemainingPaper(p)>0;
+    public bool PaperCanClosePosition(int conId,int id)=>(!PaperCloseBusy||PairXRecoveryAvailable&&PaperAccount is {} pairAccount&&!uncertainPairIds.ContainsKey((pairAccount,conId))&&!(exitPairRebuild is {} r&&r.Account==pairAccount&&r.Contract.ConId==conId))&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&IsTerminal(p.States[0])&&RemainingPaper(p)>0;
     // Use New York exchange time, not UK clock time. Overnight routing is deliberately not enabled.
     internal static string? PaperCloseKind(DateTimeOffset now){
         var et=MarketMath.ET(now);
         if(et.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)return null;
         if(et.TimeOfDay>=TimeSpan.FromHours(9.5)&&et.TimeOfDay<TimeSpan.FromHours(MarketMath.RegularCloseHour(et.Date)))return "MKT";
-        return et.TimeOfDay>=TimeSpan.FromHours(4)&&et.TimeOfDay<TimeSpan.FromHours(20)?"LMT":null;
+        return null;
     }
     internal static double? CloseLimitPrice(WorkspaceQuote q,bool buy,DateTimeOffset now){
         if(!q.Fresh(now))return null;
@@ -185,14 +186,24 @@ internal sealed partial class ScannerManager
         public double Reference,LastFilled;
         public string LastState="";
         public HashSet<int> Cancelled=new();
+        public Dictionary<int,int> PairResolution=new();
+        public HashSet<int> PairTerminal=new();
     }
     RecoveredClose? recoveredClose;
     readonly HashSet<(string,int)> uncertainRecoveredCloses=new();
-    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&!PaperCloseBusy&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
+    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&(!PaperCloseBusy||PairXRecoveryAvailable)&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
+    readonly Dictionary<int,(int Perm,string Status,double Filled)> pairTerminalEvidence=new();
     public string BeginRecoveredClose(WorkspaceContract c,string account,int id,string kind){
         if(PaperAccount!=account||!PaperCanCloseRecovered(c.ConId,id))return "No verified recovered position to close.";
         if(!CloseQuoteReady(c.ConId,kind,DateTimeOffset.UtcNow))return "Close session changed or matching fresh real-time bid/ask unavailable.";
-        recoveredClose=new(c,account,chartBrokerPositions[(account,c.ConId)].Quantity,kind);
+        var close=new RecoveredClose(c,account,chartBrokerPositions[(account,c.ConId)].Quantity,kind);
+        foreach(int pairId in StopPairForPositionClose(account,c.ConId)){
+            var order=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==pairId&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==account&&o.ConId==c.ConId);
+            close.PairResolution[pairId]=order?.PermId??0;
+            if(pairTerminalEvidence.TryGetValue(pairId,out var terminal)&&PairCloseTerminalMatches(close.PairResolution[pairId],terminal.Perm,terminal.Status,terminal.Filled))close.PairTerminal.Add(pairId);
+        }
+        recoveredClose=close;
+        if(close.PairResolution.Count>0)AuditRecoveredClose(close,"CLOSE ABORT OCA REBUILD",detail:"Resolve exact pair IDs "+string.Join(",",close.PairResolution.Keys)+" before market exit.");
         AuditRecoveredClose(recoveredClose,"CLOSE REQUEST",quantity:Math.Abs(recoveredClose.Quantity));return paperMessage=$"Recovered {kind} close: verifying broker position and exits.";
     }
     void AuditRecoveredClose(RecoveredClose c,string evt,string? detail=null,double? quantity=null,double? executed=null){
@@ -202,6 +213,30 @@ internal sealed partial class ScannerManager
         uncertainRecoveredCloses.Add((c.Account,c.Contract.ConId));recoveredClose=null;
         paperMessage="Recovered close stopped: "+reason+" Check IBKR immediately; do not resend.";
         log.Write("WARN",paperMessage);AuditRecoveredClose(c,"CLOSE UNCERTAIN",reason);
+    }
+    internal static bool PairCloseTerminalMatches(int expectedPerm,int actualPerm,string status,double? filled)=>
+        (expectedPerm==0||expectedPerm==actualPerm)&&status is ("Cancelled" or "ApiCancelled" or "Filled")&&filled.HasValue&&double.IsFinite(filled.Value)&&filled.Value>=0&&(status!="Filled"||filled.Value>0);
+    void ObserveClosePairTerminal(int id,int client,int perm,string status,double? filled){
+        if(client!=config.Int("Connection","ClientId"))return;
+        if(PairCloseTerminalMatches(0,perm,status,filled))pairTerminalEvidence[id]=(perm,status,filled!.Value);
+        if(recoveredClose is not {} c||!c.PairResolution.TryGetValue(id,out int expectedPerm)||
+           !PairCloseTerminalMatches(expectedPerm,perm,status,filled))return;
+        if(c.PairTerminal.Add(id))AuditRecoveredClose(c,"CLOSE PAIR TERMINAL",detail:$"#{id} {status}, filled {filled}; exact terminal acknowledgement.");
+    }
+    bool ResolvePairBeforeClose(RecoveredClose c){
+        if(c.PairResolution.Count==0)return true;
+        foreach(var item in c.PairResolution){
+            int id=item.Key;
+            if(c.PairTerminal.Contains(id)||!recoveredCancelRequested.Add(id))continue;
+            AuditRecoveredClose(c,"CLOSE CANCEL PAIR REQUEST",detail:$"Exact local order #{id}; awaiting terminal acknowledgement.");
+            try{ib.CancelPaperOrder(id);}catch(Exception ex){AuditRecoveredClose(c,"CLOSE PAIR CANCEL UNCERTAIN",detail:$"#{id}: {ex.GetBaseException().Message}");}
+        }
+        if(c.PairTerminal.Count!=c.PairResolution.Count)return false;
+        foreach(int id in c.PairResolution.Keys)independentPending.Remove(id);
+        ClearPairIds(c.Account,c.Contract.ConId,c.PairResolution.Keys);
+        c.PairResolution.Clear();c.PairTerminal.Clear();c.Snapshot=default;
+        AuditRecoveredClose(c,"CLOSE PAIR RESOLVED",detail:"All requested pair IDs terminal; refreshing broker position before normal close.");
+        return true;
     }
     void PumpRecoveredClose(DateTimeOffset now){
         if(recoveredClose is not { } c)return;
@@ -215,6 +250,7 @@ internal sealed partial class ScannerManager
                 }
                 FailRecoveredClose(c,"Acknowledgement or verification timeout.");return;
             }
+            if(!ResolvePairBeforeClose(c))return;
             if(c.Snapshot==default){
                 if(now<c.NextSnapshot||workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
                 RequestWorkspaceReports(false,true,false);c.Snapshot=workspaceReportStart;c.NextSnapshot=now.AddSeconds(1);return;

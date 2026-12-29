@@ -153,9 +153,10 @@ internal sealed partial class ScannerManager
     }
     public bool PaperCanCancelRecovered(int conId,int id)
     {
-        if(id<=0||exitRestore!=null||PaperCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
+        if(id<=0||exitRestore!=null||ActualCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
         int client=config.Int("Connection","ClientId");
-        return chartBrokerOrders.Values.Count(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&CanCancelBrokerState(o.Status))==1;
+        var matched=chartBrokerOrders.Values.Where(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&CanCancelBrokerState(o.Status)).ToArray();
+        return matched.Length==1&&(!PaperCloseBusy||PairXRecoveryAvailable&&IsNamedExit(matched[0]));
     }
     readonly Dictionary<int,DateTimeOffset> recoveredEditRequested=new();
     readonly Dictionary<int,double> recoveredEditPrice=new();
@@ -166,7 +167,7 @@ internal sealed partial class ScannerManager
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
-        if(!PaperCanCancelRecovered(conId,id)||closeOrders.ContainsKey(id))return false;
+        if(PaperCloseBusy||!PaperCanCancelRecovered(conId,id)||closeOrders.ContainsKey(id))return false;
         if(recoveredEditRequested.ContainsKey(id))return false;
         int client=config.Int("Connection","ClientId");
         return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&CanModifyBrokerState(k.Value.Status)&&brokerFilled.GetValueOrDefault(k.Key)<k.Value.Quantity&&(k.Value.Type!="STP"||brokerFilled.GetValueOrDefault(k.Key)==0)&&chartRecoveredOrderObjects.ContainsKey(k.Key));
@@ -189,6 +190,7 @@ internal sealed partial class ScannerManager
         if(PaperAccount!=account||!PaperCanCancelRecovered(c.ConId,id))return "Recovered order is no longer verified; check IBKR.";
         var o=chartBrokerOrders.Values.Single(x=>x.Id==id&&x.ClientId==config.Int("Connection","ClientId")&&x.Account==account&&x.ConId==c.ConId);
         if(IsNamedExit(o)&&HasExitSibling(c,account,o)){PrepareExitRestore(c,account,o);if(exitRestore==null)return "Cannot verify the linked sibling safely yet; refresh IBKR orders before cancellation.";}
+        if(PairXRecoveryAvailable){StopPairVerificationForExitCancel(account,c.ConId);AuditBrokerOrder(o,"OCA EXIT CANCEL RECOVERY",detail:"Cancel selected verified exit only; outstanding pair IDs retained until broker reconciliation.");}
         recoveredCancelRequested.Add(id);
         try{AuditBrokerOrder(o,"CANCEL REQUEST");ib.CancelPaperOrder(id);return $"Cancellation requested for recovered order #{id}; verify broker status and attached exits.";}
         catch(Exception e){return "Cancellation uncertain — check Gateway/TWS: "+e.GetBaseException().Message;}
@@ -218,20 +220,19 @@ internal sealed partial class ScannerManager
     {
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account||nextBrokerOrderId<0)return "One verified IBKR account, current date and ready API required.";
         if(c.ConId<=0||Str(c.Contract,"SecType")!="STK"||Str(c.Contract,"Currency")!="USD"||Str(c.Contract,"Exchange")!="SMART"||WorkspaceQuoteConId!=c.ConId)return "Resolved USD stock/ETF and matching quote required.";
-        if(PaperCloseKind(DateTimeOffset.UtcNow)==null)return "New orders require the US stock pre-market, regular or after-hours session.";
+        if(PaperCloseKind(DateTimeOffset.UtcNow)==null)return "New orders require the US stock regular trading session (RTH).";
         if(!OptionalDraftValid(draft,sl,tp)||!ChartQuote.Fresh(DateTimeOffset.UtcNow))return "Valid order and fresh real-time bid/ask required.";
-        var q=ChartQuote;double mark=draft.Buy?q.Ask!.Value:q.Bid!.Value;
-        if(draft.Market&&PaperCloseKind(DateTimeOffset.UtcNow)=="LMT"&&(draft.Buy?draft.Entry<mark:draft.Entry>mark))return "Extended-hours marketable limit is no longer marketable. Review the updated preview and confirm again.";
+        var q=ChartQuote;
         if(draft.Market&&((sl&&(draft.Buy?draft.Stop>=q.Bid!.Value:draft.Stop<=q.Ask!.Value))||(tp&&(draft.Buy?draft.Target<=q.Ask!.Value:draft.Target>=q.Bid!.Value))))return "SL/TP must remain on the correct side of the live spread for a market entry.";
         return null;
     }
-    internal static ChartOrderDraft EffectiveEntryDraft(ChartOrderDraft draft,string session)=>session=="LMT"&&draft.Market?draft with{Market=false}:draft;
+    internal static ChartOrderDraft EffectiveEntryDraft(ChartOrderDraft draft,string session)=>draft;
     internal static bool OptionalDraftValid(ChartOrderDraft d,bool sl,bool tp)=>d.Quantity>0&&double.IsFinite(d.Entry)&&d.Entry>0&&
         (!sl||double.IsFinite(d.Stop)&&d.Stop>0&&(d.Buy?d.Stop<d.Entry:d.Stop>d.Entry))&&
         (!tp||double.IsFinite(d.Target)&&d.Target>0&&(d.Buy?d.Target>d.Entry:d.Target<d.Entry));
     public string SubmitPaper(WorkspaceContract c,ChartOrderDraft draft,string account,string session,bool sl=true,bool tp=true)
     {
-        if(PaperCloseKind(DateTimeOffset.UtcNow)!=session)return "Session changed during confirmation — review and confirm again.";
+        if(session!="MKT"||PaperCloseKind(DateTimeOffset.UtcNow)!="MKT")return "New orders require the US stock regular trading session (RTH).";
         if(PaperStartBlock(c.ConId,draft.Buy,account) is { } block)return block;
         if(ValidatePaper(c,draft,account,sl,tp) is { } error)return error;
         draft=EffectiveEntryDraft(draft,session);
