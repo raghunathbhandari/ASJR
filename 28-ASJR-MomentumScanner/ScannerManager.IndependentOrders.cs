@@ -234,7 +234,7 @@ internal sealed partial class ScannerManager
         return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group,sibling);
     }
     internal static bool StopSubmissionAllowed(bool buy,double stop,WorkspaceQuote quote,bool matching,bool explicitPrice,DateTimeOffset now)=>
-        matching&&double.IsFinite(stop)&&stop>0&&(quote.Fresh(now)?(buy?stop<quote.Bid!.Value:stop>quote.Ask!.Value):explicitPrice&&PaperCloseKind(now)==null);
+        matching&&double.IsFinite(stop)&&stop>0&&(quote.Fresh(now)?(buy?stop<quote.Bid!.Value:stop>quote.Ask!.Value):explicitPrice&&!IsRegularOrderSession(now));
     string SendIndependentExit(WorkspaceContract c,string account,bool buy,int qty,int parent,bool stop,double price,string group,WorkspaceOrder? sibling=null){
         string Reject(string reason)=>LogExitRejection(c,account,stop,price,reason);
         if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)return Reject("Broker order ID unavailable.");
