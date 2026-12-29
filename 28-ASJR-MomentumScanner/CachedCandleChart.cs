@@ -226,7 +226,9 @@ internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool 
             double delta=Side*(price-EntryReference.Value),amount=delta*Quantity,pct=delta/EntryReference.Value*100;
             return $"{Name} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
         }
-        return Caption??Name;
+        if(Name is ("TP" or "SL"))return Name+" | —";
+        if(Name=="Entry"&&Side!=0)return $"{(Side>0?"BUY":"SELL")} | {(ClosePosition?"POS":OrderType??"ORDER")}";
+        return Name;
     }
 }
 
@@ -483,11 +485,13 @@ internal sealed class CandlePlot : Control
             g.DrawString(mark.ToString("0.00"),Font,Brushes.White,priceRect.Right+3,my-Font.Height/2f);
         }
         using var orderFont=new Font(Font.FontFamily,Font.Size+1);
-        float rowH=Math.Max(26,orderFont.Height+8),buttonW=28,priceW=68,gap=4,space=12;
-        float edge=Math.Min(Width-4,priceRect.Right+priceW),groupW=Math.Min(410,edge-priceRect.Left);
-        float labelW=Math.Max(0,groupW-2*buttonW-priceW-space-4*gap);
+        float rowH=Math.Max(24,orderFont.Height+4),buttonW=23,gap=3,space=8;
         var visibleOrders=tradeLines.Select(o=>(Order:o,Price:draggedTrade==o.Name&&draggedOrderId==o.OrderId?draggedPrice:o.Price))
             .Where(x=>double.IsFinite(x.Price)&&x.Price>=lo&&x.Price<=hi).OrderByDescending(x=>x.Price).ToArray();
+        float priceW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Price.ToString("0.00"),orderFont).Width)+8;
+        float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price),orderFont).Width)+10;
+        float edge=Math.Min(Width-4,priceRect.Right+priceW),groupW=Math.Min(desiredLabelW+2*buttonW+priceW+space+4*gap,Math.Max(0,edge-priceRect.Left));
+        float labelW=Math.Max(0,groupW-2*buttonW-priceW-space-4*gap);
         var centers=visibleOrders.Select(x=>Math.Clamp(Y(x.Price),priceRect.Top+rowH/2,Math.Max(priceRect.Top+rowH/2,priceRect.Bottom-rowH/2))).ToArray();
         float spacing=Math.Min(rowH+3,Math.Max(1,(priceRect.Height-rowH)/Math.Max(1,centers.Length-1)));
         for(int i=1;i<centers.Length;i++)centers[i]=Math.Max(centers[i],centers[i-1]+spacing);
@@ -498,7 +502,7 @@ internal sealed class CandlePlot : Control
             var (order,price)=visibleOrders[i];float y=Y(price),cy=centers[i],x=edge-groupW;
             Color color=order.Name=="TP"||order.Side>0&&order.Name=="Entry"?Color.FromArgb(40,117,78):order.Name=="SL"||order.Side<0?Color.FromArgb(154,59,72):order.Color;
             using var pen=new Pen(color,2);using var fill=new SolidBrush(color);
-            g.DrawLine(pen,priceRect.Left,y,priceRect.Right,y);g.DrawLine(pen,x,cy,edge,cy);
+            g.DrawLine(pen,Math.Max(priceRect.Left,x-8),y,x,y);g.DrawLine(pen,x,cy,edge,cy);
             if(Math.Abs(cy-y)>1)g.DrawLine(pen,x,y,x,cy);
             var label=new RectangleF(x,cy-rowH/2,labelW,rowH);var first=new RectangleF(label.Right+gap,label.Y,buttonW,rowH);
             var second=new RectangleF(first.Right+space+2*gap,label.Y,buttonW,rowH);var priceBox=new RectangleF(second.Right+gap,label.Y,priceW,rowH);
