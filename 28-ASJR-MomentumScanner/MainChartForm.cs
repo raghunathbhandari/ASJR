@@ -379,7 +379,7 @@ internal sealed class MainChartForm : Form
         brokerNotice.Text=manager.PaperOrderMessage;RefreshActivity();
         if(selected!=null&&(webChart!=null||charts.Length==3)){
             var lines=manager.PaperDisplay(selected.ConId);
-            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType));
+            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType+":"+x.OcaLinked));
             if(signature!=paperLineSignature){paperLineSignature=signature;SendTradeLines(lines);}
         }
         if(draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){

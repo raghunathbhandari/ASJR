@@ -100,7 +100,29 @@ internal sealed partial class ScannerManager
             quantity=Math.Max(0,quantity-brokerFilled.GetValueOrDefault(pair.Key));
             lines.AddRange(BrokerOrderLines(order).Select(x=>x with{Name=name,OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id),Side=displaySide,Quantity=quantity,EntryReference=reference,OrderType=order.Type}));
         }
-        return lines.ToArray();
+        // Link only broker-confirmed paired working ASJR exits, never coincident prices or draft legs.
+        var linked=LinkedExitIds(conId,PaperAccount);
+        return lines.Select(x=>x.Name is ("TP" or "SL")&&linked.Contains(x.OrderId)?x with{OcaLinked=true}:x).ToArray();
+    }
+    internal static bool VerifiedExitLink(WorkspaceOrder a,WorkspaceOrder b,string groupA,string groupB,int typeA,int typeB,bool transmitA,bool transmitB,int parentA,int parentB)=>
+        a.Id>0&&b.Id>0&&a.Id!=b.Id&&a.PermId>0&&b.PermId>0&&a.PermId!=b.PermId&&a.ClientId==b.ClientId&&a.Account==b.Account&&a.ConId==b.ConId&&
+        a.Action==b.Action&&a.Action is ("BUY" or "SELL")&&((a.Type=="LMT"&&b.Type=="STP")||(a.Type=="STP"&&b.Type=="LMT"))&&
+        CanModifyBrokerState(a.Status)&&CanModifyBrokerState(b.Status)&&transmitA&&transmitB&&parentA==parentB&&
+        ExitGroupVerified(groupA,groupB,typeA)&&typeB==2;
+    HashSet<int> LinkedExitIds(int conId,string? account){
+        var linked=new HashSet<int>();
+        if(account==null)return linked;
+        int client=config.Int("Connection","ClientId");
+        var all=chartBrokerOrders.Values.Where(o=>o.ConId==conId&&o.Account==account&&!IsTerminal(o.Status)).ToArray();
+        var candidates=all.Where(o=>o.ClientId==client&&IsNamedExit(o)&&all.Count(x=>x.Id==o.Id)==1).ToArray();
+        foreach(var group in candidates.GroupBy(o=>Str(ExitSource(o),"OcaGroup"))){
+            var pair=group.ToArray();if(pair.Length!=2)continue;
+            var a=pair[0];var b=pair[1];var sa=ExitSource(a);var sb=ExitSource(b);
+            if(VerifiedExitLink(a,b,group.Key,group.Key,Int(sa,"OcaType"),Int(sb,"OcaType"),
+               Str(sa,"Transmit").Equals("True",StringComparison.OrdinalIgnoreCase),Str(sb,"Transmit").Equals("True",StringComparison.OrdinalIgnoreCase),
+               Int(sa,"ParentId"),Int(sb,"ParentId"))){linked.Add(a.Id);linked.Add(b.Id);}
+        }
+        return linked;
     }
     internal static ChartTradeLine[] BrokerOrderLines(WorkspaceOrder o){
         if(IsTerminal(o.Status))return [];

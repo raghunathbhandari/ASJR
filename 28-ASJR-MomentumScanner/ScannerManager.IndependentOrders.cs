@@ -69,17 +69,28 @@ internal sealed partial class ScannerManager
         double Price,DateTimeOffset Started);
     ExitRestore? exitRestore;
     DateTimeOffset restoreSnapshot;
-    sealed record ExitPairPromotion(WorkspaceContract Contract,string Account,WorkspaceOrder Existing,double Position,bool Buy,bool NewStop,double NewPrice,string Group,DateTimeOffset Started);
-    ExitPairPromotion? exitPairPromotion;
-    DateTimeOffset pairSnapshot,pairNextCheck;
-    bool IndependentChanging=>independentPending.Count>0||exitRestore!=null||exitPairPromotion!=null;
-    internal static bool CanPromoteStandaloneExit(int parent,string group,int ocaType)=>parent==0&&string.IsNullOrWhiteSpace(group)&&ocaType is 0 or 2 or 3;
+    sealed record ExitPairRebuild(WorkspaceContract Contract,string Account,WorkspaceOrder Existing,double Position,double Average,bool Buy,double Stop,double Target,string Group,DateTimeOffset Started);
+    ExitPairRebuild? exitPairRebuild;
+    DateTimeOffset pairSnapshot,pairNextCheck,pairCancelledAt;
+    bool pairExecutionChanged;
+    sealed record ExitPairSubmission(WorkspaceContract Contract,string Account,WorkspaceOrder Previous,int StopId,int TargetId,bool Buy,int Quantity,double Stop,double Target,DateTimeOffset Started);
+    ExitPairSubmission? exitPairSubmission;
+    DateTimeOffset pairSubmissionNextSnapshot;
+    readonly Dictionary<int,(WorkspaceOrder Order,string Group,int Type,bool Transmit,int Parent)> pairEchoes=new();
+    bool IndependentChanging=>independentPending.Count>0||exitRestore!=null||exitPairRebuild!=null||exitPairSubmission!=null;
+    internal static bool CanRebuildStandaloneExit(int parent,string group,int ocaType)=>parent==0&&string.IsNullOrWhiteSpace(group)&&ocaType is 0 or 2 or 3;
     internal static string FirstExitGroup(int parent,string group)=>parent==0?"":group;
+    internal static bool ExitGroupVerified(string expected,string observed,int type)=>!string.IsNullOrWhiteSpace(expected)&&expected==observed&&type==2;
     internal static bool PairOrderMatches(WorkspaceOrder existing,WorkspaceOrder observed,double position,double expectedPosition,double filled,bool owned,int parent)=>
         position==expectedPosition&&position!=0&&owned&&filled==0&&parent==0&&existing.PermId>0&&
         observed.Id==existing.Id&&observed.ClientId==existing.ClientId&&observed.PermId==existing.PermId&&observed.Account==existing.Account&&observed.ConId==existing.ConId&&
         observed.Action==existing.Action&&observed.Type==existing.Type&&observed.Quantity==Math.Abs(position)&&observed.Limit==existing.Limit&&observed.Stop==existing.Stop;
-    internal static bool ExitGroupVerified(string expected,string observed,int type)=>!string.IsNullOrWhiteSpace(expected)&&expected==observed&&type==2;
+    internal static bool PairCancelVerified(WorkspaceOrder existing,int id,int client,int perm,string status,double? filled)=>
+        existing.PermId>0&&id==existing.Id&&client==existing.ClientId&&perm==existing.PermId&&status is ("Cancelled" or "ApiCancelled")&&filled==0;
+    internal static bool PairRebuildSnapshotValid(double position,double expectedPosition,double average,double expectedAverage,int workingCount,bool executionChanged,double filled)=>
+        position!=0&&position==expectedPosition&&average>0&&Math.Abs(average-expectedAverage)<.000001&&workingCount==0&&!executionChanged&&filled==0;
+    internal static bool PairPricesValid(bool buy,double stop,double target)=>double.IsFinite(stop)&&double.IsFinite(target)&&stop>0&&target>0&&(buy?stop<target:stop>target);
+    internal static bool PairStopSafe(bool buy,double stop,WorkspaceQuote q,DateTimeOffset now)=>q.Fresh(now)&&(buy?stop<q.Bid!.Value:stop>q.Ask!.Value);
     void RegisterIndependent(WorkspaceContract c,string account,object order){
         int id=Int(order,"OrderId");
         independentPending.Add(id,(account,c.ConId,c.Symbol,DateTimeOffset.UtcNow));
@@ -131,9 +142,9 @@ internal sealed partial class ScannerManager
         // A single exit on an already-filled position is an ordinary standalone order.
         if(exits.Length==1&&!ExitGroupVerified(group,group,Int(ExitSource(exits[0]),"OcaType"))){
             var old=exits[0];var source=ExitSource(old);
-            if(pos==0||!CanPromoteStandaloneExit(Int(source,"ParentId"),group,Int(source,"OcaType"))||recoveredEditRequested.ContainsKey(old.Id)||recoveredCancelRequested.Contains(old.Id))
+            if(pos==0||!CanRebuildStandaloneExit(Int(source,"ParentId"),group,Int(source,"OcaType"))||recoveredEditRequested.ContainsKey(old.Id)||recoveredCancelRequested.Contains(old.Id))
                 return "Existing exit lacks verified overfill-protected grouping; no second exit submitted.";
-            return BeginExitPairPromotion(c,account,old,pos,buy,stop,price);
+            return BeginExitPairRebuild(c,account,old,pos,buy,stop,price);
         }
         return SendIndependentExit(c,account,buy,(int)qty,parent,stop,price,group);
     }
@@ -145,30 +156,44 @@ internal sealed partial class ScannerManager
             return paperMessage=$"{(stop?"SL":"TP")} #{id} submitted; waiting for IBKR.";}
         catch(Exception ex){return paperMessage="Exit submission uncertain — check Gateway/TWS: "+ex.GetBaseException().Message;}
     }
-    string BeginExitPairPromotion(WorkspaceContract c,string account,WorkspaceOrder existing,double pos,bool buy,bool stop,double price){
+    string BeginExitPairRebuild(WorkspaceContract c,string account,WorkspaceOrder existing,double pos,bool buy,bool newStop,double newPrice){
         var key=OrderKey(existing.ClientId,existing.Id,existing.PermId);
-        if(existing.PermId<=0||!chartRecoveredOrderObjects.TryGetValue(key,out var source)||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8)
-            return "Cannot verify the existing order or allocate the pair.";
-        string group="ASJR-P-"+existing.Id+"-"+Guid.NewGuid().ToString("N")[..12];
+        if(existing.PermId<=0||!chartRecoveredOrderObjects.TryGetValue(key,out _)||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8||
+           !PaperCanCancelRecovered(c.ConId,existing.Id)||!chartBrokerPositions.TryGetValue((account,c.ConId),out var position)||
+           !PairOrderMatches(existing,existing,position.Quantity,pos,ObservedFilled(existing),OwnedWorking(existing,account),Int(ExitSource(existing),"ParentId")))
+            return "Cannot verify the existing exit or position for OCA rebuild.";
+        double stop=newStop?newPrice:existing.Stop??0,target=newStop?existing.Limit??0:newPrice;
         var now=DateTimeOffset.UtcNow;
-        exitPairPromotion=new(c,account,existing,pos,buy,stop,price,group,now);
-        independentChangedAt=now;pairSnapshot=default;pairNextCheck=now.AddSeconds(1);
+        if(!PairPricesValid(buy,stop,target)||!PairStopSafe(buy,stop,TradingQuote(c.ConId,now),now))
+            return "Stop/target prices are not valid against a fresh spread; existing exit left unchanged.";
+        string group="ASJR-P-"+existing.Id+"-"+Guid.NewGuid().ToString("N")[..12];
+        exitPairRebuild=new(c,account,existing,pos,position.Average,buy,stop,target,group,now);
+        independentChangedAt=now;pairSnapshot=pairCancelledAt=default;pairNextCheck=now;pairExecutionChanged=false;
+        recoveredCancelRequested.Add(existing.Id);
         try{
-            AuditBrokerOrder(existing,"OCA ASSIGN REQUEST",detail:"Existing order retained; new exit waits for broker confirmation. Group="+group);
-            ib.AssignExitOcaGroup(existing.Id,source.Contract,source.Order,group);
-            return paperMessage="Waiting for verified OCA assignment before sending the second exit.";
-        }catch(Exception e){return paperMessage="OCA assignment uncertain; no second exit sent. Check IBKR: "+e.GetBaseException().Message;}
+            AuditBrokerOrder(existing,"OCA REBUILD CANCEL REQUEST",detail:$"Cancel standalone #{existing.Id}; TP {target:0.00}, SL {stop:0.00}. Await zero-fill cancellation and fresh position.");
+            ib.CancelPaperOrder(existing.Id);
+            return paperMessage="Rebuilding exits: waiting for confirmed cancellation before sending the OCA pair. Protection may be temporarily absent.";
+        }catch(Exception e){return paperMessage="Cancellation uncertain; no replacement pair sent. Check IBKR: "+e.GetBaseException().Message;}
     }
-    void PumpExitPairPromotion(DateTimeOffset now){
-        if(exitPairPromotion is not {} r)return;
-        void Finish(string msg){AuditBrokerOrder(r.Existing,"OCA PAIR RESULT",msg);paperMessage=msg;exitPairPromotion=null;pairSnapshot=default;independentChangedAt=now;}
+    void ObserveExitPairCancellation(int id,int client,int perm,string status,double? filled){
+        if(exitPairRebuild is not {} r||id!=r.Existing.Id||client!=r.Existing.ClientId||perm!=r.Existing.PermId)return;
+        if(filled is >0||status=="Filled")pairExecutionChanged=true;
+        if(pairCancelledAt==default&&PairCancelVerified(r.Existing,id,client,perm,status,filled))pairCancelledAt=DateTimeOffset.UtcNow;
+    }
+    void ObserveExitPairExecution(string account,int conId){
+        if(exitPairRebuild is {} r&&r.Account==account&&r.Contract.ConId==conId)pairExecutionChanged=true;
+    }
+    void PumpExitPairRebuild(DateTimeOffset now){
+        if(exitPairRebuild is not {} r)return;
+        void Finish(string msg){AuditBrokerOrder(r.Existing,"OCA REBUILD RESULT",msg);paperMessage=msg;exitPairRebuild=null;pairSnapshot=pairCancelledAt=default;independentChangedAt=now;}
         if(!ApiConnected||!ib.Ready||PaperAccount!=r.Account||HistoricalMode||now-r.Started>TimeSpan.FromSeconds(30)){
-            Finish("OCA assignment not verified; no second exit sent. Existing exit may have changed — inspect IBKR.");return;
+            Finish("Cancellation/rebuild not verified; no replacement pair sent. Inspect IBKR immediately; protection may be absent.");return;
         }
-        if(ObservedFilled(r.Existing)!=0||terminalIndependent.ContainsKey(r.Existing.Id)){
-            Finish("Existing exit changed or filled during OCA assignment; no second exit sent.");return;
+        if(pairExecutionChanged||ObservedFilled(r.Existing)!=0){
+            Finish("Execution changed during cancellation; no replacement pair sent. Verify position and protection.");return;
         }
-        if(now<pairNextCheck)return;
+        if(pairCancelledAt==default||now<pairNextCheck)return;
         if(pairSnapshot==default){
             if(workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
             var prior=workspaceReportStart;RequestWorkspaceReports(false,true,false);
@@ -176,29 +201,73 @@ internal sealed partial class ScannerManager
             return;
         }
         if(workspaceReportStart!=pairSnapshot){pairSnapshot=default;pairNextCheck=now.AddSeconds(1);return;}
-        if(!positionsDone||!ordersDone||!executionsDone||workspaceReportCompleted<pairSnapshot||chartPositionsAt<pairSnapshot||chartOrdersAt<pairSnapshot)return;
+        if(pairSnapshot<pairCancelledAt||!positionsDone||!ordersDone||!executionsDone||workspaceReportCompleted<pairSnapshot||chartPositionsAt<pairSnapshot||chartOrdersAt<pairSnapshot)return;
         var orders=WorkingFor(r.Contract.ConId,r.Account);
-        double pos=chartBrokerPositions.TryGetValue((r.Account,r.Contract.ConId),out var position)?position.Quantity:0;
-        if(orders.Length!=1||!PairOrderMatches(r.Existing,orders[0],pos,r.Position,ObservedFilled(orders[0]),OwnedWorking(orders[0],r.Account),Int(ExitSource(orders[0]),"ParentId"))){
-            Finish("Order or position changed during OCA assignment; no second exit sent.");return;
-        }
-        var current=orders[0];var source=ExitSource(current);
-        if(!ExitGroupVerified(r.Group,Str(source,"OcaGroup"),Int(source,"OcaType"))){
-            // Retry read-only snapshots, never the assignment or the exit request.
+        var position=chartBrokerPositions.GetValueOrDefault((r.Account,r.Contract.ConId));
+        if(orders.Any(o=>o.Id==r.Existing.Id&&o.ClientId==r.Existing.ClientId&&o.PermId==r.Existing.PermId)&&orders.Length==1){
             pairSnapshot=default;pairNextCheck=now.AddSeconds(1);return;
         }
-        double? other=current.Type=="STP"?current.Stop:current.Limit;
-        if(other is not >0||(r.NewStop?(r.Buy?r.NewPrice>=other.Value:r.NewPrice<=other.Value):(r.Buy?r.NewPrice<=other.Value:r.NewPrice>=other.Value))){
-            Finish("Exit prices cross after OCA assignment; no second exit sent.");return;
+        if(position==null||!PairRebuildSnapshotValid(position.Quantity,r.Position,position.Average,r.Average,orders.Length,pairExecutionChanged,ObservedFilled(r.Existing))){
+            Finish("Position or working orders changed after cancellation; no replacement pair sent. Verify protection.");return;
         }
-        if(r.NewStop||current.Type=="STP"){
-            double stopPrice=r.NewStop?r.NewPrice:other.Value;var q=TradingQuote(r.Contract.ConId,now);
-            if(!q.Fresh(now)||(r.Buy?stopPrice>=q.Bid!.Value:stopPrice<=q.Ask!.Value)){
-                Finish("Stop is not valid against a fresh spread; no second exit sent.");return;
-            }
+        if(!PairPricesValid(r.Buy,r.Stop,r.Target)||!PairStopSafe(r.Buy,r.Stop,TradingQuote(r.Contract.ConId,now),now)){
+            Finish("Stop is not valid against a fresh spread after cancellation; no replacement pair sent. Inspect protection.");return;
         }
-        Finish("Existing order confirmed in overfill-protected OCA group; sending second exit.");
-        SendIndependentExit(r.Contract,r.Account,r.Buy,(int)Math.Abs(pos),0,r.NewStop,r.NewPrice,r.Group);
+        Finish("Zero-fill cancellation and unchanged position confirmed; sending both OCA exits together.");
+        SendRebuiltExitPair(r,now);
+    }
+    void SendRebuiltExitPair(ExitPairRebuild r,DateTimeOffset now){
+        if(nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8){
+            paperMessage="OCA pair IDs unavailable after cancellation; inspect protection immediately.";AuditBrokerOrder(r.Existing,"OCA PAIR NOT SENT",paperMessage);return;
+        }
+        int first=Math.Max(nextBrokerOrderId,requestId+1),qty=(int)Math.Abs(r.Position);
+        requestId=first+1;nextBrokerOrderId=first+2;
+        try{
+            var sl=ib.BuildPaperExit(first,r.Account,r.Buy,qty,0,true,r.Stop,r.Group,false);
+            var tp=ib.BuildPaperExit(first+1,r.Account,r.Buy,qty,0,false,r.Target,r.Group,true);
+            exitPairSubmission=new(r.Contract,r.Account,r.Existing,first,first+1,r.Buy,qty,r.Stop,r.Target,now);
+            pairEchoes.Clear();pairSubmissionNextSnapshot=now.AddSeconds(1);
+            RegisterIndependent(r.Contract,r.Account,sl);RegisterIndependent(r.Contract,r.Account,tp);
+            ib.PlacePaperOrder(first,r.Contract.Contract,sl);ib.PlacePaperOrder(first+1,r.Contract.Contract,tp);
+            paperMessage=$"OCA pair SL #{first}, TP #{first+1} sent; waiting for broker-confirmed grouping.";
+        }catch(Exception e){
+            paperMessage="OCA pair submission uncertain after cancellation — inspect Gateway/TWS immediately. No automatic resend. "+e.GetBaseException().Message;
+            AuditBrokerOrder(r.Existing,"OCA PAIR SEND UNCERTAIN",paperMessage);
+        }
+    }
+    void ObserveExitPairOpenOrder(WorkspaceOrder o,object order){
+        if(exitPairSubmission is not {} r||o.Account!=r.Account||o.ConId!=r.Contract.ConId||o.ClientId!=config.Int("Connection","ClientId")||
+           (o.Id!=r.StopId&&o.Id!=r.TargetId))return;
+        pairEchoes[o.Id]=(o,Str(order,"OcaGroup"),Int(order,"OcaType"),Str(order,"Transmit").Equals("True",StringComparison.OrdinalIgnoreCase),Int(order,"ParentId"));
+        TryConfirmExitPair();
+    }
+    void ObserveExitPairStatus(int id,int client,int perm,string status){
+        if(exitPairSubmission is not {} r||client!=config.Int("Connection","ClientId")||(id!=r.StopId&&id!=r.TargetId)||
+           !pairEchoes.TryGetValue(id,out var echo)||echo.Order.PermId!=perm)return;
+        pairEchoes[id]=(echo.Order with{Status=status},echo.Group,echo.Type,echo.Transmit,echo.Parent);TryConfirmExitPair();
+    }
+    void TryConfirmExitPair(){
+        if(exitPairSubmission is not {} r||!pairEchoes.TryGetValue(r.StopId,out var sl)||!pairEchoes.TryGetValue(r.TargetId,out var tp))return;
+        if(sl.Parent!=0||tp.Parent!=0||terminalIndependent.ContainsKey(r.StopId)||terminalIndependent.ContainsKey(r.TargetId)||
+           !VerifiedExitLink(sl.Order,tp.Order,sl.Group,tp.Group,sl.Type,tp.Type,sl.Transmit,tp.Transmit,sl.Parent,tp.Parent)||
+           sl.Order.Action!=(r.Buy?"SELL":"BUY")||sl.Order.Type!="STP"||tp.Order.Type!="LMT"||
+           sl.Order.Quantity!=r.Quantity||tp.Order.Quantity!=r.Quantity||sl.Order.Stop!=r.Stop||tp.Order.Limit!=r.Target||
+           ObservedFilled(sl.Order)!=0||ObservedFilled(tp.Order)!=0)return;
+        paperMessage=$"IBKR confirmed OCA exits #{r.StopId}/#{r.TargetId}, group {sl.Group}.";
+        AuditBrokerOrder(r.Previous,"OCA PAIR CONFIRMED",paperMessage);
+        orderBeepAcks.Add((r.StopId,"Accepted"));orderBeepAcks.Add((r.TargetId,"Accepted"));OrderTing.Play();
+        exitPairSubmission=null;pairEchoes.Clear();independentChangedAt=DateTimeOffset.UtcNow;
+    }
+    void PumpExitPairSubmission(DateTimeOffset now){
+        if(exitPairSubmission is not {} r)return;
+        if(!ApiConnected||!ib.Ready||PaperAccount!=r.Account||HistoricalMode||now-r.Started>TimeSpan.FromSeconds(30)||
+           terminalIndependent.ContainsKey(r.StopId)||terminalIndependent.ContainsKey(r.TargetId)){
+            paperMessage="OCA pair not jointly confirmed, or an exit became terminal; verify IBKR. No automatic resend.";
+            AuditBrokerOrder(r.Previous,"OCA PAIR VERIFY",paperMessage);exitPairSubmission=null;pairEchoes.Clear();independentChangedAt=now;return;
+        }
+        if(now>=pairSubmissionNextSnapshot&&(!workspaceReportsActive||positionsDone&&ordersDone&&executionsDone)){
+            pairSubmissionNextSnapshot=now.AddSeconds(3);RequestWorkspaceReports(false,true,false);
+        }
     }
     // IBKR may cancel an entire OCA group on a manual cancel. Preserve the other exit only
     // after terminal zero-fill observations and a new, unambiguous broker snapshot. Never recreate an entry.
@@ -223,7 +292,7 @@ internal sealed partial class ScannerManager
     void PumpIndependent(DateTimeOffset now){
         if(independentPending.Count>0&&independentPending.Values.Any(p=>now-p.Sent>TimeSpan.FromSeconds(30)))
             paperMessage="Unacknowledged order request; verify Gateway/TWS before restarting. No automatic resend.";
-        PumpExitPairPromotion(now);
+        PumpExitPairRebuild(now);PumpExitPairSubmission(now);
         if(exitRestore is not {} r)return;
         void Finish(string msg){paperMessage=msg;AuditBrokerOrder(r.Keep,"SIBLING RECONCILIATION",msg);exitRestore=null;restoreSnapshot=default;}
         if(!ApiConnected||!ib.Ready||PaperAccount!=r.Account||HistoricalMode||now-r.Started>TimeSpan.FromSeconds(30)){Finish("Exit cancellation reconciliation uncertain — inspect IBKR; the other exit may have been cancelled.");return;}
@@ -262,6 +331,7 @@ internal sealed partial class ScannerManager
     void BeepOrderAcknowledgement(int id,string status){
         string? action=(status is "Submitted" or "PreSubmitted" or "Filled")&&independentRequests.ContainsKey(id)?"Accepted":
             (status is "Cancelled" or "ApiCancelled")&&recoveredCancelRequested.Contains(id)?"Cancelled":null;
+        if(action=="Accepted"&&exitPairSubmission is {} pair&&(id==pair.StopId||id==pair.TargetId))return;
         if(action!=null&&orderBeepAcks.Add((id,action)))OrderTing.Play();
     }
     void ObserveIndependentStatus(int id,int client,string status){

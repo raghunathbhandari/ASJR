@@ -143,12 +143,6 @@ internal sealed class IBConnection : IDisposable
         dynamic o=clone;if(leg==2)o.AuxPrice=price;else o.LmtPrice=price;o.Transmit=true;
         PlacePaperOrder(id,contract,clone);
     }
-    public void AssignExitOcaGroup(int id,object contract,object source,string group){
-        if(string.IsNullOrWhiteSpace(group))throw new ArgumentException("Missing OCA group.");
-        var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
-        dynamic o=clone;o.OcaGroup=group;o.OcaType=2;o.Transmit=true;
-        PlacePaperOrder(id,contract,clone);
-    }
     public void CancelPaperOrder(int id){
         if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
         object socket=client;

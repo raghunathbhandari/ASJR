@@ -95,7 +95,7 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetDraft(ChartTradeLine[] lines)
     {
-        pendingDraft=JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,orderType=x.OrderType,canDragTP=x.CanDragTP,canDragSL=x.CanDragSL,exitHandleVersion=x.ExitHandleVersion})});Post(pendingDraft);
+        pendingDraft=JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,orderType=x.OrderType,canDragTP=x.CanDragTP,canDragSL=x.CanDragSL,exitHandleVersion=x.ExitHandleVersion,ocaLinked=x.OcaLinked})});Post(pendingDraft);
     }
     internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
     {

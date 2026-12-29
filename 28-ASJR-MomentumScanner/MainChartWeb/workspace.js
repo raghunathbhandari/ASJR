@@ -93,10 +93,10 @@ function orderText(d,price){
  if((d.name==="TP"||d.name==="SL")&&d.side&&d.quantity>0&&d.entryReference>0){
   const delta=d.side*(price-d.entryReference),amount=delta*d.quantity,pct=delta/d.entryReference*100;
   const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
-  return d.name+" | "+signed(amount,"$","")+" | "+signed(pct,"","%");
+  return d.name+(d.ocaLinked?" ⛓︎":"")+" | "+signed(amount,"$","")+" | "+signed(pct,"","%");
  }
  // The complete broker identity remains in the tooltip; keep the chart tag compact.
- if(d.name==="TP"||d.name==="SL")return d.name+" | —";
+ if(d.name==="TP"||d.name==="SL")return d.name+(d.ocaLinked?" ⛓︎":"")+" | —";
  if(d.name==="Entry"&&d.side)return side+" | "+(d.closePosition?"POS":d.orderType||"ORDER");
  return d.name;
 }

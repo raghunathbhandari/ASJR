@@ -218,7 +218,7 @@ internal sealed class CachedCandleChartForm : Form
     }
 }
 
-internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null,bool CanDragTP=false,bool CanDragSL=false,int ExitHandleVersion=0)
+internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null,bool CanDragTP=false,bool CanDragSL=false,int ExitHandleVersion=0,bool OcaLinked=false)
 {
     internal string DisplayText(double price,double? mark=null)
     {
@@ -232,9 +232,9 @@ internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool 
         }
         if(Name is ("TP" or "SL")&&Side!=0&&Quantity>0&&EntryReference is >0){
             double delta=Side*(price-EntryReference.Value),amount=delta*Quantity,pct=delta/EntryReference.Value*100;
-            return $"{Name} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
+            return $"{Name}{(OcaLinked?" ⛓︎":"")} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
         }
-        if(Name is ("TP" or "SL"))return Name+" | —";
+        if(Name is ("TP" or "SL"))return Name+(OcaLinked?" ⛓︎":"")+" | —";
         if(Name=="Entry"&&Side!=0)return $"{(Side>0?"BUY":"SELL")} | {(ClosePosition?"POS":OrderType??"ORDER")}";
         return Name;
     }

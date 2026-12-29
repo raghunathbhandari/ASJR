@@ -199,7 +199,7 @@ internal sealed partial class ScannerManager
                 // Unbound manual orders share order ID 0; permanent ID distinguishes them.
                 if(id==0&&perm<=0)return true;
                 workspaceOrders[orderKey]=observed;
-                recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);ObserveIndependent(observed);
+                recoveredOrderObjects[orderKey]=(contract,order);ConfirmRecoveredEdit(observed);ObserveIndependent(observed);ObserveExitPairOpenOrder(observed,order);
                 if(PaperAccount==observed.Account){
                     string details=OrderApiDetails(order);
                     if(!orderApiMetadata.TryGetValue(orderKey,out var oldDetails)||oldDetails!=details){
@@ -230,6 +230,7 @@ internal sealed partial class ScannerManager
                         if(metaOrder!=null&&metaOrder.Account==PaperAccount)AuditBrokerOrder(metaOrder,"IBKR STATUS DETAILS",statusDetails);
                     }
                     brokerFilled[statusKey]=Math.Max(oldFilled,filled);
+                    ObserveExitPairCancellation(oid,clientId,Convert.ToInt32(a[5]),status,BrokerNumber(a[2]));ObserveExitPairStatus(oid,clientId,Convert.ToInt32(a[5]),status);
                     if(clientId==config.Int("Connection","ClientId")&&(filled>oldFilled||IsTerminal(status)&&seenTerminalRefresh.Add((statusKey.Item1,statusKey.Item2,statusKey.Item3,status))))brokerSnapshotDirty=true;
                     if(chartBrokerOrders.TryGetValue(statusKey,out var prior)&&prior.Account==PaperAccount&&!IsLocallyTrackedOrder(prior)&&(prior.Status!=status||filled>oldFilled))
                         AuditBrokerOrder(prior,"IBKR "+status,executed:BrokerNumber(a[4]) is >0?BrokerNumber(a[4]):null,quantity:filled);
@@ -241,7 +242,7 @@ internal sealed partial class ScannerManager
                 var ec=a[1];var x=a[2];var acct=Str(x,"AcctNumber");var exec=Str(x,"ExecId");
                 if(acct.Length==0||exec.Length==0)return true;
                 string key=acct+"|"+exec;
-                if(acct==TradingAccount&&!workspaceExecutions.ContainsKey(key))brokerSnapshotDirty=true;
+                if(!workspaceExecutions.ContainsKey(key)){if(acct==TradingAccount)brokerSnapshotDirty=true;ObserveExitPairExecution(acct,Int(ec,"ConId"));}
                 var row=new WorkspaceExecution(acct,exec,Int(ec,"ConId"),Str(ec,"Symbol"),Str(x,"Side"),Num(x,"Shares")??0,Num(x,"Price")??0,Str(ec,"Currency"),Str(x,"Time"),DateTimeOffset.UtcNow);
                 if(workspaceExecutions.TryGetValue(key,out var existing))row=row with{Received=existing.Received,Commission=existing.Commission,Realized=existing.Realized,CommissionCurrency=existing.CommissionCurrency};
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};

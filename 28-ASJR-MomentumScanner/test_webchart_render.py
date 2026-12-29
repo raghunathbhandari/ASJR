@@ -85,10 +85,11 @@ def main():
                     result=page.evaluate("JSON.parse(document.body.dataset.exitDrag)")
                     assert result["name"]==leg.upper() and result["orderId"]==0 and result["version"]==7 and result["token"]==1
                 assert page.evaluate("document.body.dataset.orderCancel===undefined && document.body.dataset.draftMove===undefined")
-                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'Entry filled',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'SL',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:103},{name:'TP',price:150.5,color:'#6f6',movable:true,canCancel:true,orderId:102}]})""")
+                page.evaluate("""()=>window.sendFixture({type:'draft',token:1,lines:[{name:'Entry',caption:'Entry filled',price:150,color:'#66cc88',movable:false,canCancel:true,orderId:101,closePosition:true},{name:'SL',price:149.5,color:'#f66',movable:true,canCancel:true,orderId:103,ocaLinked:true},{name:'TP',price:150.5,color:'#6f6',movable:true,canCancel:true,orderId:102,ocaLinked:true}]})""")
                 page.wait_for_function("document.querySelector('.order-label[title=\"Entry filled\"]')!==null && document.querySelectorAll('#main .order-cancel').length===3")
                 assert page.locator("#context1 .order-cancel,#context2 .order-cancel").count()==0
                 assert page.locator("#main .order-line.drag").count()==2
+                assert page.locator("#main .order-label").filter(has_text="⛓").count()==2
                 assert page.locator("#main .order-label").first.inner_text()=="Entry"
                 assert page.locator("#main .order-price").first.inner_text()=="150.00"
                 assert page.locator("#main .order-head span").first.evaluate("e=>getComputedStyle(e).fontSize")=="13px"

@@ -30,7 +30,7 @@ internal sealed partial class ScannerManager
         if(!reportMarks.Remove(cid,out var q))return;
         reportMarkIds.Remove(q.RequestId);ExpectCancel(q.RequestId);try{ib.CancelQuote(q.RequestId);}catch{}
     }
-    int ActiveBookActionConId()=>recoveredClose?.Contract.ConId??(paperClose is {Done:false,Failed:false} close?close.Bracket.Contract.ConId:exitRestore?.Contract.ConId??0);
+    int ActiveBookActionConId()=>recoveredClose?.Contract.ConId??(paperClose is {Done:false,Failed:false} close?close.Bracket.Contract.ConId:exitRestore?.Contract.ConId??exitPairRebuild?.Contract.ConId??exitPairSubmission?.Contract.ConId??0);
     public void StopOrderBookMarks(){foreach(int cid in reportMarks.Keys.Where(cid=>cid!=ActiveBookActionConId()).ToArray())StopReportMark(cid);}
     void ReleaseBookMarksWhenHidden(){if(!workspaceReportsVisible&&reportMarks.Count>0)StopOrderBookMarks();}
     bool HandleOrderBookMark(string name,object?[] a){
