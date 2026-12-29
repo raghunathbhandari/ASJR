@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.34 — recover execution basis from IBKR
+
+- MainChart requests broker execution callbacks on the initial account snapshot. Current-session broker execution observations and actual commission/fee callbacks (not saved journal values) can reconstruct a complete position when recent same-direction fills exactly cover reported quantity and weighted fill plus signed fees corroborates IBKR AvgCost.
+- This is a conservative fallback for a missing in-memory fill ledger, including restart. A partial lot, opposite-side or ambiguous same-time sequence, missing commission/currency, or cost mismatch remains explicitly marked COST. Corrections invalidate the previous running basis. The existing order execution, cancellation, UI and sound behavior is unchanged.
+- Regression cases recreate the 141.45 fill / 142.45 cost gap and two same-direction fills. Actual IBKR callbacks still require paper runtime verification.
+
 ## Release 2.0.33 — chart and Order Book P&L, direct paper actions
 
 - Recovered chart positions show estimated amount and percent from broker AvgCost and fresh real-time last; COST distinguishes this from gross fill-based P&L. Stale/unavailable marks remain blank.

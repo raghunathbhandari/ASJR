@@ -48,13 +48,13 @@ internal sealed partial class ScannerManager
     readonly Dictionary<(int,int,int),(object Contract,object Order)> chartRecoveredOrderObjects=new();
     readonly Dictionary<(int,int,int),double> brokerFilled=new();
     DateTimeOffset chartPositionsAt,chartOrdersAt;
-    bool fullReportsPending,reportIncludesExecutions;
+    bool fullReportsPending,reportIncludesExecutions,chartExecutionSnapshotRequested;
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
     public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
     public void RefreshChartBrokerOrders(bool force=false){
         if(!ApiConnected||HistoricalMode||PaperCloseBusy)return;
         if(!force&&DateTimeOffset.UtcNow-workspaceReportStart<TimeSpan.FromSeconds(15))return;
-        RequestWorkspaceReports(false,false,false);
+        RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested);
     }
     readonly Dictionary<string,WorkspaceExecution> workspaceExecutions=new(StringComparer.Ordinal);
     readonly Dictionary<string,(double? Fee,double? Realized,string? Currency)> pendingCommissions=new();
@@ -115,7 +115,7 @@ internal sealed partial class ScannerManager
             if(show&&includeExecutions&&!reportIncludesExecutions)fullReportsPending=true;
             return;
         }
-        if(includeExecutions)LoadWorkspaceJournal();
+        if(includeExecutions){LoadWorkspaceJournal();chartExecutionSnapshotRequested=true;}
         if(workspaceReportsActive)try{ib.StopPositions();}catch{}
         workspaceReportsActive=true;positionsDone=ordersDone=false;executionsDone=!includeExecutions;reportIncludesExecutions=includeExecutions;
         workspaceReportStart=DateTimeOffset.UtcNow;
@@ -220,7 +220,7 @@ internal sealed partial class ScannerManager
                 var row=new WorkspaceExecution(acct,exec,Int(ec,"ConId"),Str(ec,"Symbol"),Str(x,"Side"),Num(x,"Shares")??0,Num(x,"Price")??0,Str(ec,"Currency"),Str(x,"Time"),DateTimeOffset.UtcNow);
                 if(workspaceExecutions.TryGetValue(key,out var existing))row=row with{Received=existing.Received,Commission=existing.Commission,Realized=existing.Realized,CommissionCurrency=existing.CommissionCurrency};
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};
-                if(!AuditIndependentExecution(row,x))AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
+                ObserveGrossExecution(row);if(!AuditIndependentExecution(row,x))AuditExecution(row,x);workspaceExecutions[key]=row;SaveWorkspaceJournal();WorkspaceReportRevision++;return true;
             case "execDetailsEnd":
                 if(workspaceExecRequest>0&&a.Length>0&&Convert.ToInt32(a[0])==workspaceExecRequest){executionsDone=true;FinishWorkspaceReport();WorkspaceReportRevision++;}return true;
             case "commissionReport":

@@ -33,7 +33,7 @@ internal sealed partial class ScannerManager
     }
     double? GrossFillReference(string account,int conId,double quantity){
         if(grossBasis.TryGetValue((account,conId),out var basis)&&Math.Abs(basis.Quantity-quantity)<.000001&&basis.Average>0){grossVerified.Add((account,conId));return basis.Average;}
-        return null;
+        return ReconcileBrokerExecutionBasis(account,conId,quantity);
     }
     void CheckGrossPosition(string account,int conId,double quantity){
         // A verified flat position ends the previous round trip. Never reuse a prior fill at the same quantity.

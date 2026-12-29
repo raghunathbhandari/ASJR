@@ -8,6 +8,17 @@ internal static class SelfTest
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
         Check(ScannerManager.NormalizeWorkspaceSymbol(" ant ")=="ANT"&&ScannerManager.NormalizeWorkspaceSymbol("COHR")=="COHR","MainChart manual ticker normalization");
         Check(ScannerManager.NormalizeWorkspaceSymbol("BRK B")=="BRK B"&&ScannerManager.NormalizeWorkspaceSymbol("")==null&&ScannerManager.NormalizeWorkspaceSymbol("ANT<script>")==null,"MainChart typed ticker validation");
+        // Broker callback regression: NVDA 1096 filled 141.45, IBKR cost 142.45.
+        DateTime observedAt=new(2026,12,29,7,39,25);
+        var priorClose=(Time:(DateTime?)observedAt.AddMinutes(-4),SignedQty:-1d,Price:141.35,Fee:(double?)1);
+        var entryFill=(Time:(DateTime?)observedAt,SignedQty:1d,Price:141.45,Fee:(double?)1);
+        var entryFill2=(Time:(DateTime?)observedAt.AddMinutes(5),SignedQty:1d,Price:141.66,Fee:(double?)1);
+        Check(ScannerManager.CorroboratedGrossBasis(1,142.45,new[]{priorClose,entryFill}) is double one&&Math.Abs(one-141.45)<.000001,"NVDA actual fill corroborated by fresh broker cost and fee");
+        Check(ScannerManager.CorroboratedGrossBasis(2,142.555,new[]{priorClose,entryFill,entryFill2}) is double two&&Math.Abs(two-141.555)<.000001,"NVDA two same-side fills weighted by broker quantity");
+        Check(ScannerManager.CorroboratedGrossBasis(-1,140.18,new[]{(Time:(DateTime?)observedAt,SignedQty:-1d,Price:141.18,Fee:(double?)1)}) is double sell&&Math.Abs(sell-141.18)<.000001,"short commission applied with signed quantity");
+        Check(ScannerManager.CorroboratedGrossBasis(1,142.45,new[]{(Time:(DateTime?)observedAt,SignedQty:1d,Price:141.45,Fee:(double?)null)})==null,"missing broker commission cannot reconstruct cost basis");
+        Check(ScannerManager.CorroboratedGrossBasis(1,142.55,new[]{entryFill})==null,"unreconciled cost mismatch does not invent fill");
+        Check(ScannerManager.CorroboratedGrossBasis(1,142.45,new[]{entryFill,(Time:(DateTime?)observedAt,SignedQty:-1d,Price:141.4,Fee:(double?)1)})==null,"ambiguous same-time opposite fills rejected");
         var costPnl=ScannerManager.BookPnl(140.18,140.39,-1);
         Check(costPnl.HasValue&&Math.Abs(costPnl.Value.Amount+.21)<.000001,"recovered short cost-based gain/loss");
         var longPnl=ScannerManager.BookPnl(141.46,141.87,2);
