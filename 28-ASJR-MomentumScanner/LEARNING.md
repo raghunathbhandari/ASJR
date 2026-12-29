@@ -1,5 +1,11 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.36 — single MainChart navigation and left order controls
+
+- Every V2 scanner View/Eye mouse click or Enter/Space loads the selected ticker in the existing MainChart (same ticker refreshes candles/history and broker orders); opens MainChart only if absent or stale connection/date context. The separate cached viewer route is removed from scanner UI; its native renderer remains MainChart fallback. TradingView ticker double-click links unchanged.
+- Entry/TP/SL heads now sit close to the plot's left edge, with measured widths and both exact-ID X controls adjacent. Thin colored connectors follow the real order level; plain bold price text is inside the plot on the right, not on the native scale. Closely spaced rows retain separate clickable labels, with short vertical leaders to true price. Drag from the head or the price and cancel/close behavior remain unchanged. Native fallback matches the same layout.
+- No change to connection, broker order lifecycle, price/P&L formulas, confirmation behavior, scan qualification, candles or account safety. Multiple chart windows are not part of this release. Browser regression now checks left alignment, scale exclusion, exact-ID close/drag and same-price rows. Local Node core and JS syntax checks passed; local Chromium executable was unavailable, so Windows visual and live UI acceptance remain pending.
+
 ## 29 December 2026 — current learning through 2.0.35
 
 **Current verified source baseline (29 December 2026, UK): Release 2.0.35**, commit `72175812ad40fe415c9fab6a4bab4d1debf48430`. [Windows CI run 52525420704](https://github.com/raghunathbhandari/ASJR/actions/runs/52525420704) succeeded (Release build, deterministic self-tests, offline checks). This is build/test evidence, not live broker certification. The owner has exercised entry fills, drag modifications, exit cancellation/replacement and position P&L on the test connection; the full 2.0.35 lifecycle, Windows UI and real-account execution remain unverified.

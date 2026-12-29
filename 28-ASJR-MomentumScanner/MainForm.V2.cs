@@ -59,7 +59,7 @@ internal sealed partial class MainForm
             // Keep Ticker/News/Financial/Earnings internal indices identical to V1;
             // only display order changes when sorting.
             grid.CellDoubleClick+=(_,e)=>OpenDataLink(grid,e);AddCopyMenu(grid,false);
-            AddCachedChartLink(grid,k);
+            AddMainChartLink(grid);
             var header=new Label{Dock=DockStyle.Top,Height=90,Padding=new Padding(4,6,4,6),TextAlign=ContentAlignment.MiddleLeft};v2Headers[k]=header;
             var actions=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};
             var refresh=new ThemeButton{Text="Refresh",AutoSize=true,Height=38};v2Refresh[k]=refresh;
@@ -305,7 +305,7 @@ internal sealed partial class MainForm
             catch(Exception ex){log.Write("WARN","V2 archive: "+ex.Message);}
         }
     }
-    void AddCachedChartLink(DataGridView grid,string k)
+    void AddMainChartLink(DataGridView grid)
     {
         // Append internally, then move visually before Ticker. Existing cell
         // indices, hyperlinks, clipboard columns and sort definitions survive.
@@ -313,7 +313,7 @@ internal sealed partial class MainForm
             AutoSizeMode=DataGridViewAutoSizeColumnMode.None,SortMode=DataGridViewColumnSortMode.NotSortable,ReadOnly=true};
         eye.DefaultCellStyle.Alignment=DataGridViewContentAlignment.MiddleCenter;
         grid.Columns.Add(eye);eye.DisplayIndex=0;
-        eye.HeaderCell.ToolTipText="View locally cached OHLCV candles";
+        eye.HeaderCell.ToolTipText="Load ticker in MainChart";
         grid.CellPainting+=(_,e)=>{
             if(e.RowIndex<0||e.ColumnIndex!=eye.Index||e.Graphics==null)return;
             e.PaintBackground(e.ClipBounds,true);
@@ -327,28 +327,13 @@ internal sealed partial class MainForm
         };
         grid.CellMouseEnter+=(_,e)=>{if(e.RowIndex>=0&&e.ColumnIndex==eye.Index)grid.Cursor=Cursors.Hand;};
         // Mouse click once; double-click must not create two windows.
-        grid.CellMouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left&&e.RowIndex>=0&&e.ColumnIndex==eye.Index)OpenCachedChart(k,grid.Rows[e.RowIndex]);};
-        grid.KeyDown+=(_,e)=>{if(grid.CurrentCell?.ColumnIndex==eye.Index&&(e.KeyCode is Keys.Enter or Keys.Space)&&grid.CurrentRow!=null){OpenCachedChart(k,grid.CurrentRow);e.Handled=true;e.SuppressKeyPress=true;}};
+        grid.CellMouseClick+=(_,e)=>{if(e.Button==MouseButtons.Left&&e.RowIndex>=0&&e.ColumnIndex==eye.Index)OpenMainChartForRow(grid.Rows[e.RowIndex]);};
+        grid.KeyDown+=(_,e)=>{if(grid.CurrentCell?.ColumnIndex==eye.Index&&(e.KeyCode is Keys.Enter or Keys.Space)&&grid.CurrentRow!=null){OpenMainChartForRow(grid.CurrentRow);e.Handled=true;e.SuppressKeyPress=true;}};
         grid.ContextMenuStrip?.Items.Add("Open MainChart",null,(_,_)=>{if(grid.CurrentRow?.Tag is V2Item item)OpenMainChart(item.Item.Detail.Data.Symbol);});
-        grid.ContextMenuStrip?.Items.Add("View cached candle chart",null,(_,_)=>{if(grid.CurrentRow!=null)OpenCachedChart(k,grid.CurrentRow);});
     }
-    readonly Dictionary<(string Tab,string Symbol,DateTime Date,bool Historical),CachedCandleChartForm> openCandleCharts=new();
-    void OpenCachedChart(string k,DataGridViewRow row)
+    void OpenMainChartForRow(DataGridViewRow row)
     {
-        if(row.Tag is not V2Item item||scanner is not { } manager)return;
-        string symbol=item.Item.Detail.Data.Symbol;bool historical=manager.HistoricalMode;
-        var cutoff=manager.EffectiveTime;var key=(k,symbol,MarketMath.ET(cutoff).Date,historical);
-        if(openCandleCharts.TryGetValue(key,out var existing)&&!existing.IsDisposed){existing.Activate();return;}
-        try{
-            if(manager.ReadCachedChart(k,symbol,cutoff) is not { } data){MessageBox.Show(this,"No unambiguous cached contract for this ticker.","Cached candle viewer");return;}
-            var frame=new CachedCandleChartForm(symbol,V2.Name(k),data,
-                ()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff)
-                    ?manager.ReadCachedChart(k,symbol,historical?cutoff:DateTimeOffset.UtcNow):null,
-                config.Int("ORB","OpeningRangeMinutes",5),item.Signal);
-            openCandleCharts[key]=frame;
-            frame.FormClosed+=(_,_)=>openCandleCharts.Remove(key);
-            frame.Show(this);
-        }catch(Exception ex){log.Write("WARN","Cached chart "+symbol+": "+ex.Message);MessageBox.Show(this,ex.Message,"Cached candle viewer");}
+        if(row.Tag is V2Item item)OpenMainChart(item.Item.Detail.Data.Symbol);
     }
     void PaintV2Rows(string k)
     {
@@ -361,7 +346,7 @@ internal sealed partial class MainForm
                 var r=item.Item.Detail.Data;var y=item.Item.Yahoo;var sig=item.Signal;
                 int index=grid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Vol(r.TodayVol),Vol(r.AvgVol),Number(r.Rvol,"0.00"),Number(item.Atr,"0.00"),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),item.Item.Detail.Progress);
                 var row=grid.Rows[index];row.Height=grid.RowTemplate.Height;row.Tag=item;StyleYahoo(row,y);
-                row.Cells["Cached Chart"].ToolTipText="Open cached candle chart (no additional IBKR requests)";
+                row.Cells["Cached Chart"].ToolTipText="Load ticker in MainChart (reuse the current chart)";
                 row.Cells["Qualification"].Value=item.Qualification;
                 row.Cells["Qualification"].Style.ForeColor=item.Qualification is "Matched" or "Candidate"?theme.Positive:item.Qualification=="Loading"?theme.Warning:theme.Text;
                 if(grid.Columns.Contains("PMH")){row.Cells["PMH"].Value=Number(item.PMH,"0.00");row.Cells["PML"].Value=Number(item.PML,"0.00");}

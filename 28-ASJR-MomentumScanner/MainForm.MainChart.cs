@@ -5,7 +5,14 @@ internal sealed partial class MainForm
     AccountReportsForm? accountReports;
     void OpenMainChart(string? symbol=null)
     {
-        if(mainChart is {IsDisposed:false}){mainChart.Activate();return;}
+        if(mainChart is {IsDisposed:false} existing){
+            if(existing.IsCurrentContext){
+                if(!string.IsNullOrWhiteSpace(symbol))existing.LoadSymbol(symbol);
+                if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Maximized;
+                existing.Activate();return;
+            }
+            existing.Close();
+        }
         if(scanner==null)scanner=new(config,home,log,scanHistory,false);
         var manager=scanner;
         bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;

@@ -250,6 +250,13 @@ internal sealed class MainChartForm : Form
         }}catch{}
     }
     void SavePreferences(){try{File.WriteAllText(settingsPath+".tmp",System.Text.Json.JsonSerializer.Serialize(new[]{slPercent.Value,tpPercent.Value}));File.Move(settingsPath+".tmp",settingsPath,true);}catch{}}
+    internal bool IsCurrentContext=>!closed&&contextCurrent();
+    internal void LoadSymbol(string symbol)
+    {
+        if(!IsCurrentContext)return;
+        ReloadSymbols(symbol);
+        if(started)LoadTypedTicker();
+    }
     void ReloadSymbols(string? symbol)
     {
         var items=manager.WorkspaceContracts();
@@ -271,7 +278,7 @@ internal sealed class MainChartForm : Form
         if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
             ReloadSymbols(selected?.Symbol);return;
         }
-        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();manager.RefreshWorkspaceHistory();manager.RefreshChartBrokerOrders(true);return;}
+        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();RefreshCharts(true);manager.RefreshWorkspaceHistory();manager.RefreshChartBrokerOrders(true);return;}
         pendingTicker=symbol;manager.CancelWorkspaceLookup();
         var known=manager.WorkspaceContracts().SingleOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
         if(known!=null){pendingTicker=null;ChangeTicker(known);return;}
