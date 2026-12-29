@@ -110,7 +110,8 @@ def earnings(stock):
 
 def fundamentals(stock, cfg):
     result = {"RevenueGrowth": None, "RevenuePeriod": None, "RevenueSource": None,
-              "Sector": None, "SectorETF": None, "NetIncome": None, "QuoteType": None}
+              "Sector": None, "SectorETF": None, "NetIncome": None, "QuoteType": None,
+              "QuarterlyRevenue": None, "QuarterlyRevenuePeriod": None, "FinancialCurrency": None}
     errors = []
     try:
         frame = stock.quarterly_income_stmt
@@ -123,6 +124,8 @@ def fundamentals(stock, cfg):
                 if latest is None:
                     continue
                 result["RevenuePeriod"] = stamp.date().isoformat()
+                result["QuarterlyRevenue"] = latest
+                result["QuarterlyRevenuePeriod"] = stamp.date().isoformat()
                 if "Net Income" in frame.index:
                     result["NetIncome"] = number(frame.loc["Net Income", col])
                 prior = [(d, c) for d,c in cols if 340 <= (stamp-d).days <= 390]
@@ -138,6 +141,7 @@ def fundamentals(stock, cfg):
     try:
         info = stock.info or {}
         result["QuoteType"] = info.get("quoteType")
+        result["FinancialCurrency"] = info.get("financialCurrency")
         result["Sector"] = info.get("sector")
         result["SectorETF"] = cfg.get("sector_to_etf", {}).get(result["Sector"])
         if result["RevenueGrowth"] is None:
@@ -192,11 +196,11 @@ def process(symbol, old, cfg, args, yf):
     else:
         has_data = any(item.get(k) is not None for k in ("EarningsAvg", "EarningsDate", "EpsActual", "EpsEstimate", "EpsSurprise"))
         finish("EarningsStatus", "Ready" if has_data else "Empty", "earnings cache hit")
-    if not fresh(item.get("FinancialChecked"), args.financial_minutes, now):
+    if "QuarterlyRevenue" not in item or not fresh(item.get("FinancialChecked"), args.financial_minutes, now):
         begin("FinancialStatus", "request fundamentals and sector")
         result, err = fundamentals(stock, cfg)
         errors.extend(err)
-        has_data = result["RevenueGrowth"] is not None
+        has_data = result["RevenueGrowth"] is not None or result["QuarterlyRevenue"] is not None
         is_fund = str(result.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND")
         if not err or has_data or is_fund:
             item.update(result)
@@ -205,7 +209,7 @@ def process(symbol, old, cfg, args, yf):
                f"fundamentals complete: revenue YoY={result['RevenueGrowth']}; sector ETF={result['SectorETF']}")
     else:
         is_fund = str(item.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND")
-        finish("FinancialStatus", "Ready" if item.get("RevenueGrowth") is not None else "NotApplicable" if is_fund else "Empty", "fundamentals cache hit")
+        finish("FinancialStatus", "Ready" if item.get("RevenueGrowth") is not None or item.get("QuarterlyRevenue") is not None else "NotApplicable" if is_fund else "Empty", "fundamentals cache hit")
     if str(item.get("QuoteType") or "").upper() in ("ETF", "MUTUALFUND") and item.get("EarningsStatus") in ("Empty", "Failed"):
         item["EarningsStatus"] = "NotApplicable"
     item["Error"] = " | ".join(errors)[:500]

@@ -114,8 +114,12 @@ internal sealed partial class MainForm : Form
             var completed=scanner?.CompletedCycleId??Guid.Empty;
             bool finalYahoo=completed!=Guid.Empty&&completed!=lastYahooCompletedCycle;
             bool idleYahoo=!yahoo.Busy;
-            if((scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true||finalYahoo||yahoo.Busy){
-                yahoo.Pump(config,yahooSymbols);
+            bool scanYahoo=(scanner?.AutoScan??config.Bool("V2","AutoScan",true))||scanner?.Cycling==true||finalYahoo||yahoo.Busy;
+            string? chartTicker=mainChart?.SummarySymbol;
+            if(scanYahoo||chartTicker!=null){
+                IEnumerable<string> symbols=scanYahoo?yahooSymbols:Array.Empty<string>();
+                if(chartTicker!=null)symbols=symbols.Prepend(chartTicker);
+                yahoo.Pump(config,symbols);
                 if(finalYahoo&&idleYahoo)lastYahooCompletedCycle=completed;
             }
             RefreshStatus();RefreshV2Status();
@@ -463,6 +467,28 @@ internal sealed partial class MainForm : Form
         string revTip=freshFund?$"{y!.RevenueSource} | period {y.RevenuePeriod??"not confirmed"} | sector {y.Sector??"N/A"} {y.SectorETF??""} | net income {y.NetIncome}":rev.HasValue?$"{e!.RevenueSource} | {e.RevenueAt:u}":$"{revOutcome} | Last checked: {y?.FinancialChecked:u} | {y?.Error}";
         string earnTip=freshEarn?$"Next EPS estimate {y!.EarningsAvg}; date {y.EarningsDate}; latest reported quarter {y.EpsQuarter}; actual {y.EpsActual}; estimate {y.EpsEstimate}; surprise {y.EpsSurprise:0.00}%":$"{earnOutcome} | Last checked: {y?.EarningsChecked:u} | {y?.Error}";
         return new(newsText,rev.HasValue?Number(rev,Signed):revOutcome,parts.Count>0?string.Join(" | ",parts):earnOutcome,rev,legacy,freshNews?y!.Label=="+":null,newsTip,revTip,earnTip,freshNews?y!.Label:null,freshNews?y!.Sentiment:null,freshEarn?y!.EpsSurprise:null,y);
+    }
+    ChartTickerSummary ReadChartTickerSummary(string symbol)
+    {
+        if(!config.Bool("Enrichment","YahooEnabled",true))return ChartTickerSummary.Message(symbol+" | Yahoo enrichment disabled");
+        var now=DateTimeOffset.UtcNow;
+        var display=Display(symbol,now);var y=display.YahooSource;
+        string financialUrl="https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/financials/";
+        string newsUrl="https://finance.yahoo.com/quote/"+YahooSymbol(symbol)+"/news/";
+        string? quarterly=ChartTickerSummary.QuarterlyRevenueText(y?.QuarterlyRevenue,y?.QuarterlyRevenuePeriod,y?.FinancialCurrency,y?.FinancialChecked,now,
+            TimeSpan.FromMinutes(config.Int("Enrichment","FinancialRefreshMinutes",1440)*2.0),TimeSpan.FromDays(config.Int("Enrichment","MaxRevenueAgeDays",180)));
+        string revenue=display.Revenue.HasValue?$"Rev YoY {display.RevenueText}%":$"Rev YoY {(quarterly!=null?"N/A":display.RevenueText)}";
+        if(display.Revenue.HasValue&&y?.RevenueGrowth==display.Revenue&&y?.RevenuePeriod==null)revenue+=" (period unverified)";
+        var fields=new List<string>{symbol};if(quarterly!=null)fields.Add(quarterly);
+        fields.Add(revenue);fields.Add("Earnings: "+display.EarningsText);
+        if(display.Label!=null)fields.Add("News sentiment "+display.NewsText);
+        var fundamentals=new ChartSummaryLine(string.Join("  |  ",fields),financialUrl,display.RevenueTip+"\n"+display.EarningsTip);
+        var headlines=ChartTickerSummary.RecentHeadlines(y?.Headlines,now,TimeSpan.FromHours(config.Int("Enrichment","MaxNewsAgeHours",24)));
+        bool cached=!Enrichment.Fresh(y?.NewsChecked,now,TimeSpan.FromMinutes(config.Int("Enrichment","NewsRefreshMinutes",5)*2.0));
+        ChartSummaryLine first=headlines.Length>0?ChartTickerSummary.Headline(headlines[0],cached):
+            new(y==null?"News: waiting for Yahoo data":"News: "+display.NewsText+" — no recent headline available",newsUrl,display.NewsTip);
+        ChartSummaryLine second=headlines.Length>1?ChartTickerSummary.Headline(headlines[1],cached):new("");
+        return new(fundamentals,first,second);
     }
     void StyleYahoo(DataGridViewRow row,DisplayEnrichment y)
     {

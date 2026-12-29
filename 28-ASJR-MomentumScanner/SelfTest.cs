@@ -7,6 +7,13 @@ internal static class SelfTest
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
+        var summaryNow=new DateTimeOffset(2026,12,29,22,0,0,TimeSpan.Zero);
+        var latestHeadline=new YahooHeadline("Latest headline","https://example.com/latest","Wire",summaryNow.AddMinutes(-5),1);
+        var newsRows=ChartTickerSummary.RecentHeadlines(new[]{new YahooHeadline("Old news",null,null,summaryNow.AddDays(-2),0),latestHeadline,new YahooHeadline("Earlier news","http://example.com",null,summaryNow.AddHours(-1),0),latestHeadline with{Title=" latest  HEADLINE "},latestHeadline with{Title="Future news",Published=summaryNow.AddMinutes(5)}},summaryNow,TimeSpan.FromHours(24));
+        Check(newsRows.Length==2&&newsRows[0]==latestHeadline&&newsRows[1].Title=="Earlier news","news strip shows two latest unique recent headlines, no future or stale headlines");
+        Check(ChartTickerSummary.Headline(latestHeadline,false).Url=="https://example.com/latest"&&ChartTickerSummary.Headline(newsRows[1],true).Url==null,"exact HTTPS article links only");
+        Check(ChartTickerSummary.QuarterlyRevenueText(1234000000,"2026-09-30","USD",summaryNow,summaryNow,TimeSpan.FromDays(2),TimeSpan.FromDays(180))=="Qtr revenue 1.23B USD (30 Sep 26)","quarterly revenue amount with currency and period");
+        Check(ChartTickerSummary.QuarterlyRevenueText(1234000000,"2026-09-30","USD",summaryNow.AddDays(-3),summaryNow,TimeSpan.FromDays(2),TimeSpan.FromDays(180))==null&&ChartTickerSummary.QuarterlyRevenueText(1234000000,"2025-09-30","USD",summaryNow,summaryNow,TimeSpan.FromDays(2),TimeSpan.FromDays(180))==null,"stale financial checks and old revenue periods not displayed");
         var tone=OrderTing.BuildWave();
         Check(tone.Length==44+OrderTing.SampleCount*2&&System.Text.Encoding.ASCII.GetString(tone,0,4)=="RIFF"&&System.Text.Encoding.ASCII.GetString(tone,8,4)=="WAVE"&&BitConverter.ToInt32(tone,24)==OrderTing.SampleRate&&BitConverter.ToInt16(tone,34)==16,"custom order ting PCM wave header");
         int tonePeak=0;for(int i=44;i<tone.Length;i+=2)tonePeak=Math.Max(tonePeak,Math.Abs((int)BitConverter.ToInt16(tone,i)));

@@ -6,6 +6,13 @@ internal sealed class MainChartForm : Form
     readonly ScannerManager manager;
     readonly Func<bool> contextCurrent;
     readonly string settingsPath;
+    readonly Func<string,ChartTickerSummary> readTickerSummary;
+    readonly Action<string> openSummaryLink;
+    readonly TableLayoutPanel summaryStrip=new(){Dock=DockStyle.Top,Height=60,RowCount=3,ColumnCount=1,Padding=new Padding(5,1,5,1),Margin=Padding.Empty};
+    readonly Label[] summaryRows=Enumerable.Range(0,3).Select(_=>new Label{Dock=DockStyle.Fill,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Font=new Font("Segoe UI",9f),Margin=Padding.Empty}).ToArray();
+    readonly ToolTip summaryTips=new(){AutoPopDelay=15000,InitialDelay=400,ReshowDelay=100};
+    ChartTickerSummary? lastSummary;
+    DateTimeOffset nextSummary=DateTimeOffset.MinValue;
     readonly bool historical;
     readonly DateTimeOffset cutoff;
     readonly int openingMinutes;
@@ -50,9 +57,9 @@ internal sealed class MainChartForm : Form
     DateTimeOffset? lastMinute;int lastCount=-1,lastDailyCount=-1;
     double lastClose,lastVolume,lastOpen,lastHigh,lastLow;
     string domSignature="",paperLineSignature="";
-    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports,Action openPortfolio,Action openScanner)
+    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports,Action openPortfolio,Action openScanner,Func<string,ChartTickerSummary> readTickerSummary,Action<string> openSummaryLink)
     {
-        this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;
+        this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;this.readTickerSummary=readTickerSummary;this.openSummaryLink=openSummaryLink;
         historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
         Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.Manual;
@@ -64,9 +71,10 @@ internal sealed class MainChartForm : Form
             Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
             Button("Trade",()=>trading.Visible=!trading.Visible),
             Button("DOM",()=>ladder.Visible=!ladder.Visible),reportsMenu,connection]);
-        Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(toolbar);
+        Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(summaryStrip);Controls.Add(toolbar);
+        BuildSummaryStrip();
         BuildTrading();BuildLadder();
-        ScannerTheme.Get("Dark").Apply(this);CompactDom();
+        ScannerTheme.Get("Dark").Apply(this);CompactDom();RefreshSummary(true);
         foreach(var b in new[]{buyMarket,buyLimit}){b.BackColor=Color.FromArgb(32,105,72);b.ForeColor=Color.White;}
         foreach(var b in new[]{sellMarket,sellLimit}){b.BackColor=Color.FromArgb(102,52,125);b.ForeColor=Color.White;}
         addTP.BackColor=Color.FromArgb(32,105,72);addSL.BackColor=Color.FromArgb(138,54,65);addTP.ForeColor=addSL.ForeColor=Color.White;
@@ -78,7 +86,30 @@ internal sealed class MainChartForm : Form
         tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();timer.Start();};
         timer.Tick+=(_,_)=>RefreshWorkspace();
-        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();SavePreferences();};
+        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();summaryTips.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();SavePreferences();};
+    }
+    void BuildSummaryStrip(){
+        summaryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        for(int i=0;i<summaryRows.Length;i++){
+            summaryStrip.RowStyles.Add(new RowStyle(SizeType.Percent,100f/3));
+            var row=summaryRows[i];summaryStrip.Controls.Add(row,0,i);
+            row.Click+=(_,_)=>{if(contextCurrent()&&row.Tag is string url&&ChartTickerSummary.HttpsUrl(url) is string link)openSummaryLink(link);};
+        }
+    }
+    internal string? SummarySymbol=>IsCurrentContext&&!historical?selected?.Symbol:null;
+    void RefreshSummary(bool force=false){
+        var now=DateTimeOffset.UtcNow;
+        if(!force&&now<nextSummary)return;nextSummary=now.AddSeconds(2);
+        var summary=historical?ChartTickerSummary.Message("Historical chart — current news/fundamentals hidden"):
+            selected is {} c?readTickerSummary(c.Symbol):ChartTickerSummary.Message("Select a ticker for revenue and recent news");
+        if(summary==lastSummary)return;lastSummary=summary;
+        ChartSummaryLine[] lines=[summary.Fundamentals,summary.News1,summary.News2];
+        for(int i=0;i<lines.Length;i++){
+            var row=summaryRows[i];var line=lines[i];row.Text=line.Text;row.Tag=line.Url;
+            row.Cursor=line.Url==null?Cursors.Default:Cursors.Hand;
+            row.ForeColor=i==0?Color.FromArgb(220,225,231):line.Url!=null?Color.FromArgb(167,199,230):Color.Silver;
+            summaryTips.SetToolTip(row,ChartTickerSummary.OneLine(line.Text)+(string.IsNullOrWhiteSpace(line.Tip)||line.Tip==line.Text?"":"\n"+line.Tip)+(line.Url==null?"":"\nClick to open"));
+        }
     }
     static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=25,Margin=new Padding(2,0,2,0)};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
@@ -334,7 +365,7 @@ internal sealed class MainChartForm : Form
     {
         if(!contextCurrent())return;
         if(selected?.ConId==next.ConId&&(webChart!=null||charts.Length==3))return;
-        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);SaveLastTicker(next.Symbol);
+        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);SaveLastTicker(next.Symbol);RefreshSummary(true);
         var data=manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow);
         if(!webUnavailable){
             if(webChart==null){
@@ -391,6 +422,7 @@ internal sealed class MainChartForm : Form
                 pendingTicker=null;ChangeTicker(resolved);
             }
         }
+        RefreshSummary();
         if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
         if(!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
         if(webChart!=null&&subscribed&&!historical&&selected!=null)manager.EnsureWorkspaceTrades(selected);

@@ -8,7 +8,8 @@ internal sealed record YahooHeadline(string? Title,string? Url,string? Source,Da
 internal sealed record YahooResult(string Symbol,double? Sentiment,string? Label,DateTimeOffset? NewsAt,DateTimeOffset? NewsChecked,YahooHeadline[]? Headlines,
     double? RevenueGrowth,string? RevenuePeriod,string? RevenueSource,DateTimeOffset? FinancialChecked,
     double? EarningsAvg,string? EarningsDate,double? EpsActual,double? EpsEstimate,double? EpsSurprise,string? EpsQuarter,
-    DateTimeOffset? EarningsChecked,string? Sector,string? SectorETF,double? NetIncome,string? Error,string? NewsStatus,string? FinancialStatus,string? EarningsStatus,string? QuoteType);
+    DateTimeOffset? EarningsChecked,string? Sector,string? SectorETF,double? NetIncome,string? Error,string? NewsStatus,string? FinancialStatus,string? EarningsStatus,string? QuoteType,
+    double? QuarterlyRevenue=null,string? QuarterlyRevenuePeriod=null,string? FinancialCurrency=null);
 
 internal sealed class YahooWorker : IDisposable
 {

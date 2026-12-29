@@ -38,7 +38,7 @@ internal sealed partial class MainForm
         bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;
         bool SameContext()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff);
         try{
-            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,OpenPortfolio,ShowScannerWindow);
+            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,OpenPortfolio,ShowScannerWindow,ReadChartTickerSummary,url=>OpenWeb(url,"MainChart news/fundamentals"));
             var bounds=SplitDesktop(Screen.FromControl(this).WorkingArea).Chart;
             PlaceDesktopWindow(chart,bounds);
             chart.Load+=(_,_)=>PlaceDesktopWindow(chart,bounds);

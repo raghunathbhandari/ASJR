@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.50 — compact MainChart news and revenue strip (29 Dec 2026)
+
+- User requested the wide top strip show key news and revenue rather than market cap, in 2–3 readable small-font lines. Added a 60px, three-row Segoe UI 9pt strip immediately below the toolbar, above chart and order sidebar. First row: selected symbol, latest verified quarterly revenue amount/currency/period when available, revenue YoY %, earnings estimate/date/surprise and available news sentiment. Next two rows: up to two most recent distinct ticker headlines, source and UK publication time. Ellipsis, full tooltip and exact HTTPS news/financial links. No market cap, no fabricated metrics.
+- Reuse the existing shared Yahoo worker/cache and configured freshness rules. Active chart ticker is included first in the worker queue even when automatic scans are stopped; no second process, no synchronous network fetch on chart thread. Ticker updates refresh the strip and discard previous summary; cached recent headlines labelled, expired/future headlines excluded. Historical chart hides live news/fundamentals to avoid look-ahead.
+- Existing quarterly income-statement request now retains actual latest quarter revenue, statement date and provider financial currency in addition to YoY. Old cache schema is refreshed once through existing worker when selected/queued; if unknown, omit the amount/label currency unknown, not estimate. No changes to scanner ranking, chart rendering, order entry/close/TP/SL/OCA, connection or bell.
+- Tests: latest unique current-time headlines, HTTPS links, revenue units/currency/period and stale data filtering; offline Python statement fixture. Manual visual/live data test remains on Windows.
+
 ## Release 2.0.49 — overnight TP time-in-force and rejection handling (29 Dec 2026)
 
 - Live ANT entry #3574 filled 151.28; native SL #3584 accepted as PreSubmitted but IBKR warning 2109 and openOrder showed OutsideRth=False. This is a broker limitation, not a failed SL submission. Retain native STP/GTC and request OutsideRth=True; do not invent an overnight stop or report it as active outside RTH.
