@@ -8,6 +8,13 @@
 - Submission registration, normal acknowledgement and successful OCA confirmation now mark broker snapshots dirty, so adding a second exit after a confirmed first exit no longer waits for the normal 15-second refresh if the API is responsive. Preserve fresh broker evidence and the existing automatic coalescing.
 - Tests cover DAY/GTC exit policy and rejection versus warnings, plus existing overnight close/entry/OCA tests. User must verify broker/mobile after-hours TP and SL, and real order expiry. No live orders submitted by development.
 
+### Live validation — 29 Dec 2026, 21:58–22:00 UK
+
+- ANT TP #3613: SELL LMT 151.71, quantity 1, requested DAY/OutsideRth=True/IncludeOvernight=True. IBKR echoed OVERNIGHT + DAY and later Submitted, confirming the 10052 TIF fix.
+- ANT SL #3638: SELL STP 150.25, quantity 1, GTC. Joined the existing TP group without replacing TP. OCA PAIR CONFIRMED for #3638/#3613, OcaType=2. IBKR echoed OutsideRth=False with warning 2109 and WhyHeld=trigger, so native SL is not verified as overnight protection.
+- ANT X close #3641 at 22:00:18 UK: SELL LMT 151.29, quantity 1, IBKR echoed OVERNIGHT + DAY/OutsideRth=True/IncludeOvernight=True. Actual execDetails SLD at 151.29 and terminal Filled=1, Remaining=0 arrived within the same logged second. This validates extended-hours X submission and fill.
+- The close excerpt does not contain positionEnd or TP/SL cancellation acknowledgements; confirm flat position and absence of remaining exits independently. This immediate-fill test does not demonstrate dragging/cancelling an unfilled close limit. No code or version changes in this documentation update.
+
 ## Release 2.0.48 — one-click limit close outside RTH (29 Dec 2026)
 
 - User approved X creating a normal opposite-side LMT order outside RTH and keeping it visible on MainChart. RTH X stays MKT. Market entry remains RTH-only; explicit LMT entry, TP/SL, OCA and chart appearance unchanged.
