@@ -16,6 +16,11 @@
 - Official references: [IBKR OCA group](https://interactivebrokers.github.io/tws-api/oca.html), [order submission/status](https://interactivebrokers.github.io/tws-api/order_submission.html), [order modification](https://interactivebrokers.github.io/tws-api/modifying_orders.html). OCA is a **possible**, not proven, reason for Mobile visibility; verify standalone order visibility in the same account and check permanent ID/held reason. No real orders are submitted in automated tests.
 - Regression checks: standalone versus pending-parent grouping, matching OCA echo, reject changed position/price/ownership/fill/permanent ID, raw diagnostic fields. Live broker pair promotion, Mobile visibility and exchange routing remain unverified.
 
+
+### Operator follow-up — 29 Dec 2026 UK
+
+- V2.0.40: operator confirmed a TP SELL order created by dragging from the existing position is now visible in IBKR Mobile. This validates the tested standalone TP visibility path, not all other exit combinations or exchange execution. No exact new order ID or full callback metadata supplied. OCA pair promotion and standalone SL visibility still require validation.
+
 ## Release 2.0.39 — chart order heads and draggable exit controls
 
 - Main order/position head: one X, green TP and red SL. TP and SL lines each have only one X; no duplicate cancel buttons. Keep the compact order head anchored near the right-middle of the chart and bold price text separate from the scale.
