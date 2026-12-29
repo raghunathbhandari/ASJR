@@ -19,6 +19,9 @@ internal static class SelfTest
         Check(ScannerManager.CorroboratedGrossBasis(1,142.45,new[]{(Time:(DateTime?)observedAt,SignedQty:1d,Price:141.45,Fee:(double?)null)})==null,"missing broker commission cannot reconstruct cost basis");
         Check(ScannerManager.CorroboratedGrossBasis(1,142.55,new[]{entryFill})==null,"unreconciled cost mismatch does not invent fill");
         Check(ScannerManager.CorroboratedGrossBasis(1,142.45,new[]{entryFill,(Time:(DateTime?)observedAt,SignedQty:-1d,Price:141.4,Fee:(double?)1)})==null,"ambiguous same-time opposite fills rejected");
+        Check(ScannerManager.VerifiedTradingAccount("DU123456")=="DU123456"&&ScannerManager.VerifiedTradingAccount("U123456")=="U123456","same verified-account policy on either broker connection");
+        Check(ScannerManager.VerifiedTradingAccount("DU123456,U123456")==null&&ScannerManager.VerifiedTradingAccount("U123X")==null&&ScannerManager.VerifiedTradingAccount("")==null,"ambiguous or malformed trading accounts rejected");
+        Check(ScannerManager.BrokerRefreshDue(TimeSpan.FromMilliseconds(500),true,false)&&!ScannerManager.BrokerRefreshDue(TimeSpan.FromMilliseconds(100),true,false)&&!ScannerManager.BrokerRefreshDue(TimeSpan.FromSeconds(1),false,false)&&ScannerManager.BrokerRefreshDue(TimeSpan.FromSeconds(15),false,false),"fill-driven broker refresh with short coalescing and normal polling fallback");
         var costPnl=ScannerManager.BookPnl(140.18,140.39,-1);
         Check(costPnl.HasValue&&Math.Abs(costPnl.Value.Amount+.21)<.000001,"recovered short cost-based gain/loss");
         var longPnl=ScannerManager.BookPnl(141.46,141.87,2);

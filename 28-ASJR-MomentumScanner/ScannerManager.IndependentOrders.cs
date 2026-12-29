@@ -177,7 +177,8 @@ internal sealed partial class ScannerManager
         }else{
             if(working.Length!=0||Math.Sign(pos)!=(buy?1:-1)||Math.Abs(pos)!=r.Keep.Quantity){Finish("Position or other orders changed; no replacement sent.");return;}
             qty=Math.Abs(pos);
-            if(r.Keep.Type=="STP"&&(!ChartQuote.Fresh(now)||WorkspaceQuoteConId!=r.Contract.ConId||(buy?r.Price>=ChartQuote.Bid!.Value:r.Price<=ChartQuote.Ask!.Value))){Finish("Cannot safely replace stop at its old price; review IBKR immediately.");return;}
+            var q=TradingQuote(r.Contract.ConId,now);
+            if(r.Keep.Type=="STP"&&(!q.Fresh(now)||(buy?r.Price>=q.Bid!.Value:r.Price<=q.Ask!.Value))){Finish("Cannot safely replace stop at its old price; review IBKR immediately.");return;}
         }
         if(qty<=0||qty>int.MaxValue||qty!=Math.Truncate(qty)){Finish("Invalid remaining quantity; no replacement sent.");return;}
         Finish("IBKR cancelled both exits; replacing only the preserved sibling with a new broker ID.");

@@ -39,7 +39,7 @@ internal sealed partial class ScannerManager
     public int WorkspaceQuoteConId=>ApiConnected?workspaceConId:0;
     public WorkspaceQuote ChartQuote=>ApiConnected?workspaceQuote:WorkspaceQuote.Empty;
     public string WorkspaceAccounts{get;private set;}="";
-    public string WorkspaceEnvironment=>config.Int("Connection","Port") switch{4001=>"LIVE port",4002=>"PAPER port",_=>"Custom port"};
+    public string WorkspaceEnvironment=>"IBKR port "+config.Int("Connection","Port");
     readonly Dictionary<(string,int),WorkspacePosition> workspacePositions=new();
     readonly Dictionary<(int,int,int),WorkspaceOrder> workspaceOrders=new();
     readonly Dictionary<(string,int),WorkspacePosition> chartBrokerPositions=new();
@@ -48,12 +48,14 @@ internal sealed partial class ScannerManager
     readonly Dictionary<(int,int,int),(object Contract,object Order)> chartRecoveredOrderObjects=new();
     readonly Dictionary<(int,int,int),double> brokerFilled=new();
     DateTimeOffset chartPositionsAt,chartOrdersAt;
-    bool fullReportsPending,reportIncludesExecutions,chartExecutionSnapshotRequested;
+    bool fullReportsPending,reportIncludesExecutions,chartExecutionSnapshotRequested,brokerSnapshotDirty;
+    readonly HashSet<(int Client,int Order,int Perm,string Status)> seenTerminalRefresh=new();
+    internal static bool BrokerRefreshDue(TimeSpan age,bool dirty,bool force)=>force||age>=TimeSpan.FromSeconds(15)||dirty&&age>=TimeSpan.FromMilliseconds(250);
     static (int,int,int) OrderKey(int client,int id,int perm)=>id==0?(client,id,perm):(client,id,0);
     public string ChartBrokerOrderStatus=>!ApiConnected?"":workspaceReportsActive&&(!positionsDone||!ordersDone)?(DateTimeOffset.UtcNow-workspaceReportStart>TimeSpan.FromSeconds(30)?" | Orders: IBKR response delayed (last snapshot)":" | Orders: refreshing IBKR"):chartOrdersAt==default?" | Orders: waiting for IBKR":" | Orders: IBKR "+CachedChartMath.UKTime(chartOrdersAt).ToString("HH:mm:ss")+" UK";
     public void RefreshChartBrokerOrders(bool force=false){
         if(!ApiConnected||HistoricalMode||PaperCloseBusy)return;
-        if(!force&&DateTimeOffset.UtcNow-workspaceReportStart<TimeSpan.FromSeconds(15))return;
+        if(!BrokerRefreshDue(DateTimeOffset.UtcNow-workspaceReportStart,brokerSnapshotDirty,force))return;
         RequestWorkspaceReports(false,false,!chartExecutionSnapshotRequested);
     }
     readonly Dictionary<string,WorkspaceExecution> workspaceExecutions=new(StringComparer.Ordinal);
@@ -118,7 +120,7 @@ internal sealed partial class ScannerManager
         if(includeExecutions){LoadWorkspaceJournal();chartExecutionSnapshotRequested=true;}
         if(workspaceReportsActive)try{ib.StopPositions();}catch{}
         workspaceReportsActive=true;positionsDone=ordersDone=false;executionsDone=!includeExecutions;reportIncludesExecutions=includeExecutions;
-        workspaceReportStart=DateTimeOffset.UtcNow;
+        workspaceReportStart=DateTimeOffset.UtcNow;brokerSnapshotDirty=false;
         workspacePositions.Clear();workspaceOrders.Clear();recoveredOrderObjects.Clear();workspaceExecRequest=includeExecutions?Id():0;WorkspaceReportRevision++;
         try{ib.ReadPositions();ib.ReadOrders();if(includeExecutions)ib.ReadExecutions(workspaceExecRequest);}
         catch(Exception ex){log.Write("WARN","MainChart account reports: "+ex.GetBaseException().Message);}
@@ -207,6 +209,7 @@ internal sealed partial class ScannerManager
                     double filled=BrokerNumber(a[2])??0;
                     double oldFilled=brokerFilled.GetValueOrDefault(statusKey);
                     brokerFilled[statusKey]=Math.Max(oldFilled,filled);
+                    if(clientId==config.Int("Connection","ClientId")&&(filled>oldFilled||IsTerminal(status)&&seenTerminalRefresh.Add((statusKey.Item1,statusKey.Item2,statusKey.Item3,status))))brokerSnapshotDirty=true;
                     if(chartBrokerOrders.TryGetValue(statusKey,out var prior)&&prior.Account==PaperAccount&&!IsLocallyTrackedOrder(prior)&&(prior.Status!=status||filled>oldFilled))
                         AuditBrokerOrder(prior,"IBKR "+status,executed:BrokerNumber(a[4]) is >0?BrokerNumber(a[4]):null,quantity:filled);
                     if(workspaceOrders.TryGetValue(statusKey,out var o)){workspaceOrders[statusKey]=o with{Status=status};WorkspaceReportRevision++;}
@@ -217,6 +220,7 @@ internal sealed partial class ScannerManager
                 var ec=a[1];var x=a[2];var acct=Str(x,"AcctNumber");var exec=Str(x,"ExecId");
                 if(acct.Length==0||exec.Length==0)return true;
                 string key=acct+"|"+exec;
+                if(acct==TradingAccount&&!workspaceExecutions.ContainsKey(key))brokerSnapshotDirty=true;
                 var row=new WorkspaceExecution(acct,exec,Int(ec,"ConId"),Str(ec,"Symbol"),Str(x,"Side"),Num(x,"Shares")??0,Num(x,"Price")??0,Str(ec,"Currency"),Str(x,"Time"),DateTimeOffset.UtcNow);
                 if(workspaceExecutions.TryGetValue(key,out var existing))row=row with{Received=existing.Received,Commission=existing.Commission,Realized=existing.Realized,CommissionCurrency=existing.CommissionCurrency};
                 if(pendingCommissions.TryGetValue(exec,out var fee))row=row with{Commission=fee.Fee,Realized=fee.Realized,CommissionCurrency=fee.Currency};

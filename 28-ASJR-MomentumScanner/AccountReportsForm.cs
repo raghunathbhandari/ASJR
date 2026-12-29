@@ -17,7 +17,7 @@ internal sealed class AccountReportsForm : Form
     readonly TabControl reportTabs=new(){Dock=DockStyle.Fill};
     TabPage[] allTabs=[];
     readonly FlowLayoutPanel accountCards=new(){Dock=DockStyle.Top,Height=192,AutoScroll=true,WrapContents=false,Padding=new Padding(10,8,10,8),Visible=false};
-    bool portfolioView;
+    bool portfolioView,followClose;
     string cardSignature="";
     readonly Dictionary<string,(Label Balance,Label Daily,Label Open,Label Status,Label Times)> cardLabels=new();
     readonly DateTimePicker from=new(){Format=DateTimePickerFormat.Short,Width=132,ShowCheckBox=true,Checked=false};
@@ -46,6 +46,7 @@ internal sealed class AccountReportsForm : Form
         if(manager.WorkspaceReportRevision!=reportRevision){reportRevision=manager.WorkspaceReportRevision;RenderReports();}
         manager.RefreshChartBrokerOrders();manager.EnsureOrderBookMarks();
         UpdatePositionMarks();UpdateWorkingActions();
+        if(followClose){orderActionStatus.Text=manager.PaperOrderMessage;followClose=manager.BookCloseInProgress;}
     }
     static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=29};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
@@ -67,6 +68,7 @@ internal sealed class AccountReportsForm : Form
             var pnl=mark.HasValue?ScannerManager.BookPnl(basis.Price,mark.Value,p.Quantity):null;
             row.Cells[4].Value=Fmt(basis.Price);row.Cells[5].Value=basis.Source;row.Cells[6].Value=Fmt(mark);
             PnlCell(row.Cells[7],pnl?.Amount);PnlCell(row.Cells[8],pnl?.Percent,"%");
+            row.Cells[9].Value="Close";
         }
     }
     void UpdateWorkingActions(){
@@ -80,6 +82,9 @@ internal sealed class AccountReportsForm : Form
     }
     void BuildReports(){
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false};
+        positions.Columns.Add(new DataGridViewButtonColumn{Name="ClosePosition",HeaderText="Action",UseColumnTextForButtonValue=false,FlatStyle=FlatStyle.Flat});
+        positions.CellContentClick+=(_,e)=>{if(stopped||portfolioView||!contextCurrent()||e.RowIndex<0||e.ColumnIndex!=positions.Columns["ClosePosition"].Index||positions.Rows[e.RowIndex].Tag is not WorkspacePosition position)return;
+            bool wasClosing=manager.BookCloseInProgress;orderActionStatus.Text=manager.BookClose(position);followClose=!wasClosing&&manager.BookCloseInProgress;};
         working.Columns.Add(new DataGridViewButtonColumn{Name="CancelOrder",HeaderText="Action",UseColumnTextForButtonValue=false,FlatStyle=FlatStyle.Flat});
         working.CellContentClick+=(_,e)=>{if(stopped||!contextCurrent()||e.RowIndex<0||e.ColumnIndex!=working.Columns["CancelOrder"].Index||working.Rows[e.RowIndex].Tag is not WorkspaceOrder order||!manager.BookCanCancel(order))return;orderActionStatus.Text=manager.BookCancel(order);UpdateWorkingActions();};
         toolbar.Controls.AddRange([Button("Refresh",()=>{if(!stopped&&contextCurrent()&&!manager.HistoricalMode){manager.RequestWorkspaceReports();if(portfolioView){manager.StopPortfolioAccounts();manager.EnsurePortfolioAccounts();}}}),
@@ -93,7 +98,7 @@ internal sealed class AccountReportsForm : Form
     }
     public void SetPortfolioView(bool portfolio){
         if(allTabs.Length==0)return;
-        portfolioView=portfolio;accountCards.Visible=portfolio;orderActionStatus.Visible=!portfolio;
+        portfolioView=portfolio;accountCards.Visible=portfolio;orderActionStatus.Visible=!portfolio;positions.Columns["ClosePosition"].Visible=!portfolio;
         if(portfolio){manager.EnsurePortfolioAccounts();RenderAccountCards();}else{manager.StopPortfolioAccounts();cardSignature="";}
         reportTabs.SuspendLayout();
         try{
@@ -118,7 +123,7 @@ internal sealed class AccountReportsForm : Form
                 if(accounts.Length==0)accountCards.Controls.Add(new Label{AutoSize=true,Text="Waiting for IBKR account identification…",ForeColor=theme.Text});
                 foreach(var account in accounts){
                     var border=new Panel{Width=330,Height=166,Margin=new Padding(0,0,12,0),Padding=new Padding(13),BorderStyle=BorderStyle.FixedSingle,BackColor=theme.Surface};
-                    var title=new Label{Text="IBKR  •  "+(manager.PaperAccount==account.Account?"Paper trading":manager.WorkspaceEnvironment)+"  |  "+account.Account,Font=new Font(Font,FontStyle.Bold),Dock=DockStyle.Top,Height=26,ForeColor=theme.Accent};
+                    var title=new Label{Text="IBKR  •  "+manager.WorkspaceEnvironment+"  |  "+account.Account,Font=new Font(Font,FontStyle.Bold),Dock=DockStyle.Top,Height=26,ForeColor=theme.Accent};
                     var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=theme.Surface};
                     table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
                     for(int i=0;i<4;i++)table.RowStyles.Add(new RowStyle(SizeType.Percent,25));
@@ -149,7 +154,7 @@ internal sealed class AccountReportsForm : Form
         if(stopped||!contextCurrent()||manager.HistoricalMode)return;
         positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();
         foreach(var p in manager.BookPositions){
-            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,"","","","","");positions.Rows[idx].Tag=p;
+            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,"","","","","","Close");positions.Rows[idx].Tag=p;
         }
         foreach(var o in manager.BookOrders){
             int idx=working.Rows.Add(o.Account,o.Symbol,o.Id,o.ClientId,o.Action,o.Type,o.Quantity,Fmt(o.Limit),Fmt(o.Stop),o.Status,"","","","");

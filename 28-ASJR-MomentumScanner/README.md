@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.35 — unified IBKR connection and position-row close
+
+- Reports → Positions has a Close button per row. It uses the same close workflow as the chart, including fresh verified position and order snapshots, matching real-time bid/ask, regular market / extended marketable limit routing, broker exit cancellation/reconciliation, and no automatic uncertain resend. Report quote subscriptions now include bid/ask as well as last, with active action subscriptions retained while a close is being reconciled. The Portfolio view remains read-only.
+- The former 4002-only gate is replaced by a verified single connected IBKR account (U or DU format). Both accounts use the same order logic; the configured port selects the actual broker connection. The default port and connection settings are unchanged. The UI displays the connected account and port; orders may reach a real account when connected to one. Multiple account identities remain blocked until a deliberate account selector exists.
+- Fill/terminal callbacks request a coalesced position/order refresh on the next 500 ms UI tick rather than waiting for the 15-second periodic poll; overlapping unnumbered broker snapshots are still prohibited. This improves display latency, not exchange execution speed.
+- Existing chart layout, preview, no-modal order actions and sounds are retained. No live order execution has been tested by the automated build.
+
 ## Release 2.0.34 — recover execution basis from IBKR
 
 - MainChart requests broker execution callbacks on the initial account snapshot. Current-session broker execution observations and actual commission/fee callbacks (not saved journal values) can reconstruct a complete position when recent same-direction fills exactly cover reported quantity and weighted fill plus signed fees corroborates IBKR AvgCost.

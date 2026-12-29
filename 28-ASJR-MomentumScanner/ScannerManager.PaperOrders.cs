@@ -172,7 +172,7 @@ internal sealed partial class ScannerManager
         catch(Exception e){return "Cancellation uncertain — check Gateway/TWS: "+e.GetBaseException().Message;}
     }
     public string CancelPaperLeg(WorkspaceContract c,string account,int leg,int orderId){
-        if(!PaperCanCancelLeg(c.ConId,leg,orderId)||FindPaper(orderId) is not { } p||p.First+leg!=orderId||PaperAccount!=account||account!=p.Account)return "No verified matching unfilled working paper order to cancel.";
+        if(!PaperCanCancelLeg(c.ConId,leg,orderId)||FindPaper(orderId) is not { } p||p.First+leg!=orderId||PaperAccount!=account||account!=p.Account)return "No verified matching unfilled working order to cancel.";
         p.CancelPending=true;p.CancelLeg=leg;p.Sent=DateTimeOffset.UtcNow;
         paperMessage=$"Cancellation requested for {LegName(leg)} #{orderId}; awaiting broker. Check attached exits.";
         Audit(p,leg,"CANCEL REQUEST",paperMessage);
@@ -181,11 +181,20 @@ internal sealed partial class ScannerManager
     }
     public bool PaperCanMoveLeg(int conId,int leg,int id)=>!PaperCloseBusy&&leg>=0&&leg<=2&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Failed:false,EditLeg:<0,CancelPending:false} p&&p.First+leg==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&p.Seen[leg]&&p.Orders[leg]!=null&&p.Filled[leg]<p.Draft.Quantity&&CanModifyBrokerState(p.States[leg])&&(leg!=2||p.Filled[leg]==0)&&(leg!=0||!p.Draft.Market);
     public ChartOrderDraft? PaperEditable(int conId,int first)=>!PaperCloseBusy&&FindPaper(first) is {Failed:false,EditLeg:<0,CancelPending:false} p&&p.First==first&&p.Contract.ConId==conId&&p.Account==PaperAccount&&Enumerable.Range(0,3).Any(i=>PaperCanMoveLeg(conId,i,first+i))?p.Draft:null;
-    public string? PaperAccount=>config.Int("Connection","Port")==4002&&WorkspaceAccounts.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries) is {Length:1} a&&a[0].StartsWith("DU",StringComparison.Ordinal)&&a[0].Length>2&&a[0][2..].All(char.IsDigit)?a[0]:null;
+    internal static string? VerifiedTradingAccount(string managedAccounts){
+        var accounts=managedAccounts.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+        if(accounts.Length!=1)return null;
+        string account=accounts[0];
+        int prefix=account.StartsWith("DU",StringComparison.Ordinal)?2:account.StartsWith("U",StringComparison.Ordinal)?1:0;
+        return prefix>0&&account.Length>prefix&&account[prefix..].All(c=>c>='0'&&c<='9')?account:null;
+    }
+    public string? TradingAccount=>VerifiedTradingAccount(WorkspaceAccounts);
+    // Legacy helper name retained for the existing order/audit code; it is no longer a paper-port gate.
+    public string? PaperAccount=>TradingAccount;
     void ObserveOrderId(int id){if(id>=0&&id<int.MaxValue-8){nextBrokerOrderId=Math.Max(nextBrokerOrderId,id+1);requestId=Math.Max(requestId,id);}}
     public string? ValidatePaper(WorkspaceContract c,ChartOrderDraft draft,string account,bool sl=true,bool tp=true)
     {
-        if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account||nextBrokerOrderId<0)return "Paper Gateway 4002, one verified DU account, live date and ready API required.";
+        if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account||nextBrokerOrderId<0)return "One verified IBKR account, current date and ready API required.";
         if(c.ConId<=0||Str(c.Contract,"SecType")!="STK"||Str(c.Contract,"Currency")!="USD"||Str(c.Contract,"Exchange")!="SMART"||WorkspaceQuoteConId!=c.ConId)return "Resolved USD stock/ETF and matching quote required.";
         if(PaperCloseKind(DateTimeOffset.UtcNow)==null)return "New orders require the US stock pre-market, regular or after-hours session.";
         if(!OptionalDraftValid(draft,sl,tp)||!ChartQuote.Fresh(DateTimeOffset.UtcNow))return "Valid order and fresh real-time bid/ask required.";
@@ -216,18 +225,18 @@ internal sealed partial class ScannerManager
         try{
             foreach(var order in orders)RegisterIndependent(c,account,order);
             foreach(var order in orders)ib.PlacePaperOrder(Int(order,"OrderId"),c.Contract,order);
-            return paperMessage=$"Paper entry #{first} submitted; awaiting IBKR acknowledgement.";
+            return paperMessage=$"Entry #{first} submitted; awaiting IBKR acknowledgement.";
         }catch(Exception ex){return paperMessage="Submission uncertain — inspect Gateway/TWS before retrying: "+ex.GetBaseException().Message;}
     }
     public string ModifyPaper(WorkspaceContract c,ChartOrderDraft change,string account,int first)
     {
-        if(PaperCloseBusy||FindPaper(first) is not {Failed:false,EditLeg:<0,CancelPending:false} p||p.First!=first||p.Contract.ConId!=c.ConId||p.Account!=account)return "No acknowledged matching paper bracket.";
+        if(PaperCloseBusy||FindPaper(first) is not {Failed:false,EditLeg:<0,CancelPending:false} p||p.First!=first||p.Contract.ConId!=c.ConId||p.Account!=account)return "No acknowledged matching order bracket.";
         int[] changed=Enumerable.Range(0,3).Where(i=>Price(p.Draft,i)!=Price(change,i)).ToArray();
         if(changed.Length!=1||change.Buy!=p.Draft.Buy||change.Market!=p.Draft.Market||change.Quantity!=p.Draft.Quantity)return "Modify one price at a time; quantity and direction cannot change.";
         int leg=changed[0];if(leg==0&&(p.Draft.Market||p.Filled[0]>=p.Draft.Quantity))return "Only the working remainder of a limit entry can be modified.";
         if(!PaperCanMoveLeg(c.ConId,leg,first+leg))return "Leg is not confirmed working/unfilled. Check broker reports.";
         // Market parent reference is historical after entry; validate the edited exits against the live spread, not a moving entry reference.
-        if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account)return "Verified paper session required.";
+        if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account)return "Verified IBKR session required.";
         if(!double.IsFinite(Price(change,leg))||Price(change,leg)<=0)return "Invalid modified order price.";
         bool stopWorking=!IsTerminal(p.States[2]),targetWorking=!IsTerminal(p.States[1]);
         if(p.Filled[0]==0&&((stopWorking&&(change.Buy?change.Stop>=change.Entry:change.Stop<=change.Entry))||(targetWorking&&(change.Buy?change.Target<=change.Entry:change.Target>=change.Entry))))return "Before entry fills, working SL/TP must bracket entry.";
@@ -235,7 +244,7 @@ internal sealed partial class ScannerManager
         if(p.Filled[0]>0&&leg==2&&WorkspaceQuoteConId==c.ConId&&ChartQuote.Fresh(DateTimeOffset.UtcNow)&&(change.Buy?change.Stop>=ChartQuote.Bid!.Value:change.Stop<=ChartQuote.Ask!.Value))return "Stop must remain on the correct side of the live spread.";
         double price=Price(change,leg);
         p.EditLeg=leg;p.EditPrice=price;p.Sent=DateTimeOffset.UtcNow;
-        paperMessage=$"Modifying paper order {p.First+leg}; awaiting IBKR acknowledgement.";
+        paperMessage=$"Modifying order {p.First+leg}; awaiting IBKR acknowledgement.";
         Audit(p,leg,"MODIFY REQUEST",requested:price,qty:change.Quantity);
         try{ib.ModifyPaperPrice(p.First+leg,c.Contract,p.Orders[leg]!,leg,price);log.Write("INFO",paperMessage+" | "+price.ToString(CultureInfo.InvariantCulture));}
         catch(Exception ex){p.Failed=true;paperMessage="Modification uncertain — inspect Gateway/TWS: "+ex.GetBaseException().Message;log.Write("ERROR",paperMessage);Audit(p,leg,"MODIFY UNCERTAIN",paperMessage);}
@@ -286,7 +295,7 @@ internal sealed partial class ScannerManager
         }
         if(p.Failed)return;
         if(!p.Confirmed&&p.Seen.All(x=>x)&&p.States.All(x=>x is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled")){
-            p.Confirmed=true;paperMessage=$"IBKR confirmed paper bracket {p.First} | "+string.Join(" / ",p.States);log.Write("INFO",paperMessage);Audit(p,-1,"BRACKET ACKNOWLEDGED",paperMessage);try{System.Media.SystemSounds.Beep.Play();}catch{}
-        }else if(p.Confirmed&&p.EditLeg<0&&!PaperCloseBusy)paperMessage=$"Paper bracket {p.First} | Entry {p.States[0]} | TP {p.States[1]} | SL {p.States[2]}";
+            p.Confirmed=true;paperMessage=$"IBKR confirmed order bracket {p.First} | "+string.Join(" / ",p.States);log.Write("INFO",paperMessage);Audit(p,-1,"BRACKET ACKNOWLEDGED",paperMessage);try{System.Media.SystemSounds.Beep.Play();}catch{}
+        }else if(p.Confirmed&&p.EditLeg<0&&!PaperCloseBusy)paperMessage=$"Order bracket {p.First} | Entry {p.States[0]} | TP {p.States[1]} | SL {p.States[2]}";
     }
 }

@@ -3,7 +3,7 @@ namespace ASJR.Scanner;
 internal sealed partial class ScannerManager
 {
     readonly Dictionary<int,object> reportPositionContracts=new();
-    sealed record ReportMark(int RequestId,int DataType=0,double? Last=null,DateTimeOffset? At=null);
+    sealed record ReportMark(int RequestId,WorkspaceQuote Quote);
     readonly Dictionary<int,ReportMark> reportMarks=new();
     readonly Dictionary<int,int> reportMarkIds=new();
     public WorkspacePosition[] BookPositions=>chartBrokerPositions.Values.Where(p=>p.Quantity!=0&&ManagedAccountIds().Contains(p.Account,StringComparer.Ordinal)).ToArray();
@@ -12,13 +12,13 @@ internal sealed partial class ScannerManager
         if(!ApiConnected||HistoricalMode||!ib.Ready)return;
         // Prefer the existing chart quote; only subscribe for the remaining open positions.
         var wanted=BookPositions.Select(p=>p.ConId).Where(id=>id!=WorkspaceQuoteConId&&reportPositionContracts.ContainsKey(id)).Distinct().Take(24).ToHashSet();
-        foreach(int cid in reportMarks.Keys.Where(cid=>!wanted.Contains(cid)).ToArray())StopReportMark(cid);
+        foreach(int cid in reportMarks.Keys.Where(cid=>!wanted.Contains(cid)&&cid!=ActiveBookActionConId()).ToArray())StopReportMark(cid);
         foreach(int cid in wanted){
             if(reportMarks.ContainsKey(cid))continue;
-            int id=Id();reportMarks[cid]=new(id);reportMarkIds[id]=cid;
+            int id=Id();reportMarks[cid]=new(id,WorkspaceQuote.Empty);reportMarkIds[id]=cid;
             try{
                 object contract=reportPositionContracts[cid];
-                if(Str(contract,"SecType")=="STK"&&string.IsNullOrWhiteSpace(Str(contract,"Exchange"))){
+                if(Str(contract,"SecType")=="STK"&&Str(contract,"Exchange")!="SMART"){
                     var clone=typeof(object).GetMethod("MemberwiseClone",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(contract,null)!;
                     clone.GetType().GetProperty("Exchange")?.SetValue(clone,"SMART");contract=clone;
                 }
@@ -30,20 +30,56 @@ internal sealed partial class ScannerManager
         if(!reportMarks.Remove(cid,out var q))return;
         reportMarkIds.Remove(q.RequestId);ExpectCancel(q.RequestId);try{ib.CancelQuote(q.RequestId);}catch{}
     }
-    public void StopOrderBookMarks(){foreach(int cid in reportMarks.Keys.ToArray())StopReportMark(cid);}
+    int ActiveBookActionConId()=>recoveredClose?.Contract.ConId??(paperClose is {Done:false,Failed:false} close?close.Bracket.Contract.ConId:exitRestore?.Contract.ConId??0);
+    public void StopOrderBookMarks(){foreach(int cid in reportMarks.Keys.Where(cid=>cid!=ActiveBookActionConId()).ToArray())StopReportMark(cid);}
+    void ReleaseBookMarksWhenHidden(){if(!workspaceReportsVisible&&reportMarks.Count>0)StopOrderBookMarks();}
     bool HandleOrderBookMark(string name,object?[] a){
         if(name is not ("marketDataType" or "tickPrice" or "tickSize")||a.Length<2||!reportMarkIds.TryGetValue(Convert.ToInt32(a[0]),out var cid))return false;
-        var q=reportMarks[cid];int field=Convert.ToInt32(a[1]);
-        if(name=="marketDataType")reportMarks[cid]=q with{DataType=field,Last=null,At=null};
-        else if(name=="tickPrice"&&a.Length>=3&&field==4&&BrokerNumber(a[2]) is double price&&price>0)
-            reportMarks[cid]=q with{Last=price,At=DateTimeOffset.UtcNow};
+        var mark=reportMarks[cid];var q=mark.Quote;int field=Convert.ToInt32(a[1]);var now=DateTimeOffset.UtcNow;
+        if(name=="marketDataType")reportMarks[cid]=mark with{Quote=WorkspaceQuote.Empty with{DataType=field}};
+        else if(name=="tickPrice"&&a.Length>=3){
+            double? price=BrokerNumber(a[2]) is double n&&n>0?n:null;
+            q=field switch{1 or 66=>q with{Bid=price,BidAt=now},2 or 67=>q with{Ask=price,AskAt=now},4 or 68=>q with{Last=price,LastAt=now},_=>q};
+            reportMarks[cid]=mark with{Quote=q};
+        }
         return true;
     }
     public double? BookPositionMark(int cid){
         if(!ApiConnected||HistoricalMode)return null;
         var now=DateTimeOffset.UtcNow;
         if(WorkspaceQuoteConId==cid&&ChartQuote.DataType==1&&ChartQuote.LastAt.HasValue&&now-ChartQuote.LastAt.Value<=TimeSpan.FromSeconds(15)&&ChartQuote.Last is >0)return ChartQuote.Last;
-        return reportMarks.TryGetValue(cid,out var q)&&q.DataType==1&&q.At.HasValue&&now-q.At.Value<=TimeSpan.FromSeconds(15)&&q.Last is >0?q.Last:null;
+        return reportMarks.TryGetValue(cid,out var mark)&&mark.Quote.DataType==1&&mark.Quote.LastAt.HasValue&&now-mark.Quote.LastAt.Value<=TimeSpan.FromSeconds(15)&&mark.Quote.Last is >0?mark.Quote.Last:null;
+    }
+    // A close from either surface uses only the contract's matching real-time bid and ask.
+    WorkspaceQuote TradingQuote(int conId,DateTimeOffset now){
+        if(!ApiConnected||HistoricalMode)return WorkspaceQuote.Empty;
+        if(WorkspaceQuoteConId==conId&&ChartQuote.Fresh(now))return ChartQuote;
+        return reportMarks.TryGetValue(conId,out var mark)&&mark.Quote.Fresh(now)?mark.Quote:WorkspaceQuote.Empty;
+    }
+    public bool BookCloseInProgress=>recoveredClose!=null||paperClose is {Done:false,Failed:false};
+    object? BookCloseContract(WorkspacePosition position){
+        if(!reportPositionContracts.TryGetValue(position.ConId,out var raw)||Int(raw,"ConId")!=position.ConId||Str(raw,"SecType")!="STK"||Str(raw,"Currency")!="USD")return null;
+        try{var clone=typeof(object).GetMethod("MemberwiseClone",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.Invoke(raw,null);
+            if(clone==null)return null;
+            clone.GetType().GetProperty("Exchange")?.SetValue(clone,"SMART");
+            return Str(clone,"Exchange")=="SMART"?clone:null;
+        }catch(Exception ex){log.Write("WARN","Position close contract: "+ex.GetBaseException().Message);return null;}
+    }
+    public string BookClose(WorkspacePosition position){
+        if(TradingAccount!=position.Account||!ApiConnected||!ib.Ready||HistoricalMode)return "One verified connected IBKR account is required.";
+        if(PaperCloseBusy)return "Another broker order action is being reconciled; wait for its result.";
+        if(!chartBrokerPositions.TryGetValue((position.Account,position.ConId),out var current)||current.Quantity!=position.Quantity||current.Quantity==0)return "Position changed; refresh the position row.";
+        var now=DateTimeOffset.UtcNow;
+        if(now-chartPositionsAt>TimeSpan.FromSeconds(30)||now-chartOrdersAt>TimeSpan.FromSeconds(30))return "Wait for fresh IBKR position and order snapshots.";
+        if(PaperCloseKind(now) is not {} kind)return "US stock close unavailable outside the supported trading session.";
+        if(!CloseQuoteReady(position.ConId,kind,now))return "Fresh real-time bid/ask unavailable for this ticker; wait for its quote.";
+        if(BookCloseContract(current) is not {} raw)return "Only resolved USD stock/ETF positions are supported for direct close.";
+        var c=new WorkspaceContract(current.ConId,current.Symbol,raw);
+        var tracked=ActivePapers(current.ConId,current.Account).ToArray();
+        if(tracked.Length==0)return BeginRecoveredClose(c,current.Account,RecoveredPositionActionId,kind);
+        if(tracked.Length==1&&Math.Abs(RemainingPaper(tracked[0])-Math.Abs(current.Quantity))<.000001&&tracked[0].Draft.Buy==(current.Quantity>0))
+            return BeginPaperClose(c,current.Account,tracked[0].First,kind);
+        return "Position contains multiple unresolved brackets; use the exact chart position action.";
     }
     public (double Price,string Source) BookPositionBasis(WorkspacePosition p){
         double? fill=GrossFillReference(p.Account,p.ConId,p.Quantity);

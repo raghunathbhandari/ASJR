@@ -30,15 +30,15 @@ internal sealed partial class ScannerManager
         double? price=buy?q.Ask:q.Bid;
         return price is >0&&double.IsFinite(price.Value)?price:null;
     }
-    bool CloseQuoteReady(int conId,string kind,DateTimeOffset now)=>PaperCloseKind(now)==kind&&WorkspaceQuoteConId==conId&&CloseLimitPrice(ChartQuote,true,now).HasValue&&CloseLimitPrice(ChartQuote,false,now).HasValue;
+    bool CloseQuoteReady(int conId,string kind,DateTimeOffset now){var q=TradingQuote(conId,now);return PaperCloseKind(now)==kind&&CloseLimitPrice(q,true,now).HasValue&&CloseLimitPrice(q,false,now).HasValue;}
     public string BeginPaperClose(WorkspaceContract c,string account,int id,string kind){
-        if(!PaperCanClosePosition(c.ConId,id)||FindPaper(id) is not { } p||p.Account!=account)return "No verified filled paper entry to close.";
+        if(!PaperCanClosePosition(c.ConId,id)||FindPaper(id) is not { } p||p.Account!=account)return "No verified filled entry to close.";
         if(!CloseQuoteReady(c.ConId,kind,DateTimeOffset.UtcNow))return "Close session changed or matching fresh real-time bid/ask unavailable.";
-        paperClose=new(p,kind);paperMessage=$"Paper {kind} close requested: verifying position and working orders.";
+        paperClose=new(p,kind);paperMessage=$"Position {kind} close requested: verifying position and working orders.";
         Audit(p,0,kind+" CLOSE REQUEST",paperMessage,qty:RemainingPaper(p));return paperMessage;
     }
     void CloseFail(PaperClose c,string message){
-        c.Failed=true;c.Bracket.Failed=true;paperMessage="Paper close stopped — "+message+" Check Gateway/TWS immediately; do not resend.";
+        c.Failed=true;c.Bracket.Failed=true;paperMessage="Position close stopped — "+message+" Check Gateway/TWS immediately; do not resend.";
         AuditClose(c,"CLOSE UNCERTAIN",paperMessage);
     }
     void AuditClose(PaperClose c,string ev,string? detail=null,double? executed=null,double? qty=null){
@@ -96,7 +96,7 @@ internal sealed partial class ScannerManager
                 if(!CloseSnapshotReady(c))return;
                 if(!CheckCloseSnapshot(c,false,out _))return;
                 if(!CloseQuoteReady(p.Contract.ConId,c.Kind,now)){CloseFail(c,"Session or fresh quote unavailable before cancelling exits.");return;}
-                c.Stage=1;c.Deadline=now.AddSeconds(30);paperMessage="Paper close: cancelling attached exits.";
+                c.Stage=1;c.Deadline=now.AddSeconds(30);paperMessage="Position close: cancelling attached exits.";
             }
             if(c.Stage==1){
                 if(!CloseQuoteReady(p.Contract.ConId,c.Kind,now)){CloseFail(c,"Close session or matching fresh quote unavailable while cancelling exits.");return;}
@@ -107,7 +107,7 @@ internal sealed partial class ScannerManager
                     c.PendingLeg=leg;c.Deadline=now.AddSeconds(30);
                     Audit(p,leg,"CLOSE: CANCEL EXIT REQUEST");ib.CancelPaperOrder(p.First+leg);return;
                 }
-                c.Stage=2;c.Snapshot=default;c.Deadline=now.AddSeconds(30);paperMessage="Paper close: rechecking remaining position.";
+                c.Stage=2;c.Snapshot=default;c.Deadline=now.AddSeconds(30);paperMessage="Position close: rechecking remaining position.";
             }
             if(c.Stage==2){
                 if(!CloseSnapshotReady(c))return;
@@ -116,11 +116,11 @@ internal sealed partial class ScannerManager
                 if(!CloseQuoteReady(p.Contract.ConId,c.Kind,now)){CloseFail(c,"Close session or matching fresh quote unavailable after cancelling exits.");return;}
                 if(requestId>int.MaxValue-8||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8){CloseFail(c,"Order ID unavailable.");return;}
                 int id=Math.Max(nextBrokerOrderId,requestId+1);
-                c.Reference=CloseLimitPrice(ChartQuote,!p.Draft.Buy,now)!.Value;
+                c.Reference=CloseLimitPrice(TradingQuote(p.Contract.ConId,now),!p.Draft.Buy,now)!.Value;
                 var order=ib.BuildPaperPositionClose(id,p.Account,!p.Draft.Buy,qty,p.First,c.Kind,c.Reference);
                 requestId=id;nextBrokerOrderId=id+1;c.Id=id;closeOrders.Add(id,c);c.Quantity=qty;
                 c.Stage=3;c.Deadline=now.AddSeconds(30);
-                paperMessage=$"Paper {c.Kind} exit #{id} submitted{(c.Kind=="LMT"?$" at {c.Reference:0.####}":"")}; awaiting broker.";
+                paperMessage=$"Position {c.Kind} exit #{id} submitted{(c.Kind=="LMT"?$" at {c.Reference:0.####}":"")}; awaiting broker.";
                 AuditClose(c,c.Kind+" EXIT SUBMIT",p.Draft.Buy?"SELL":"BUY",qty:qty);
                 ib.PlacePaperOrder(id,p.Contract.Contract,order);
             }
@@ -162,11 +162,11 @@ internal sealed partial class ScannerManager
             if(c.State!=state){c.State=state;AuditClose(c,"IBKR "+state,executed:avg>0?avg:null,qty:filled);}
             if(c.Failed||c.Done)return true;
             if((state is "Submitted" or "PreSubmitted" or "Filled")&&!c.Acknowledged){c.Acknowledged=true;try{System.Media.SystemSounds.Beep.Play();}catch{}}
-            if(state=="Filled"&&filled==c.Quantity){c.Done=true;p.MarketExitFilled+=filled;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage=$"IBKR paper {c.Kind} exit filled #{id} | {filled} @ {avg:0.00}";}
+            if(state=="Filled"&&filled==c.Quantity){c.Done=true;p.MarketExitFilled+=filled;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage=$"IBKR {c.Kind} exit filled #{id} | {filled} @ {avg:0.00}";}
             else if(state is ("Cancelled" or "ApiCancelled")&&filled>=0&&filled<=c.Quantity){
                 // Confirmed terminal order, not an uncertain submission. A later explicit X re-verifies the broker remainder before sending anything.
                 c.Done=true;p.MarketExitFilled+=filled;p.ClosedAtMarket=RemainingPaper(p)==0;p.LastUpdate=DateTimeOffset.UtcNow;
-                paperMessage=$"Paper {c.Kind} close {state}; filled {filled:0.####}, bracket remainder {RemainingPaper(p):0.####}. Review position/protection before another close.";
+                paperMessage=$"Position {c.Kind} close {state}; filled {filled:0.####}, bracket remainder {RemainingPaper(p):0.####}. Review position/protection before another close.";
             }
             else if(state is "Inactive" or "Filled" or "Cancelled" or "ApiCancelled")CloseFail(c,$"{c.Kind} exit {state}, filled {filled:0.####}; verify remaining position.");
         }
@@ -244,7 +244,7 @@ internal sealed partial class ScannerManager
             if(actual==0){recoveredClose=null;paperMessage="Position already flat.";return;}
             if(!CloseQuoteReady(c.Contract.ConId,c.Kind,now)||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8){FailRecoveredClose(c,"Market session, quote or order ID unavailable.");return;}
             int id=Math.Max(nextBrokerOrderId,requestId+1);
-            double reference=CloseLimitPrice(ChartQuote,actual<0,now)!.Value;c.Reference=reference;
+            double reference=CloseLimitPrice(TradingQuote(c.Contract.ConId,now),actual<0,now)!.Value;c.Reference=reference;
             var order=ib.BuildPaperPositionClose(id,c.Account,actual<0,(int)Math.Abs(actual),0,c.Kind,reference);
             requestId=id;nextBrokerOrderId=id+1;c.ExitId=id;c.ExitQuantity=(int)Math.Abs(actual);c.Stage=2;c.Snapshot=default;c.Deadline=now.AddSeconds(c.Kind=="LMT"?30:60);
             paperMessage=$"Recovered {c.Kind} exit #{id} submitted{(c.Kind=="LMT"?$" at {reference:0.####}":"")}; awaiting broker position.";
