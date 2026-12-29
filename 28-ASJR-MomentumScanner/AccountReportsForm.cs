@@ -8,8 +8,9 @@ internal sealed class AccountReportsForm : Form
     readonly ScannerManager manager;
     readonly Func<bool> contextCurrent;
     readonly Label reportStatus=new(){AutoSize=true,Padding=new Padding(6,5,0,0)};
-    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Avg entry (IBKR)","L1 mark (if subscribed)","Unrealised estimate");
-    readonly DataGridView working=Grid("Account","Ticker","Order ID","Client","Side","Type","Quantity","Limit","Stop","Status");
+    readonly Label orderActionStatus=new(){Dock=DockStyle.Bottom,Height=28,AutoEllipsis=true,Padding=new Padding(6,5,0,0)};
+    readonly DataGridView positions=Grid("Account","Ticker","Currency","Quantity","Entry / Cost","Basis","Current price","Gain / Loss","Gain / Loss %");
+    readonly DataGridView working=Grid("Account","Ticker","Order ID","Client","Side","Type","Quantity","Limit","Stop","Status","P&L at exit","P&L %","Basis");
     readonly DataGridView executions=Grid("Account","Ticker","Execution ID","Side","Qty","Fill","Currency","Broker time (raw)","Received UK","Commission","Reported realised","Fee currency");
     readonly DataGridView history=Grid("Account","Ticker","Execution ID","Broker time (raw)","Reported realised","Commission","Currency");
     readonly DataGridView summary=Grid("Received UK date","Account","Currency","Execution rows","Rows with realised","Reported realised sum","Known fees","Missing fees");
@@ -32,18 +33,19 @@ internal sealed class AccountReportsForm : Form
         BuildReports();ScannerTheme.Get("Dark").Apply(this);
         Shown+=(_,_)=>{if(!manager.HistoricalMode)manager.RequestWorkspaceReports();Tick();timer.Start();};
         timer.Tick+=(_,_)=>Tick();
-        FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();manager.StopPortfolioAccounts();if(!stopped)manager.StopWorkspaceReports();};
+        FormClosed+=(_,_)=>{timer.Stop();timer.Dispose();manager.StopOrderBookMarks();manager.StopPortfolioAccounts();if(!stopped)manager.StopWorkspaceReports();};
     }
     void Tick()
     {
         if(stopped||!contextCurrent()||manager.HistoricalMode){
-            if(!stopped){stopped=true;manager.StopPortfolioAccounts();accountCards.Controls.Clear();manager.StopWorkspaceReports();positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();}
+            if(!stopped){stopped=true;manager.StopOrderBookMarks();manager.StopPortfolioAccounts();accountCards.Controls.Clear();manager.StopWorkspaceReports();positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();}
             reportStatus.Text="Connection / date changed — reopen Reports in live mode.";return;
         }
         reportStatus.Text=manager.WorkspaceReportStatus;
         if(portfolioView){manager.EnsurePortfolioAccounts();RenderAccountCards();}
         if(manager.WorkspaceReportRevision!=reportRevision){reportRevision=manager.WorkspaceReportRevision;RenderReports();}
-        UpdatePositionMarks(manager.ChartQuote);
+        manager.RefreshChartBrokerOrders();manager.EnsureOrderBookMarks();
+        UpdatePositionMarks();UpdateWorkingActions();
     }
     static ThemeButton Button(string label,Action action){var b=new ThemeButton{Text=label,AutoSize=true,Height=29};b.Click+=(_,_)=>action();return b;}
     static DataGridView Grid(params string[] columns){
@@ -52,28 +54,46 @@ internal sealed class AccountReportsForm : Form
         return g;
     }
     static string Fmt(double? n)=>n.HasValue?n.Value.ToString("0.##",CultureInfo.InvariantCulture):"";
-    double? Mark(WorkspacePosition p,WorkspaceQuote q)=>manager.WorkspaceQuoteConId==p.ConId&&q.Fresh(DateTimeOffset.UtcNow)&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<=TimeSpan.FromSeconds(15)?q.Last:null;
-    void UpdatePositionMarks(WorkspaceQuote q){
+    static string Signed(double? n)=>n.HasValue?n.Value.ToString("+0.00;-0.00;0.00",CultureInfo.InvariantCulture):"—";
+    static void PnlCell(DataGridViewCell cell,double? value,string suffix=""){
+        cell.Value=value.HasValue?Signed(value)+suffix:"—";
+        var theme=ScannerTheme.Get("Dark");cell.Style.ForeColor=value is >0?theme.Positive:value is <0?theme.Negative:theme.Text;
+    }
+    void UpdatePositionMarks(){
         foreach(DataGridViewRow row in positions.Rows){
             if(row.Tag is not WorkspacePosition p)continue;
-            double? mark=Mark(p,q);
-            row.Cells[5].Value=Fmt(mark);row.Cells[6].Value=Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null);
+            double? mark=manager.BookPositionMark(p.ConId);
+            var basis=manager.BookPositionBasis(p);
+            var pnl=mark.HasValue?ScannerManager.BookPnl(basis.Price,mark.Value,p.Quantity):null;
+            row.Cells[4].Value=Fmt(basis.Price);row.Cells[5].Value=basis.Source;row.Cells[6].Value=Fmt(mark);
+            PnlCell(row.Cells[7],pnl?.Amount);PnlCell(row.Cells[8],pnl?.Percent,"%");
+        }
+    }
+    void UpdateWorkingActions(){
+        foreach(DataGridViewRow row in working.Rows){
+            if(row.Tag is not WorkspaceOrder o)continue;
+            var pnl=manager.BookExitPnl(o);
+            PnlCell(row.Cells[10],pnl?.Amount);PnlCell(row.Cells[11],pnl?.Percent,"%");
+            row.Cells[12].Value=pnl?.Source??"—";
+            row.Cells[13].Value=manager.BookCanCancel(o)?"Cancel":"—";
         }
     }
     void BuildReports(){
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,WrapContents=false};
+        working.Columns.Add(new DataGridViewButtonColumn{Name="CancelOrder",HeaderText="Action",UseColumnTextForButtonValue=false,FlatStyle=FlatStyle.Flat});
+        working.CellContentClick+=(_,e)=>{if(stopped||!contextCurrent()||e.RowIndex<0||e.ColumnIndex!=working.Columns["CancelOrder"].Index||working.Rows[e.RowIndex].Tag is not WorkspaceOrder order||!manager.BookCanCancel(order))return;orderActionStatus.Text=manager.BookCancel(order);UpdateWorkingActions();};
         toolbar.Controls.AddRange([Button("Refresh",()=>{if(!stopped&&contextCurrent()&&!manager.HistoricalMode){manager.RequestWorkspaceReports();if(portfolioView){manager.StopPortfolioAccounts();manager.EnsurePortfolioAccounts();}}}),
             new Label{Text="Received UK from",AutoSize=true,Padding=new Padding(2,5,0,0)},from,new Label{Text="to",AutoSize=true,Padding=new Padding(2,5,0,0)},to,Button("Export CSV",Export),reportStatus]);
-        foreach(var (name,grid) in new[]{("Positions",positions),("Working Orders",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
+        foreach(var (name,grid) in new[]{("Positions",positions),("Order Book",working),("Executions",executions),("Trade History (broker P&L)",history),("Daily Summary (observed fills)",summary)}){
             var tab=new TabPage(name);tab.Controls.Add(grid);reportTabs.TabPages.Add(tab);
         }
         allTabs=reportTabs.TabPages.Cast<TabPage>().ToArray();
-        Controls.Add(reportTabs);Controls.Add(accountCards);Controls.Add(toolbar);
+        Controls.Add(reportTabs);Controls.Add(orderActionStatus);Controls.Add(accountCards);Controls.Add(toolbar);
         from.ValueChanged+=(_,_)=>RenderReports();to.ValueChanged+=(_,_)=>RenderReports();
     }
     public void SetPortfolioView(bool portfolio){
         if(allTabs.Length==0)return;
-        portfolioView=portfolio;accountCards.Visible=portfolio;
+        portfolioView=portfolio;accountCards.Visible=portfolio;orderActionStatus.Visible=!portfolio;
         if(portfolio){manager.EnsurePortfolioAccounts();RenderAccountCards();}else{manager.StopPortfolioAccounts();cardSignature="";}
         reportTabs.SuspendLayout();
         try{
@@ -128,12 +148,14 @@ internal sealed class AccountReportsForm : Form
     void RenderReports(){
         if(stopped||!contextCurrent()||manager.HistoricalMode)return;
         positions.Rows.Clear();working.Rows.Clear();executions.Rows.Clear();history.Rows.Clear();summary.Rows.Clear();
-        var q=manager.ChartQuote;
-        foreach(var p in manager.WorkspacePositions){
-            double? mark=Mark(p,q);
-            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,p.Average,Fmt(mark),Fmt(mark.HasValue?(mark-p.Average)*p.Quantity:null));positions.Rows[idx].Tag=p;
+        foreach(var p in manager.BookPositions){
+            int idx=positions.Rows.Add(p.Account,p.Symbol,p.Currency,p.Quantity,"","","","","");positions.Rows[idx].Tag=p;
         }
-        foreach(var o in manager.WorkspaceOrders.Where(x=>x.Status is not ("Filled" or "Cancelled" or "ApiCancelled")))working.Rows.Add(o.Account,o.Symbol,o.Id,o.ClientId,o.Action,o.Type,o.Quantity,Fmt(o.Limit),Fmt(o.Stop),o.Status);
+        foreach(var o in manager.BookOrders){
+            int idx=working.Rows.Add(o.Account,o.Symbol,o.Id,o.ClientId,o.Action,o.Type,o.Quantity,Fmt(o.Limit),Fmt(o.Stop),o.Status,"","","","");
+            working.Rows[idx].Tag=o;
+        }
+        UpdatePositionMarks();UpdateWorkingActions();
         var rows=manager.WorkspaceExecutions.Where(x=>{var day=CachedChartMath.UKTime(x.Received).Date;return (!from.Checked||day>=from.Value.Date)&&(!to.Checked||day<=to.Value.Date);}).ToArray();
         foreach(var x in rows){
             executions.Rows.Add(x.Account,x.Symbol,x.ExecId,x.Side,x.Quantity,x.Price,x.Currency,x.BrokerTime,CachedChartMath.UKTime(x.Received).ToString("dd MMM yyyy HH:mm:ss"),Fmt(x.Commission),Fmt(x.Realized),x.CommissionCurrency);

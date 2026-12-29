@@ -481,7 +481,7 @@ internal sealed partial class ScannerManager : IDisposable
         if(terminated)return;
         try{
             PaperEvent(name,a);
-            if(HandlePortfolioEvent(name,a)||HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
+            if(HandleOrderBookMark(name,a)||HandlePortfolioEvent(name,a)||HandleWorkspaceHistoryEvent(name,a)||HandleWorkspaceEvent(name,a))return;
             switch(name) {
                 case "portOpen":
                     PortReachable=true;ConnectionState="PORT OPEN";Status="TCP port reachable — establishing IBKR API";log.Write("INFO",Status);break;

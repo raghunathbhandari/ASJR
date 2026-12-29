@@ -81,12 +81,12 @@ function orderText(d,price){
  if(d.name==="Entry"&&d.side&&d.quantity>0){
   const prefix=side+" | "+Number(d.quantity.toFixed(4))+" | ";
   if(d.closePosition){
-   if(!(d.entryReference>0))return prefix+"COST | P&L —";
+   const cost=!(d.entryReference>0),basis=cost?d.price:d.entryReference;
    const mark=quote?.price;
-   if(!Number.isFinite(mark)||mark<=0||!(d.price>0))return prefix+"POS | P&L —";
-   const diff=d.side*(mark-d.price),amount=diff*d.quantity,pct=diff/d.price*100;
+   if(!Number.isFinite(mark)||mark<=0||!Number.isFinite(basis)||basis<=0)return prefix+(cost?"COST":"POS")+" | P&L —";
+   const diff=d.side*(mark-basis),amount=diff*d.quantity,pct=diff/basis*100;
    const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
-   return prefix+signed(amount,"$","")+" | "+signed(pct,"","%");
+   return prefix+(cost?"COST | ":"")+signed(amount,"$","")+" | "+signed(pct,"","%");
   }
   return prefix+(d.orderType||"LMT");
  }

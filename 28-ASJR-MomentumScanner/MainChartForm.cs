@@ -40,7 +40,7 @@ internal sealed class MainChartForm : Form
     bool webUnavailable;
     ChartOrderDraft? draft;
     bool? direction;
-    bool updating,closed,started,subscribed,contextLost,confirming;
+    bool updating,closed,started,subscribed,contextLost;
     int lookupRevision=-1,historyRevision=-1;
     bool chartHasCandles;
     string? pendingTicker,waitingForConnection;
@@ -132,36 +132,16 @@ internal sealed class MainChartForm : Form
         if(recovered||leg==0&&manager.PaperCanClosePosition(c.ConId,orderId)){
             string? kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
             if(kind==null){notice.Text="US stock close unavailable outside 04:00–20:00 New York time.";return;}
-            string method=kind=="MKT"?"market order":"extended-hours limit order at the current bid (long) or ask (short)";
-            string closeWarning=kind=="LMT"?"\nLimit execution is not guaranteed. If not confirmed filled within 30 seconds, the app will request cancellation of the remaining exit.":"";
-            string position=recovered?"entire recovered net position":"filled position";
-            if(MessageBox.Show(this,$"PAPER {c.Symbol}: close {position} using a {method}?\nAttached exits will be cancelled first and remaining quantity verified. If closure fails, verify IBKR immediately; protection may be removed."+closeWarning,"Confirm paper position close",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=recovered?manager.BeginRecoveredClose(c,account,orderId,kind):manager.BeginPaperClose(c,account,orderId,kind);
             return;
         }
         if(manager.PaperCanCancelRecovered(c.ConId,orderId)){
-            if(MessageBox.Show(this,$"PAPER {c.Symbol}: cancel recovered working order #{orderId}? IBKR may cancel linked exits; ASJR will try to restore the other exit only if broker state is verified. There may be a protection gap. Verify remaining orders.","Confirm recovered order cancellation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=manager.CancelRecoveredPaperOrder(c,account,orderId);
             return;
         }
         if(!manager.PaperCanCancelLeg(c.ConId,leg,orderId))return;
-        string warning=leg==0?"Cancel this unfilled entry? A fill can race cancellation; verify attached exits.":"Cancel this working or held protective order? The linked sibling may also cancel. The position can remain open without protection. Verify both exits in Gateway/TWS.";
-        if(MessageBox.Show(this,$"PAPER {c.Symbol} {name} #{orderId}\n"+warning,"Confirm paper cancellation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         if(!contextCurrent()||selected?.ConId!=c.ConId||manager.PaperAccount!=account)return;
         notice.Text=manager.CancelPaperLeg(c,account,leg,orderId);RefreshActivity();
-    }
-    // One editable price confirmation for either a local bracket leg or a recovered broker order.
-    double? ConfirmWorkingPrice(WorkspaceContract c,string name,int orderId,double price){
-        using var dialog=new Form{Text=name.StartsWith("Add ",StringComparison.Ordinal)?$"{c.Symbol} {name}":$"Modify {c.Symbol} {name} #{orderId}",Width=380,Height=190,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,StartPosition=FormStartPosition.CenterParent};
-        var layout=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(12)};
-        var field=new TextBox{Width=330,Text=ChartOrderDraft.Round(price).ToString("0.00",CultureInfo.InvariantCulture)};
-        var info=new Label{Text=name.StartsWith("Add ",StringComparison.Ordinal)?"Enter the price for the new paper exit. Broker verification is required.":"Enter the new price. The same broker order ID is retained; execution is not guaranteed.",AutoSize=true,MaximumSize=new Size(330,0)};
-        var buttons=new FlowLayoutPanel{Width=330,Height=35,WrapContents=false};
-        var ok=new ThemeButton{Text="OK (paper)",Width=145,DialogResult=DialogResult.OK};var cancel=new ThemeButton{Text="Cancel",Width=145,DialogResult=DialogResult.Cancel};
-        buttons.Controls.AddRange([ok,cancel]);layout.Controls.AddRange([info,field,buttons]);dialog.Controls.Add(layout);dialog.AcceptButton=ok;dialog.CancelButton=cancel;ScannerTheme.Get("Dark").Apply(dialog);
-        field.SelectAll();
-        if(dialog.ShowDialog(this)!=DialogResult.OK)return null;
-        return double.TryParse(field.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out double result)&&double.IsFinite(result)&&result>0?ChartOrderDraft.Round(result):null;
     }
     void MoveChartOrder(string name,double price,int orderId){
         if(!contextCurrent()||selected is not { } c||!double.IsFinite(price)||price<=0)return;
@@ -175,14 +155,13 @@ internal sealed class MainChartForm : Form
         var tracked=recovered?null:manager.PaperEditable(c.ConId,orderId-leg);
         if(!recovered&&(tracked==null||!manager.PaperCanMoveLeg(c.ConId,leg,orderId)))return;
         double chosen=ChartOrderDraft.Round(price);
-        if(leg==0){if(ConfirmWorkingPrice(c,name,orderId,price) is not double confirmed)return;chosen=confirmed;}
         if(!contextCurrent()||selected?.ConId!=c.ConId||manager.PaperAccount!=account)return;
         var current=manager.PaperDisplay(c.ConId).FirstOrDefault(x=>x.Name==name&&x.OrderId==orderId&&x.Movable);
-        if(current==null||current.Price!=original.Price){notice.Text="Broker order changed during confirmation; drag again.";return;}
+        if(current==null||current.Price!=original.Price){notice.Text="Broker order changed; drag again.";return;}
         if(Math.Abs(chosen-current.Price)<.005)return;
         if(recovered)notice.Text=manager.MoveRecoveredPaperOrder(c,account,orderId,chosen);
         else if(tracked!=null&&manager.PaperEditable(c.ConId,orderId-leg)==tracked)notice.Text=manager.ModifyPaper(c,tracked.Move(name,chosen),account,orderId-leg);
-        else notice.Text="Broker bracket changed during confirmation; review again.";
+        else notice.Text="Broker bracket changed; review again.";
         RefreshActivity();
     }
     void AddExit(bool isStop){
@@ -197,7 +176,14 @@ internal sealed class MainChartForm : Form
         var reference=lines[0];bool buy=reference.Side>0;
         double pct=(double)(isStop?slPercent.Value:tpPercent.Value)/100;
         double initial=reference.Price*(1+(isStop?(buy?-1:1):(buy?1:-1))*pct);
-        if(ConfirmWorkingPrice(c,isStop?"Add SL":"Add TP",reference.OrderId,initial) is not double price)return;
+        var field=isStop?stop:target;
+        double price=ChartOrderDraft.Round(initial);
+        if(!string.IsNullOrWhiteSpace(field.Text)){
+            if(!double.TryParse(field.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out price)||!double.IsFinite(price)||price<=0){notice.Text="Enter a valid exit price.";return;}
+            price=ChartOrderDraft.Round(price);
+        }else if(isStop&&reference.ClosePosition&&manager.ChartQuote.Fresh(DateTimeOffset.UtcNow)){
+            var q=manager.ChartQuote;price=ChartOrderDraft.Round(buy?Math.Min(initial,q.Bid!.Value*(1-pct)):Math.Max(initial,q.Ask!.Value*(1+pct)));
+        }
         if(contextCurrent()&&selected?.ConId==c.ConId&&manager.PaperAccount==account)notice.Text=manager.AddIndependentExit(c,account,isStop,price);
         RefreshActivity();
     }
@@ -210,13 +196,7 @@ internal sealed class MainChartForm : Form
         if(!modifying&&manager.PaperStartBlock(contract.ConId,d.Buy,account) is { } block){notice.Text=block;return;}
         string? session=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
         if(!modifying&&session==null){notice.Text="New orders require US pre-market, regular or after-hours.";return;}
-        var effective=modifying?d:ScannerManager.EffectiveEntryDraft(d,session!);
-        string entryKind=effective.Market?"MARKET":d.Market?"MARKETABLE LIMIT (Outside RTH)":"LIMIT (Outside RTH eligible)";
-        string details=$"{(modifying?"MODIFY #"+first:"SUBMIT")} PAPER | {account}\n{contract.Symbol} {(d.Buy?"BUY":"SELL")} {d.Quantity} {entryKind}\nEntry {d.Entry:0.00} {(effective.Market?"(reference only)":"")}\nSL {(includeSL?d.Stop.ToString("0.00",CultureInfo.InvariantCulture):"None")} | TP {(includeTP?d.Target.ToString("0.00",CultureInfo.InvariantCulture):"None")}\nDAY entry, GTC exits. Limit TP eligible outside RTH; plain SL regular hours only. Execution not guaranteed.";
-        confirming=true;DialogResult decision;
-        try{decision=MessageBox.Show(this,details,"Confirm IBKR paper order",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);}finally{confirming=false;}
-        if(decision!=DialogResult.OK)return;
-        if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.PaperAccount!=account||draft!=d||editBroker!=modifying||editFirst!=first){notice.Text="Order context or price changed — review and confirm again.";return;}
+        if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.PaperAccount!=account||draft!=d||editBroker!=modifying||editFirst!=first){notice.Text="Order context or price changed — review and submit again.";return;}
         string message=modifying?manager.ModifyPaper(contract,d,account,first):manager.SubmitPaper(contract,d,account,session!,includeSL,includeTP);
         ClearDraft();notice.Text=message;brokerNotice.Text=manager.PaperOrderMessage;
     }
@@ -369,7 +349,7 @@ internal sealed class MainChartForm : Form
             string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType));
             if(signature!=paperLineSignature){paperLineSignature=signature;SendTradeLines(lines);}
         }
-        if(!confirming&&draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
+        if(draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
             double mark=draft.Buy?q.Ask!.Value:q.Bid!.Value;
             if(ChartOrderDraft.Round(mark)!=draft.Entry){draft=draft with{Entry=ChartOrderDraft.Round(mark)};DisplayDraft();}
         }

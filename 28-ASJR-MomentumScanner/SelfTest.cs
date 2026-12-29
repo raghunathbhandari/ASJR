@@ -8,6 +8,13 @@ internal static class SelfTest
         Check(version is {Major:2,Build:>=1},"numbered V2 assembly version");
         Check(ScannerManager.NormalizeWorkspaceSymbol(" ant ")=="ANT"&&ScannerManager.NormalizeWorkspaceSymbol("COHR")=="COHR","MainChart manual ticker normalization");
         Check(ScannerManager.NormalizeWorkspaceSymbol("BRK B")=="BRK B"&&ScannerManager.NormalizeWorkspaceSymbol("")==null&&ScannerManager.NormalizeWorkspaceSymbol("ANT<script>")==null,"MainChart typed ticker validation");
+        var costPnl=ScannerManager.BookPnl(140.18,140.39,-1);
+        Check(costPnl.HasValue&&Math.Abs(costPnl.Value.Amount+.21)<.000001,"recovered short cost-based gain/loss");
+        var longPnl=ScannerManager.BookPnl(141.46,141.87,2);
+        Check(longPnl.HasValue&&Math.Abs(longPnl.Value.Amount-.82)<.000001,"gain/loss uses actual signed position quantity");
+        Check(ScannerManager.BookPnl(140.18,0,-1)==null,"invalid quote does not manufacture P&L");
+        var costLine=new ChartTradeLine("Entry",140.18,System.Drawing.Color.IndianRed,false,true,ClosePosition:true,Side:-1,Quantity:1,OrderType:"POS");
+        Check(costLine.DisplayText(140.18,140.39).Contains("COST | −$0.21")&&costLine.DisplayText(140.18).Contains("P&L —"),"recovered line shows cost-based gain/loss only with mark");
         var shortFill=ScannerManager.ApplyGrossFill(0,0,-1,141.18);
         Check(shortFill.Quantity==-1&&Math.Abs(shortFill.Average-141.18)<.000001,"short position uses actual execution price, not commission cost");
         var addedFill=ScannerManager.ApplyGrossFill(-1,141.18,-1,141.20);

@@ -282,7 +282,7 @@ internal sealed partial class ScannerManager
                 executed:p.AvgFill[leg],qty:p.Filled[leg]>0?p.Filled[leg]:null);}
         if(p.EditLeg==leg&&IsTerminal(p.States[leg]))p.EditLeg=-1;
         if(p.CancelPending&&p.CancelLeg==leg&&IsTerminal(p.States[leg])){
-            p.CancelPending=false;p.CancelLeg=-1;Audit(p,leg,p.States[leg]=="Filled"?"CANCEL RACED FILL":"CANCEL CONFIRMED","Verify attached orders at broker.");
+            p.CancelPending=false;p.CancelLeg=-1;if(p.States[leg]!="Filled")try{System.Media.SystemSounds.Beep.Play();}catch{}Audit(p,leg,p.States[leg]=="Filled"?"CANCEL RACED FILL":"CANCEL CONFIRMED","Verify attached orders at broker.");
         }
         if(p.Failed)return;
         if(!p.Confirmed&&p.Seen.All(x=>x)&&p.States.All(x=>x is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled")){

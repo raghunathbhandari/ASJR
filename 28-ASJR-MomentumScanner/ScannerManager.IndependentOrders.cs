@@ -80,6 +80,7 @@ internal sealed partial class ScannerManager
     }
     void ObserveIndependent(WorkspaceOrder o){
         if(o.ClientId!=config.Int("Connection","ClientId")||!independentPending.TryGetValue(o.Id,out var p)||p.Account!=o.Account||p.Contract!=o.ConId)return;
+        BeepOrderAcknowledgement(o.Id,o.Status);
         if(o.Status is "Submitted" or "PreSubmitted" or "Filled" or "Cancelled" or "ApiCancelled"){
             independentPending.Remove(o.Id);independentChangedAt=DateTimeOffset.UtcNow;paperMessage=$"IBKR {o.Status} #{o.Id}";
         }
@@ -183,8 +184,15 @@ internal sealed partial class ScannerManager
         SendIndependentExit(r.Contract,r.Account,buy,(int)qty,parent,r.Keep.Type=="STP",r.Price,"ASJR-EXIT-"+r.Account+"-"+Math.Max(nextBrokerOrderId,requestId+1));
     }
     readonly Dictionary<int,string> terminalIndependent=new();
+    readonly HashSet<(int,string)> orderBeepAcks=new();
+    void BeepOrderAcknowledgement(int id,string status){
+        string? action=(status is "Submitted" or "PreSubmitted" or "Filled")&&independentRequests.ContainsKey(id)?"Accepted":
+            (status is "Cancelled" or "ApiCancelled")&&recoveredCancelRequested.Contains(id)?"Cancelled":null;
+        if(action!=null&&orderBeepAcks.Add((id,action)))try{System.Media.SystemSounds.Beep.Play();}catch{}
+    }
     void ObserveIndependentStatus(int id,int client,string status){
         if(client!=config.Int("Connection","ClientId"))return;
+        BeepOrderAcknowledgement(id,status);
         if(IsTerminal(status))terminalIndependent[id]=status;
         if(independentRequests.ContainsKey(id))paperMessage=$"IBKR {status} #{id}";
         if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;}

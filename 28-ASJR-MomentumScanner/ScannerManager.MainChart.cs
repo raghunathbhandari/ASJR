@@ -176,6 +176,7 @@ internal sealed partial class ScannerManager
                 if(a.Length<4)return true;
                 var account=Convert.ToString(a[0])??"";var c=a[1];int cid=Int(c,"ConId");
                 if(cid>0&&BrokerNumber(a[2]) is { } qty){
+                    if(c!=null)reportPositionContracts[cid]=c;
                     var p=new WorkspacePosition(account,cid,Str(c,"Symbol"),Str(c,"Currency"),qty,BrokerNumber(a[3])??0);
                     workspacePositions[(account,cid)]=p;
                     if(positionsDone){chartBrokerPositions[(account,cid)]=p;chartPositionsAt=DateTimeOffset.UtcNow;CheckGrossPosition(account,cid,qty);}

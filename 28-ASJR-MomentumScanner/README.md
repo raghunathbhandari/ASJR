@@ -1,5 +1,12 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.33 — chart and Order Book P&L, direct paper actions
+
+- Recovered chart positions show estimated amount and percent from broker AvgCost and fresh real-time last; COST distinguishes this from gross fill-based P&L. Stale/unavailable marks remain blank.
+- Reports → Order Book shows projected P&L on identified protective exits (not entry orders), basis, and a Cancel action for verified cancellable paper orders. Position rows show live mark, amount, percent, and fill/cost basis. Up to 24 additional real-time subscriptions are requested for non-chart open positions; no delayed or stale marks are presented as current. Portfolio stays read-only.
+- The existing OK (paper) entry preview action submits without a modal. Chart X, working order price drags and Add TP/SL no longer open order confirmation dialogs. Add TP/SL uses typed price if provided or the default percentage. Order Book Cancel is direct. Beeps are issued for broker acknowledgements, not optimistic UI clicks. Paper-only validation, fresh quotes and reconciliation safeguards remain.
+- Broker-side cascade cancellation and possible temporary protection gap still apply; no atomic independent OCA cancellation is promised.
+
 ## Release 2.0.32 — requested limit versus actual execution
 
 - New independent orders retain the confirmed in-memory request price by account, contract, client and broker order ID. Matching execution logs show both the requested price and actual fill. Recovered close orders also retain their requested limit.
