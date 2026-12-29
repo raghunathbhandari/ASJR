@@ -32,6 +32,10 @@ Discover candidates using the IBKR scanner, review momentum/news/volume and open
 
 Total 6 seconds: 1 second to acknowledgement, 5 seconds thereafter. Submission goes directly to IBKR without waiting for scanner cycle. Extended-hours MKT uses a marketable limit order; a fill is not guaranteed. UI refresh target is separate from broker execution latency and is not a measured guarantee.
 
+## Development knowledge
+
+See [DEVELOPMENT_AND_LEARNING.md](DEVELOPMENT_AND_LEARNING.md) for the consolidated development history, locked architecture, observed issues, engineering lessons and safeguards.
+
 ## Validation and handover
 
 See [SESSION_HANDOVER.md](SESSION_HANDOVER.md) for outstanding runtime checks and next-session priorities. Earlier V2 patch-by-patch history is not available in the supplied handover; do not invent release numbers.
