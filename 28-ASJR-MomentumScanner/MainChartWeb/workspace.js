@@ -84,7 +84,10 @@ function orderText(d,price){
   const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
   return d.name+" | "+signed(amount,"$","")+" | "+signed(pct,"","%");
  }
- return d.caption||d.name;
+ // The complete broker identity remains in the tooltip; keep the chart tag compact.
+ if(d.name==="TP"||d.name==="SL")return d.name+" | —";
+ if(d.name==="Entry"&&d.side)return side+" | "+(d.closePosition?"POS":d.orderType||"ORDER");
+ return d.name;
 }
 function drawOrders(p){
  if(!p.main||!p.scale)return;
@@ -118,7 +121,7 @@ function drawOrders(p){
     const getPrice=ev=>p.scale.price(Math.max(0,Math.min(p.scale.floor,start+ev.clientY-origin)));
     let moved=false;
     grip.onpointermove=ev=>{if(Math.abs(ev.clientY-origin)<3&&!moved)return;moved=true;const value=getPrice(ev);if(Number.isFinite(value)&&value>0){
-      const yy=p.scale.y(value);line.style.top=yy+"px";head.style.top=(Math.max(15,Math.min(p.scale.floor-15,yy))-yy)+"px";label.textContent=orderText(current,value);price.textContent=value.toFixed(2);
+      const yy=p.scale.y(value);line.style.top=yy+"px";head.style.top=(Math.max(12,Math.min(p.scale.floor-12,yy))-yy)+"px";label.textContent=orderText(current,value);price.textContent=value.toFixed(2);
     }};
     const finish=(ev,commit)=>{
      if(p.dragging!==row)return;p.dragging=null;grip.onpointermove=grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=null;
@@ -135,17 +138,26 @@ function drawOrders(p){
   row.d=d;row.line.classList.toggle("drag",!!d.movable);
   const color=d.name==="TP"?"#28754e":d.name==="SL"?"#9a3b48":d.side===-1?"#9a3b48":d.side===1?"#28754e":d.color;
   row.line.style.setProperty("--order-color",color);
-  row.line.style.width=Math.max(0,p.host.clientWidth-4)+"px";row.stroke.style.right=Math.max(0,p.host.clientWidth-p.scale.axis)+"px";row.line.style.top=y+"px";
+  row.line.style.width=Math.max(0,p.host.clientWidth-4)+"px";row.line.style.top=y+"px";
   row.label.textContent=orderText(d,d.price);row.price.textContent=d.price.toFixed(2);row.label.title=d.caption||d.name;row.price.title=d.movable?"Drag to change order price":String(d.price);
   const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>0;
   for(const b of row.buttons){b.setAttribute("aria-disabled",String(!allowed));b.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+" #"+d.orderId+" (confirmation required)":"Not currently actionable — check order/connection in IBKR";b.setAttribute("aria-label",b.title);}
-  rows.push({row,y,display:Math.max(15,Math.min(p.scale.floor-15,y))});
+  rows.push({row,y,display:Math.max(12,Math.min(p.scale.floor-12,y))});
  }
  for(const [key,row] of p.orderRows)if(!keys.has(key)){row.line.remove();p.orderRows.delete(key);}
+ // Only reserve the width actually needed by the longest visible description and price.
+ if(rows.length){
+  const ctx=(p.orderMeasure||(p.orderMeasure=document.createElement("canvas").getContext("2d")));
+  const style=getComputedStyle(rows[0].row.label);ctx.font=style.fontSize+" "+style.fontFamily;
+  const labelWidth=Math.ceil(Math.max(...rows.map(({row})=>ctx.measureText(row.label.textContent).width)))+14;
+  const priceWidth=Math.ceil(Math.max(...rows.map(({row})=>ctx.measureText(row.price.textContent).width)))+12;
+  p.orders.style.setProperty("--order-price-width",priceWidth+"px");
+  p.orders.style.setProperty("--order-group-width",(labelWidth+priceWidth+66)+"px");
+ }
  // Keep close price levels independently clickable without changing the actual order price.
- rows.sort((a,b)=>a.y-b.y);const spacing=Math.min(34,Math.max(1,(p.scale.floor-30)/Math.max(1,rows.length-1)));
+ rows.sort((a,b)=>a.y-b.y);const spacing=Math.min(27,Math.max(1,(p.scale.floor-24)/Math.max(1,rows.length-1)));
  for(let i=1;i<rows.length;i++)rows[i].display=Math.max(rows[i].display,rows[i-1].display+spacing);
- if(rows.length&&rows.at(-1).display>p.scale.floor-15){rows.at(-1).display=p.scale.floor-15;for(let i=rows.length-2;i>=0;i--)rows[i].display=Math.min(rows[i].display,rows[i+1].display-spacing);}
+ if(rows.length&&rows.at(-1).display>p.scale.floor-12){rows.at(-1).display=p.scale.floor-12;for(let i=rows.length-2;i>=0;i--)rows[i].display=Math.min(rows[i].display,rows[i+1].display-spacing);}
  for(const {row,y,display} of rows)row.head.style.top=(display-y)+"px";
 }
 try{
