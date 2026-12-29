@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.37 — compact order segment near the right third
+
+- Owner's 2.0.36 screenshot showed order heads too far left. Start order heads approximately 62% across the plot (as in the marked red box), shifting inward on narrow charts or for long labels to preserve room for the two X controls, short connector and plain bold price; the native scale remains untouched. Native fallback mirrors the responsive positioning. No order mapping, drag/cancel/close, candle, ticker or broker logic changes. 2.0.36 Windows CI passed; 2.0.37 visual acceptance remains with owner.
+
 ## Release 2.0.36 — single MainChart navigation and left order controls
 
 - Every V2 scanner View/Eye mouse click or Enter/Space loads the selected ticker in the existing MainChart (same ticker refreshes candles/history and broker orders); opens MainChart only if absent or stale connection/date context. The separate cached viewer route is removed from scanner UI; its native renderer remains MainChart fallback. TradingView ticker double-click links unchanged.

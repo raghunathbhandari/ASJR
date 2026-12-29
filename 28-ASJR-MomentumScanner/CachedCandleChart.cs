@@ -498,8 +498,10 @@ internal sealed class CandlePlot : Control
             .Where(x=>double.IsFinite(x.Price)&&x.Price>=lo&&x.Price<=hi).OrderByDescending(x=>x.Price).ToArray();
         float priceW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Price.ToString("0.00"),priceFont).Width)+8;
         float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price,livePrice),orderFont).Width)+10;
-        float edge=priceRect.Right-4,priceX=edge-priceW,orderX=priceRect.Left+4;
-        float groupW=Math.Min(desiredLabelW+2*buttonW+2*gap,Math.Max(0,priceX-orderX-8));
+        float edge=priceRect.Right-4,priceX=edge-priceW,plotStart=priceRect.Left+4;
+        float plotWidth=Math.Max(0,edge-plotStart),desiredGroupW=desiredLabelW+2*buttonW+2*gap;
+        float orderX=plotStart+Math.Max(0,Math.Min(plotWidth*.62f,Math.Min(plotWidth*.80f-desiredGroupW,plotWidth-priceW-desiredGroupW-12)));
+        float groupW=Math.Min(desiredGroupW,Math.Max(0,priceX-orderX-12));
         float labelW=Math.Max(0,groupW-2*buttonW-2*gap);
         var centers=visibleOrders.Select(x=>Math.Clamp(Y(x.Price),priceRect.Top+rowH/2,Math.Max(priceRect.Top+rowH/2,priceRect.Bottom-rowH/2))).ToArray();
         float spacing=Math.Min(rowH+3,Math.Max(1,(priceRect.Height-rowH)/Math.Max(1,centers.Length-1)));

@@ -4,12 +4,12 @@ footer{display:flex;gap:12px}footer span{min-width:0;overflow:hidden;text-overfl
 
 .brick{width:55px;height:20px;background:#171b1e;color:#c8d0d7;border:1px solid #41494e;font-size:10px}.hist-panel{flex:none;min-height:45px;display:flex;flex-direction:column;overflow:hidden;background:#111315}.hist-panel[hidden],.grip[hidden],.brick[hidden]{display:none}.hist-title{flex:none;height:17px;padding:1px 4px;font-size:10px;color:#a9b6bf;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hist-canvas{width:100%;height:0;flex:1;min-height:0}.grip{height:6px;flex:none;background:#343b42;cursor:ns-resize;touch-action:none}.grip:hover{background:#70b69a}#main .plot{min-height:90px}
 
-/* Left-hand order controls; right-hand price text remains inside the plot, never over the price scale. */
-.order-line{position:absolute;left:4px;height:0;pointer-events:none}
-.order-stroke{position:absolute;left:0;right:calc(var(--order-price-width,0px) + 3px);height:1px;top:0;background:var(--order-color);opacity:.75}
+/* Order heads start near 62% of the plot; move inward only to fit wider labels. Price text remains inside the plot. */
+.order-line{position:absolute;left:4px;height:0;pointer-events:none;--order-start:max(0px,min(62%,calc(80% - var(--order-group-width,0px)),calc(100% - var(--order-price-width,0px) - var(--order-group-width,0px) - 12px)))}
+.order-stroke{position:absolute;left:var(--order-start);right:calc(var(--order-price-width,0px) + 3px);height:1px;top:0;background:var(--order-color);opacity:.75}
 .order-leader,.order-price-leader{position:absolute;width:1px;background:var(--order-color);pointer-events:none}
-.order-leader{left:0}.order-price-leader{right:calc(var(--order-price-width,0px) + 3px)}
-.order-head{position:absolute;left:0;width:min(var(--order-group-width,0px),max(0px,calc(100% - var(--order-price-width,0px) - 12px)));height:24px;display:grid;grid-template-columns:minmax(0,1fr) 23px 23px;gap:3px;align-items:center;transform:translateY(-50%);pointer-events:none}
+.order-leader{left:var(--order-start)}.order-price-leader{right:calc(var(--order-price-width,0px) + 3px)}
+.order-head{position:absolute;left:var(--order-start);width:min(var(--order-group-width,0px),max(0px,calc(100% - var(--order-start) - var(--order-price-width,0px) - 12px)));height:24px;display:grid;grid-template-columns:minmax(0,1fr) 23px 23px;gap:3px;align-items:center;transform:translateY(-50%);pointer-events:none}
 .order-head::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:var(--order-color);z-index:-1}
 .order-label,.order-cancel{height:24px;border:0;border-radius:3px;background:var(--order-color);color:white;font:13px "Segoe UI",system-ui,sans-serif;line-height:24px;white-space:nowrap}
 .order-label{padding:0 6px;overflow:hidden;text-overflow:ellipsis;grid-column:1}
