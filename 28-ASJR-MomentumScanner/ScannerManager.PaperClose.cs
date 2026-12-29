@@ -10,22 +10,21 @@ internal sealed partial class ScannerManager
         public DateTimeOffset Deadline=DateTimeOffset.UtcNow.AddSeconds(30),Snapshot;
         public double Reference;
         public double? OtherNet;
-        public bool Done,Failed,Seen,Acknowledged;
+        public bool Done,Failed,Seen,Acknowledged,WorkingLimit;
         public string State="";
     }
     PaperClose? paperClose;
     readonly Dictionary<int,PaperClose> closeOrders=new();
-    bool ActualCloseBusy=>paperClose is {Done:false,Failed:false}||recoveredClose!=null;
+    bool ActualCloseBusy=>paperClose is {Done:false,Failed:false,WorkingLimit:false}||recoveredClose!=null;
     bool PaperCloseBusy=>IndependentChanging||ActualCloseBusy;
     static double RemainingPaper(PaperBracket p)=>p.Filled[0]-p.Filled[1]-p.Filled[2]-p.MarketExitFilled;
-    public bool PaperCanClosePosition(int conId,int id)=>(!PaperCloseBusy||PairXRecoveryAvailable&&PaperAccount is {} pairAccount&&!uncertainPairIds.ContainsKey((pairAccount,conId))&&!(exitPairRebuild is {} r&&r.Account==pairAccount&&r.Contract.ConId==conId))&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&IsTerminal(p.States[0])&&RemainingPaper(p)>0;
-    // Use New York exchange time, not UK clock time. Overnight routing is deliberately not enabled.
-    internal static string? PaperCloseKind(DateTimeOffset now){
+    public bool PaperCanClosePosition(int conId,int id)=>(!PaperCloseBusy||PairXRecoveryAvailable&&PaperAccount is {} pairAccount&&!uncertainPairIds.ContainsKey((pairAccount,conId))&&!(exitPairRebuild is {} r&&r.Account==pairAccount&&r.Contract.ConId==conId))&&ApiConnected&&ib.Ready&&!HistoricalMode&&FindPaper(id) is {Confirmed:true,Failed:false,EditLeg:<0,CancelPending:false,ClosedAtMarket:false} p&&p.First==id&&p.Contract.ConId==conId&&p.Account==PaperAccount&&IsTerminal(p.States[0])&&RemainingPaper(p)>0&&!closeOrders.Values.Any(c=>c.Bracket==p&&!c.Done&&!c.Failed);
+    // Preserve the RTH-only policy for market entries; X uses a normal limit exit outside RTH.
+    internal static bool IsRegularOrderSession(DateTimeOffset now){
         var et=MarketMath.ET(now);
-        if(et.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)return null;
-        if(et.TimeOfDay>=TimeSpan.FromHours(9.5)&&et.TimeOfDay<TimeSpan.FromHours(MarketMath.RegularCloseHour(et.Date)))return "MKT";
-        return null;
+        return et.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)&&et.TimeOfDay>=TimeSpan.FromHours(9.5)&&et.TimeOfDay<TimeSpan.FromHours(MarketMath.RegularCloseHour(et.Date));
     }
+    internal static string PaperCloseKind(DateTimeOffset now)=>IsRegularOrderSession(now)?"MKT":"LMT";
     internal static double? CloseLimitPrice(WorkspaceQuote q,bool buy,DateTimeOffset now){
         if(!q.Fresh(now))return null;
         double? price=buy?q.Ask:q.Bid;
@@ -81,16 +80,11 @@ internal sealed partial class ScannerManager
     }
     void PumpPaperClose(DateTimeOffset now){
         if(recoveredClose!=null){PumpRecoveredClose(now);return;}
-        if(paperClose is not {Done:false,Failed:false} c)return;
+        if(paperClose is not {Done:false,Failed:false,WorkingLimit:false} c)return;
         var p=c.Bracket;
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=p.Account||p.Failed){CloseFail(c,"Connection or verification unavailable.");return;}
         try{
             if(now>c.Deadline){
-                if(c.Kind=="LMT"&&c.Stage==3&&c.Id>0){
-                    c.Stage=4;c.Deadline=now.AddSeconds(30);
-                    paperMessage="Extended-hours limit close not fully filled; cancelling the remaining exit order.";
-                    AuditClose(c,"LIMIT EXIT CANCEL REQUEST");ib.CancelPaperOrder(c.Id);return;
-                }
                 CloseFail(c,"Acknowledgement or verification timeout.");return;
             }
             if(c.Stage==0){
@@ -113,7 +107,7 @@ internal sealed partial class ScannerManager
             if(c.Stage==2){
                 if(!CloseSnapshotReady(c))return;
                 if(!CheckCloseSnapshot(c,true,out int qty))return;
-                if(qty==0){c.Done=true;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage="Position already flat; no market exit sent.";AuditClose(c,"ALREADY FLAT");return;}
+                if(qty==0){c.Done=true;p.ClosedAtMarket=true;p.LastUpdate=DateTimeOffset.UtcNow;paperMessage="Position already flat; no exit sent.";AuditClose(c,"ALREADY FLAT");return;}
                 if(!CloseQuoteReady(p.Contract.ConId,c.Kind,now)){CloseFail(c,"Close session or matching fresh quote unavailable after cancelling exits.");return;}
                 if(requestId>int.MaxValue-8||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8){CloseFail(c,"Order ID unavailable.");return;}
                 int id=Math.Max(nextBrokerOrderId,requestId+1);
@@ -151,12 +145,16 @@ internal sealed partial class ScannerManager
             }
             return true;
         }
-        if(paperClose is not { } c||c.Id<0||id!=c.Id)return closeOrders.ContainsKey(id);
+        if(!closeOrders.TryGetValue(id,out var c))return false;
         var p=c.Bracket;
         if(name=="openOrder"&&a.Length>=4){
             var o=a[2];
             if(Int(o,"ClientId")!=config.Int("Connection","ClientId")||Str(o,"Account")!=p.Account||Int(a[1],"ConId")!=p.Contract.ConId||Str(o,"OrderType")!=c.Kind||Int(o,"ParentId")!=0||Str(o,"Action")!=(p.Draft.Buy?"SELL":"BUY"))return true;
             c.Seen=true;
+            if(c.Kind=="LMT"&&!c.Done&&!c.Failed&&!c.WorkingLimit&&Int(o,"PermId")>0&&Num(o,"TotalQuantity")==c.Quantity&&Num(o,"LmtPrice")==c.Reference&&CanModifyBrokerState(Str(a[3],"Status"))){
+                c.WorkingLimit=true;paperMessage=$"IBKR limit exit #{id} working at {c.Reference:0.####}; move or cancel its chart line.";
+                AuditClose(c,"LMT EXIT WORKING",paperMessage,qty:c.Quantity);
+            }
         }else if(name=="orderStatus"&&a.Length>=9&&Convert.ToInt32(a[8])==config.Int("Connection","ClientId")){
             string state=Convert.ToString(a[1])??"";
             double filled=BrokerNumber(a[2])??0;double? avg=BrokerNumber(a[4]);
@@ -195,13 +193,15 @@ internal sealed partial class ScannerManager
     readonly Dictionary<int,(int Perm,string Status,double Filled)> pairTerminalEvidence=new();
     public string LogPositionCloseBlocked(WorkspaceContract c,string account,string? reason=null){
         reason??=PositionChangeBlocked(account,c.ConId)?PositionChangeBlockReason(account,c.ConId):
-            uncertainRecoveredCloses.Contains((account,c.ConId))?"Prior close outcome uncertain; verify IBKR before another close.":"Position is not verified for a market close; refresh broker reports.";
+            uncertainRecoveredCloses.Contains((account,c.ConId))?"Prior close outcome uncertain; verify IBKR before another close.":"Position is not verified for a close; refresh broker reports.";
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,"Close","CLOSE NOT SENT",Detail:reason));
         return paperMessage=reason;
     }
     public string BeginRecoveredClose(WorkspaceContract c,string account,int id,string kind){
         if(PaperAccount!=account||!PaperCanCloseRecovered(c.ConId,id))return "No verified recovered position to close.";
         if(!CloseQuoteReady(c.ConId,kind,DateTimeOffset.UtcNow))return "Close session changed or matching fresh real-time bid/ask unavailable.";
+        var existing=WorkingFor(c.ConId,account).FirstOrDefault(o=>IsCloseLimitReference(o,ExitSource(o)));
+        if(existing!=null)return LogPositionCloseBlocked(c,account,$"Limit close #{existing.Id} already working; use its own chart line to move or cancel.");
         var close=new RecoveredClose(c,account,chartBrokerPositions[(account,c.ConId)].Quantity,kind);
         foreach(int pairId in StopPairForPositionClose(account,c.ConId)){
             var order=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==pairId&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==account&&o.ConId==c.ConId);
@@ -209,7 +209,7 @@ internal sealed partial class ScannerManager
             if(pairTerminalEvidence.TryGetValue(pairId,out var terminal)&&PairCloseTerminalMatches(close.PairResolution[pairId],terminal.Perm,terminal.Status,terminal.Filled))close.PairTerminal.Add(pairId);
         }
         recoveredClose=close;
-        if(close.PairResolution.Count>0)AuditRecoveredClose(close,"CLOSE ABORT OCA REBUILD",detail:"Resolve exact pair IDs "+string.Join(",",close.PairResolution.Keys)+" before market exit.");
+        if(close.PairResolution.Count>0)AuditRecoveredClose(close,"CLOSE ABORT OCA REBUILD",detail:"Resolve exact pair IDs "+string.Join(",",close.PairResolution.Keys)+" before exit.");
         AuditRecoveredClose(recoveredClose,"CLOSE REQUEST",quantity:Math.Abs(recoveredClose.Quantity));return paperMessage=$"Recovered {kind} close: verifying broker position and exits.";
     }
     void AuditRecoveredClose(RecoveredClose c,string evt,string? detail=null,double? quantity=null,double? executed=null){
@@ -244,16 +244,16 @@ internal sealed partial class ScannerManager
         AuditRecoveredClose(c,"CLOSE PAIR RESOLVED",detail:"All requested pair IDs terminal; refreshing broker position before normal close.");
         return true;
     }
+    static bool IsCloseLimitReference(WorkspaceOrder o,object? source)=>o.Type=="LMT"&&Str(source,"OrderRef").StartsWith("ASJR-PAPER-CLOSE-",StringComparison.Ordinal);
+    internal static bool VerifiedWorkingCloseLimit(WorkspaceOrder o,string account,int conId,int client,int id,string action,int qty,double price,double filled,double position)=>
+        o.Account==account&&o.ConId==conId&&o.ClientId==client&&o.Id==id&&o.PermId>0&&o.Action==action&&o.Type=="LMT"&&
+        o.Quantity==qty&&o.Limit.HasValue&&Math.Abs(o.Limit.Value-price)<.000001&&CanModifyBrokerState(o.Status)&&
+        double.IsFinite(filled)&&filled>=0&&filled<qty&&Math.Abs(position-(action=="SELL"?1:-1)*(qty-filled))<.000001;
     void PumpRecoveredClose(DateTimeOffset now){
         if(recoveredClose is not { } c)return;
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=c.Account){FailRecoveredClose(c,"Connection unavailable.");return;}
         try{
             if(now>c.Deadline){
-                if(c.Kind=="LMT"&&c.Stage==2&&c.ExitId>0&&c.TerminalAt==default){
-                    c.Stage=3;c.Deadline=now.AddSeconds(30);
-                    paperMessage="Extended-hours limit close not fully verified; cancelling remaining exit order.";
-                    ib.CancelPaperOrder(c.ExitId);return;
-                }
                 FailRecoveredClose(c,"Acknowledgement or verification timeout.");return;
             }
             if(!ResolvePairBeforeClose(c))return;
@@ -267,6 +267,14 @@ internal sealed partial class ScannerManager
             if(c.Stage>=2){
                 if(c.TerminalAt!=default&&c.Snapshot<c.TerminalAt){c.Snapshot=default;return;}
                 if(actual==0&&working.Length==0){recoveredClose=null;paperMessage="Recovered position flat, confirmed by IBKR.";return;}
+                // A verified non-terminal limit close is an ordinary broker order, not a close lock.
+                if(c.Kind=="LMT"&&c.TerminalAt==default&&working.Length==1){
+                    var o=working[0];var key=OrderKey(o.ClientId,o.Id,o.PermId);
+                    if(VerifiedWorkingCloseLimit(o,c.Account,c.Contract.ConId,config.Int("Connection","ClientId"),c.ExitId,c.Quantity>0?"SELL":"BUY",c.ExitQuantity,c.Reference,brokerFilled.GetValueOrDefault(key),actual)){
+                        recoveredClose=null;paperMessage=$"IBKR limit exit #{o.Id} working at {c.Reference:0.####}; move or cancel its chart line.";
+                        AuditRecoveredClose(c,"LMT EXIT WORKING",paperMessage,quantity:o.Quantity);return;
+                    }
+                }
                 if(c.TerminalAt!=default&&working.Length==0&&Math.Abs(actual-Math.Sign(c.Quantity)*(c.ExitQuantity-c.TerminalFilled))<.000001){
                     recoveredClose=null;paperMessage=$"Recovered exit ended; IBKR confirms remaining position {actual:0.####}. Review protection; X can request another close.";return;
                 }
@@ -275,6 +283,8 @@ internal sealed partial class ScannerManager
             if(actual!=0&&(Math.Sign(actual)!=Math.Sign(c.Quantity)||Math.Abs(actual)>Math.Abs(c.Quantity)||actual!=Math.Truncate(actual))){FailRecoveredClose(c,"Position changed unexpectedly.");return;}
             int client=config.Int("Connection","ClientId");
             if(working.Any(o=>o.Account!=c.Account||o.ClientId!=client||o.Id<=0||o.Action!=(c.Quantity>0?"SELL":"BUY")||o.Type is not ("LMT" or "STP")||o.Quantity>Math.Abs(c.Quantity))){FailRecoveredClose(c,"Unrelated or unverified working orders.");return;}
+            var existingClose=working.FirstOrDefault(o=>recoveredOrderObjects.TryGetValue(OrderKey(o.ClientId,o.Id,o.PermId),out var source)&&IsCloseLimitReference(o,source.Order));
+            if(existingClose!=null){recoveredClose=null;LogPositionCloseBlocked(c.Contract,c.Account,$"Limit close #{existingClose.Id} already working; use its own chart line.");return;}
             if(working.Length>0){
                 if(!CloseQuoteReady(c.Contract.ConId,c.Kind,now)){FailRecoveredClose(c,"Close session or matching fresh quote unavailable before cancelling exits.");return;}
                 var next=working.FirstOrDefault(o=>!c.Cancelled.Contains(o.Id));

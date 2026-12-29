@@ -171,7 +171,7 @@ internal sealed partial class ScannerManager
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
-        if(PaperAccount is not {} account||PositionChangeBlocked(account,conId)||!PaperCanCancelRecovered(conId,id)||closeOrders.ContainsKey(id))return false;
+        if(PaperAccount is not {} account||PositionChangeBlocked(account,conId)||!PaperCanCancelRecovered(conId,id)||closeOrders.TryGetValue(id,out var close)&&!close.WorkingLimit)return false;
         if(recoveredEditRequested.ContainsKey(id))return false;
         int client=config.Int("Connection","ClientId");
         return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&CanModifyBrokerState(k.Value.Status)&&brokerFilled.GetValueOrDefault(k.Key)<k.Value.Quantity&&(k.Value.Type!="STP"||brokerFilled.GetValueOrDefault(k.Key)==0)&&chartRecoveredOrderObjects.ContainsKey(k.Key));
@@ -232,8 +232,8 @@ internal sealed partial class ScannerManager
         if(draft.Market&&((sl&&(draft.Buy?draft.Stop>=q.Bid!.Value:draft.Stop<=q.Ask!.Value))||(tp&&(draft.Buy?draft.Target<=q.Ask!.Value:draft.Target>=q.Bid!.Value))))return "SL/TP must remain on the correct side of the live spread for a market entry.";
         return null;
     }
-    internal static string? EntrySubmissionKind(bool market,DateTimeOffset now)=>market?PaperCloseKind(now):"LMT";
-    internal static bool RequiresFreshEntryQuote(bool market,DateTimeOffset now)=>market||PaperCloseKind(now)=="MKT";
+    internal static string? EntrySubmissionKind(bool market,DateTimeOffset now)=>market?(IsRegularOrderSession(now)?"MKT":null):"LMT";
+    internal static bool RequiresFreshEntryQuote(bool market,DateTimeOffset now)=>market||IsRegularOrderSession(now);
     internal static ChartOrderDraft EffectiveEntryDraft(ChartOrderDraft draft,string session)=>draft;
     internal static bool OptionalDraftValid(ChartOrderDraft d,bool sl,bool tp)=>d.Quantity>0&&double.IsFinite(d.Entry)&&d.Entry>0&&
         (!sl||double.IsFinite(d.Stop)&&d.Stop>0&&(d.Buy?d.Stop<d.Entry:d.Stop>d.Entry))&&

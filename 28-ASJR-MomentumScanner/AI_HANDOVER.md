@@ -1,5 +1,13 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.48 — one-click limit close outside RTH (29 Dec 2026)
+
+- User approved X creating a normal opposite-side LMT order outside RTH and keeping it visible on MainChart. RTH X stays MKT. Market entry remains RTH-only; explicit LMT entry, TP/SL, OCA and chart appearance unchanged.
+- Limit close uses the latest fresh matching real-time L1 bid for a long SELL or ask for a short BUY, at submission after verifying/cancelling existing exits and rechecking the remaining broker position. Existing DAY duration and OutsideRth/SDK early/overnight flags remain. No stale price fallback, automatic repricing, or extra confirmation. IBKR determines eligibility, fill and expiry.
+- After an exact working LMT close is verified from broker identity, status, quantity and remaining position, release the close lock; the normal broker SELL/BUY LMT line is visible and can be moved/cancelled. No automatic 30-second cancellation of an unfilled limit; uncertain acknowledgement is logged and requires broker verification, no automatic resend. Repeat X on the position detects an existing ASJR close limit and directs the user to its normal order line instead of creating another.
+- Regression: RTH MKT versus outside-RTH LMT, RTH-only market entries, long bid/short ask, exact working order and partial-fill snapshot verification. Manual test extended-hours long and short, limit order visibility in Mobile/Order Book/chart, drag and X cancellation, and confirm position on fill. No real trades submitted by development.
+- Supersedes RTH-only X statements in earlier releases.
+
 ## Release 2.0.47 — immediate entry fill reconciliation (29 Dec 2026)
 
 - Observed SNDK extended-hours limit entry reported filled; TP/SL requests remained blocked by pending #3576. The supplied excerpt does not contain #3576's actual execution details; confirm that ID using the broker activity log. Two source defects: read-only refresh was allowed at the chart layer but rejected inside RequestWorkspaceReports while ordinary submissions were pending, and execDetails only audited independent executions, never resolving a missing entry acknowledgement.

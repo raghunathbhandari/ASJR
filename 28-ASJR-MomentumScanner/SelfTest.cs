@@ -73,11 +73,11 @@ internal static class SelfTest
         IBConnection.ConfigureOrderSession(earlyFlags,false);Check(earlyFlags.OutsideRth&&!earlyFlags.IncludeEarly&&!earlyFlags.IncludeOvernight,"MKT/STP request outside RTH but no unsupported early order routing");
         var legacyFlags=new LegacyOrderFlags();IBConnection.ConfigureOrderSession(legacyFlags,true);Check(legacyFlags.OutsideRth&&legacyFlags.IncludeOvernight,"legacy SDK limit requests overnight flag");
         var basicFlags=new BasicOrderFlags();IBConnection.ConfigureOrderSession(basicFlags,true);Check(basicFlags.OutsideRth,"older SDK preserves extended-hours flag");
-        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,10,55,0,TimeSpan.Zero))==null,"UK winter premarket blocked for RTH-only close");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,10,55,0,TimeSpan.Zero))=="LMT","UK winter premarket uses limit close");
         Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,15,0,0,TimeSpan.Zero))=="MKT","regular session market close");
-        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,21,30,0,TimeSpan.Zero))==null,"after-hours close blocked");
-        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,3,0,0,TimeSpan.Zero))==null&&ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,27,15,0,0,TimeSpan.Zero))==null,"overnight and weekend orders not automatically routed");
-        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2025,12,24,18,30,0,TimeSpan.Zero))==null,"scheduled early close blocks new orders");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,21,30,0,TimeSpan.Zero))=="LMT","after-hours close uses limit");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,29,3,0,0,TimeSpan.Zero))=="LMT"&&ScannerManager.PaperCloseKind(new DateTimeOffset(2026,12,27,15,0,0,TimeSpan.Zero))=="LMT","outside RTH selects limit close; actual submission requires fresh quote and broker acceptance");
+        Check(ScannerManager.PaperCloseKind(new DateTimeOffset(2025,12,24,18,30,0,TimeSpan.Zero))=="LMT","scheduled early close selects limit close");
         var entryMarket=ChartOrderDraft.Create(true,true,10,150,1,2);
         Check(ScannerManager.EffectiveEntryDraft(entryMarket,"MKT").Market&&ScannerManager.EffectiveEntryDraft(entryMarket,"MKT").Entry==150,"RTH market entry retains market type and reference");
         Check(ScannerManager.IsScheduledOrderWarning(399,"Warning: Your order will not be placed at the exchange until 09:30")&&!ScannerManager.IsScheduledOrderWarning(399,"Other warning")&&!ScannerManager.IsScheduledOrderWarning(201,"Your order will not be placed at the exchange until"),"only known scheduled-order message is nonfatal");
@@ -113,6 +113,9 @@ internal static class SelfTest
         var apiDetails=ScannerManager.OrderApiDetails(new{PermId=3150,Transmit=true,ParentId=0,OcaGroup="",OcaType=0,Tif="GTC",OutsideRth=true,OrderRef="ASJR-EXIT-TP"});
         Check(apiDetails.Contains("PermId=3150")&&apiDetails.Contains("Transmit=True")&&apiDetails.Contains("OcaType=0")&&apiDetails.Contains("ParentId=0")&&apiDetails.Contains("OutsideRth=True"),"IBKR order diagnostics preserve raw fields");
         var closeQuote=new WorkspaceQuote(149,150,149.5,1,2,1,quoteNow,quoteNow,quoteNow);
+        var workingClose=new WorkspaceOrder("test",20,123,456,789,"TEST","SELL","LMT",10,149,null,"Submitted");
+        Check(ScannerManager.VerifiedWorkingCloseLimit(workingClose,"test",789,20,123,"SELL",10,149,0,10)&&ScannerManager.VerifiedWorkingCloseLimit(workingClose,"test",789,20,123,"SELL",10,149,3,7),"unfilled and partially filled limit exits become ordinary working orders after broker verification");
+        Check(!ScannerManager.VerifiedWorkingCloseLimit(workingClose,"test",789,20,124,"SELL",10,149,0,10)&&!ScannerManager.VerifiedWorkingCloseLimit(workingClose,"test",789,20,123,"SELL",10,149,3,10)&&!ScannerManager.VerifiedWorkingCloseLimit(workingClose with{Status="Filled"},"test",789,20,123,"SELL",10,149,0,10),"wrong ID, unmatched position and terminal order cannot release the close verification");
         Check(ScannerManager.CloseLimitPrice(closeQuote,false,quoteNow)==149&&ScannerManager.CloseLimitPrice(closeQuote,true,quoteNow)==150&&ScannerManager.CloseLimitPrice(WorkspaceQuote.Empty,true,quoteNow)==null,"long exit uses bid, short exit uses ask, stale quote blocked");
         var bracketRegistry=new Dictionary<int,string>{{101,"A"},{201,"B"},{204,"C"}};
         Check(ScannerManager.FindBracket(bracketRegistry,101)=="A"&&ScannerManager.FindBracket(bracketRegistry,203)=="B"&&ScannerManager.FindBracket(bracketRegistry,204)=="C"&&ScannerManager.FindBracket(bracketRegistry,206)=="C"&&ScannerManager.FindBracket(bracketRegistry,150)==null,"exact parent and child IDs route to independent brackets");

@@ -133,11 +133,9 @@ internal sealed class MainChartForm : Form
         var positionLines=manager.PaperDisplay(c.ConId).Where(x=>x.OrderId==orderId).ToArray();
         if(positionLines.Length!=1||positionLines[0].Name!=name){notice.Text=manager.LogChartCancelRejected(c,account,name,orderId,"Order is no longer visible or broker identity is ambiguous; no order sent.");RefreshActivity();return;}
         bool positionIntent=leg==0&&positionLines[0].ClosePosition;
-        if(positionIntent&&ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow)==null){notice.Text=manager.LogPositionCloseBlocked(c,account,"Market Close is only available during RTH; no order was sent.");RefreshActivity();return;}
         bool recovered=leg==0&&manager.PaperCanCloseRecovered(c.ConId,orderId);
         if(recovered||leg==0&&manager.PaperCanClosePosition(c.ConId,orderId)){
-            string? kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
-            if(kind==null){notice.Text="Close is RTH-only (09:30 to regular close, New York time).";return;}
+            string kind=ScannerManager.PaperCloseKind(DateTimeOffset.UtcNow);
             if(contextCurrent()&&selected?.ConId==c.ConId)notice.Text=recovered?manager.BeginRecoveredClose(c,account,orderId,kind):manager.BeginPaperClose(c,account,orderId,kind);
             return;
         }
