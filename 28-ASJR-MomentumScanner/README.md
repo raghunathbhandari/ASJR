@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.60 — independent scanner window visibility (30 Dec 2026)
+
+- User confirmed scanner X hides only the scanner while either MainChart remains open. Scanner menu in either MainChart shows the same scanner window again; no restart, reconnect or duplicate manager. Closing either chart leaves the other windows and shared pump running. Scanner auto-scan remains in its existing state in the background. When the final workspace closes, normal application shutdown occurs; File > Exit remains explicit full exit. Existing window positions are retained; opening an additional chart while scanner hidden uses full work area. No order, scanner strategy, market data or trading rule changes. Deterministic tests cover visibility/exit decisions. Desktop test pending.
+
 ## Release 2.0.59 — Market View ETF columns (30 Dec 2026)
 
 - Index and sector/industry ETF tables (Today and Yesterday): % Change before Price/Close; click % Change header to sort numeric ascending or descending, missing values last. Each table retains its chosen sort across refreshes, sector/industry initially descending, index initially original order. Manual column resizing enabled with compact starting widths and horizontal scrolling. Added deterministic numeric sort regression checks. No scanner, market-data or order logic changes; Windows desktop interaction validation pending.

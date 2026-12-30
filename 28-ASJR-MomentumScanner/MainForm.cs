@@ -61,7 +61,7 @@ internal sealed partial class MainForm : Form
         marketView=new MarketViewWorker(home,log);
         try{if(File.Exists(WatchlistPath))lastWatchlist=File.ReadAllLines(WatchlistPath).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();}catch(Exception ex){log.Write("WARN","Watchlist cache: "+ex.Message);}
         EnsureThemeSetting();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));
-        var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Open scan history folder",null,(_,_)=>OpenScanHistory());file.DropDownItems.Add("Exit",null,(_,_)=>Close());
+        var file=new ToolStripMenuItem("File");file.DropDownItems.Add("Open settings folder",null,(_,_)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(home){UseShellExecute=true}));file.DropDownItems.Add("Open scan history folder",null,(_,_)=>OpenScanHistory());file.DropDownItems.Add("Exit",null,(_,_)=>ExitApplication());
         var connection=new ToolStripMenuItem("Connection");connection.DropDownItems.Add("Start / Check Connection",null,(_,_)=>Connect());connection.DropDownItems.Add("Disconnect",null,(_,_)=>Disconnect());
         var settings=new ToolStripMenuItem("Setup",null,(_,_)=>Setup());
         var heatmap=new ToolStripMenuItem("Heatmap",null,(_,_)=>OpenWeb("https://www.tradingview.com/heatmap/stock/","TradingView heatmap")){ToolTipText="Open stock heatmap in browser"};
@@ -125,6 +125,7 @@ internal sealed partial class MainForm : Form
             RefreshStatus();RefreshV2Status();
         };
         Shown+=(_,_)=>{PlaceDesktopWindow(this,SplitDesktop(Screen.FromControl(this).WorkingArea).Scanner);Render();timer.Start();if(config.Bool("Connection","AutoConnect"))Connect();else {log.Write("INFO","AutoConnect disabled; use Connection menu.");scanner=new(config,home,log,scanHistory,false);} OpenMainChart();};
+        FormClosing+=(_,e)=>HandleScannerClosing(e);
         FormClosed+=(_,_)=>{timer.Stop();CloseMainCharts();accountReports?.Close();headerHints.Dispose();timer.Dispose();marketView.Dispose();yahoo.Dispose();scanner?.Dispose();log.Write("INFO","Application closed.");};
     }
     static string? SelectedTicker(DataGridView grid,bool raw)

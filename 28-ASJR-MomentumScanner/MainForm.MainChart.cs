@@ -2,6 +2,7 @@ namespace ASJR.Scanner;
 internal sealed partial class MainForm
 {
     MainChartForm? mainChart,secondChart,activeChart;
+    bool applicationExitRequested;
     DailyFavourites? chartFavourites;
     MainChartForm[] OpenCharts=>new[]{mainChart,secondChart}.OfType<MainChartForm>().Where(c=>!c.IsDisposed).ToArray();
     AccountReportsForm? accountReports;
@@ -20,8 +21,18 @@ internal sealed partial class MainForm
         window.MinimumSize=new Size(Math.Min(window.MinimumSize.Width,bounds.Width),Math.Min(window.MinimumSize.Height,bounds.Height));
         window.Bounds=bounds;
     }
+    internal static bool ShouldHideScanner(CloseReason reason,bool exitRequested,int openCharts)=>reason==CloseReason.UserClosing&&!exitRequested&&openCharts>0;
+    internal static bool ShouldExitAfterChartClose(bool scannerVisible,bool exitRequested,int openCharts)=>!scannerVisible&&!exitRequested&&openCharts==0;
+    void ExitApplication(){applicationExitRequested=true;Close();}
+    void HandleScannerClosing(FormClosingEventArgs e){
+        if(ShouldHideScanner(e.CloseReason,applicationExitRequested,OpenCharts.Length)){
+            e.Cancel=true;Hide();log.Write("INFO","Scanner window hidden; MainChart and IBKR engine remain active.");return;
+        }
+        applicationExitRequested=true;
+    }
     void ShowScannerWindow()
     {
+        if(!Visible){Show();log.Write("INFO","Scanner window shown");}
         if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
         Activate();
     }
@@ -63,9 +74,13 @@ internal sealed partial class MainForm
                 if(ReferenceEquals(secondChart,chart))secondChart=null;
                 if(ReferenceEquals(activeChart,chart))activeChart=OpenCharts.FirstOrDefault();
                 log.Write("INFO",$"MainChart {slot} closed");
+                // MainForm owns the message loop. Keep it alive only while a workspace is open.
+                // Defer the test so a chart being replaced can finish opening first.
+                if(ShouldExitAfterChartClose(Visible,applicationExitRequested,OpenCharts.Length)&&!IsDisposed&&!Disposing)
+                    BeginInvoke((Action)(()=>{if(!IsDisposed&&!Disposing&&ShouldExitAfterChartClose(Visible,applicationExitRequested,OpenCharts.Length))ExitApplication();}));
             };
             var full=Screen.FromControl(this).WorkingArea;
-            var bounds=WindowState==FormWindowState.Minimized?full:SplitDesktop(full).Chart;
+            var bounds=!Visible||WindowState==FormWindowState.Minimized?full:SplitDesktop(full).Chart;
             if(OpenCharts.Length==2){
                 var split=SplitChartArea(bounds);
                 foreach(var item in OpenCharts)PlaceDesktopWindow(item,item.ChartSlot==1?split.First:split.Second);

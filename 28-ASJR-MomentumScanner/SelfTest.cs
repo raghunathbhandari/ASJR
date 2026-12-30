@@ -8,6 +8,10 @@ internal static class SelfTest
     sealed class ModificationFlags {public string Tif{get;set;}="OVERNIGHT + DAY";public bool OutsideRth{get;set;}=true;public bool IncludeOvernight{get;set;}=true;public string OcaGroup{get;set;}="pair";public int TotalQuantity{get;set;}=1;public string Action{get;set;}="BUY";}
     public static void Run()
     {
+        Check(MainForm.ShouldHideScanner(CloseReason.UserClosing,false,1)&&MainForm.ShouldHideScanner(CloseReason.UserClosing,false,2),"scanner X hides independently with either chart open");
+        Check(!MainForm.ShouldHideScanner(CloseReason.UserClosing,true,2)&&!MainForm.ShouldHideScanner(CloseReason.ApplicationExitCall,false,2)&&!MainForm.ShouldHideScanner(CloseReason.UserClosing,false,0),"explicit exit, system exit or last window closes application");
+        Check(!MainForm.ShouldExitAfterChartClose(false,false,1)&&!MainForm.ShouldExitAfterChartClose(true,false,0)&&MainForm.ShouldExitAfterChartClose(false,false,0)&&!MainForm.ShouldExitAfterChartClose(false,true,0),"last visible workspace owns application lifetime");
+
         Check(ScannerManager.CloseProcessingNotice(2109,"Attribute 'Outside Regular Trading Hours' is ignored based on the order type and destination. PlaceOrder is now being processed.")&&!ScannerManager.CloseProcessingNotice(10052,"Invalid time in force:OVERNIGHT + DAY"),"2109 processing notice must not falsely fail a market close");
         var overnightEdit=new ModificationFlags();IBConnection.NormalizeModificationTif(overnightEdit);
         Check(overnightEdit.Tif=="DAY"&&overnightEdit.IncludeOvernight&&overnightEdit.OutsideRth&&overnightEdit.OcaGroup=="pair"&&overnightEdit.TotalQuantity==1&&overnightEdit.Action=="BUY","overnight TP modification uses outbound DAY and retains broker order attributes");
