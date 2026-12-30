@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.65 — right-click Chart Settings and compact readout (30 Dec 2026)
+
+- Candle readout now places UK time, OHLC, volume and main delta on a single line when space permits, wrapping only in narrow charts; hyphens and spacing remain. A common chart-area right-click Chart Settings popup is the extension point for future chart preferences. Main chart settings include timeframe, chart type, Renko brick size (default 0.50 price points) and reversal threshold (default 2 bricks; selectable 1–5); Renko reset restores 0.50/2. Context chart popup includes timeframe. Apply saves preferences independently per existing MainChart WebView profile; Cancel/Escape/outside dismiss without committing input. Existing toolbar remains synchronized, and completed source closes remain the Renko input. Default Renko rendering is unchanged; other reversal settings alter synthetic display only. No order, broker, scanner or market-data logic changes. JavaScript syntax and deterministic Renko regressions passed. Browser popup regression added; interactive browser/Windows desktop verification pending (local Chromium unavailable).
+
 ## Release 2.0.64 — independent saved chart timeframes (30 Dec 2026)
 
 - MainChart web renderer saves each main, upper-context and lower-context timeframe immediately when selected. Existing separate WebView2 profiles for MainChart 1 and 2 keep the six selections independent, persisting across ticker changes, chart closure/reopening and application restart. Existing defaults (main 1m, upper 1H, lower 15m) apply when no valid preference exists. No candle data, scanner or trading logic changes. JavaScript syntax and deterministic tests passed; browser reload/isolated-profile regression added, not run locally because Chromium is unavailable. Native fallback not changed; Windows desktop validation pending.

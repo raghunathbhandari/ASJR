@@ -197,10 +197,11 @@ const ASJRChartModes=(()=>{
   const n=Number(value);
   return Number.isFinite(n)&&n>=tick&&n<=10000?Math.max(1,Math.round(n/tick)):Math.round(2/tick);
  }
- // Traditional two-box reversal, derived ONLY from completed source closes.
+ function reversalBoxes(value){const n=Number(value);return Number.isInteger(n)&&n>=1&&n<=5?n:2;}
+ // Configurable reversal threshold (traditional two-box by default), derived ONLY from completed source closes.
  // Display indices are deliberately separate from exchange timestamps.
- function renko(bars,tf,brick,tick,now){
-  const size=brickTicks(brick,tick),out=[];
+ function renko(bars,tf,brick,tick,now,reversal=2){
+  const size=brickTicks(brick,tick),boxes=reversalBoxes(reversal),out=[];
   let level=null,direction=0,sequence=0;
   const push=(o,c,sourceTime)=>{
    out.push({time:1000000000+sequence++,sourceTime,open:o*tick,close:c*tick,high:Math.max(o,c)*tick,low:Math.min(o,c)*tick});
@@ -212,11 +213,11 @@ const ASJRChartModes=(()=>{
    if(level===null){level=Math.floor(p/size)*size;continue;}
    // Limit pathological data or extremely small brick settings.
    if(Math.abs(p-level)>size*4000){level=Math.floor(p/size)*size;direction=0;out.length=0;continue;}
-   if(direction<=0&&p>=level+(direction<0?2:1)*size){
-    const o=level+(direction<0?size:0);
+   if(direction<=0&&p>=level+(direction<0?boxes:1)*size){
+    const o=level+(direction<0&&boxes>1?size:0);
     push(o,o+size,b.time+tf);level=o+size;direction=1;
-   }else if(direction>=0&&p<=level-(direction>0?2:1)*size){
-    const o=level-(direction>0?size:0);
+   }else if(direction>=0&&p<=level-(direction>0?boxes:1)*size){
+    const o=level-(direction>0&&boxes>1?size:0);
     push(o,o-size,b.time+tf);level=o-size;direction=-1;
    }
    while(direction>0&&p>=level+size){push(level,level+size,b.time+tf);level+=size;}
@@ -224,7 +225,7 @@ const ASJRChartModes=(()=>{
   }
   return out.slice(-4000);
  }
- return {modes,defaultBrick,brickTicks,renko};
+ return {modes,defaultBrick,brickTicks,reversalBoxes,renko};
 })();
 
 const ASJRVP=(()=>{

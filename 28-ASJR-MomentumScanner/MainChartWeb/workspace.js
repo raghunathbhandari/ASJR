@@ -4,7 +4,7 @@ const bridge=window.chrome?.webview;
 const send=m=>bridge?.postMessage(m);
 let snapshot=null,quote=null,draft=[],rendered=-1,liveRows=[],tradeStatus="Trade ticks not subscribed",tradePrints=[],tradeGeneration=null;
 const timeframes=[1,5,15,30,60];
-let prefs={timeframes:{},bigTrades:{},mode:"normal",brick:.5,vol:true,delta:true,volHeight:100,deltaHeight:90};
+let prefs={timeframes:{},bigTrades:{},mode:"normal",brick:.5,reversal:2,vol:true,delta:true,volHeight:100,deltaHeight:90};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("asjr-mainchart-panels")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("asjr-mainchart-panels",JSON.stringify(prefs));}catch{}}
 const status=document.querySelector("#status");
@@ -50,6 +50,41 @@ function drawBigTrades(p,visible,x,scale){
  }
  ctx.restore();canvas.dataset.markers=String(p.bigTradeHits.length);
 }
+
+// Common right-click chart settings surface. Add future chart options here.
+let activeChartSettings=null;
+function closeChartSettings(){if(activeChartSettings){activeChartSettings.remove();activeChartSettings=null;}}
+document.addEventListener("pointerdown",e=>{if(activeChartSettings&&!activeChartSettings.contains(e.target))closeChartSettings();},true);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&activeChartSettings){e.preventDefault();closeChartSettings();}});
+window.addEventListener("resize",closeChartSettings);
+function openChartSettings(p,x,y){
+ closeChartSettings();
+ const form=control("form","","chart-settings");form.setAttribute("role","dialog");form.setAttribute("aria-label","Chart settings");
+ const row=(name,field)=>{const label=control("label");label.append(control("span",name),field);return label;};
+ const frame=p.frame.cloneNode(true);frame.value=p.frame.value;frame.name="timeframe";
+ form.append(control("h3","Chart settings"),row("Timeframe",frame));
+ let mode,brick,reversal,renko;
+ const position=()=>{form.style.left=Math.max(6,Math.min(x,window.innerWidth-form.offsetWidth-6))+"px";form.style.top=Math.max(6,Math.min(y,window.innerHeight-form.offsetHeight-6))+"px";};
+ if(p.main){
+  mode=p.mode.cloneNode(true);mode.value=p.mode.value;mode.name="chartType";form.append(row("Chart type",mode));
+  renko=control("div","","renko-settings");
+  brick=control("input");brick.type="number";brick.name="brickSize";brick.min=".01";brick.max="10000";brick.step=".01";brick.required=true;brick.value=p.brick.value;
+  reversal=control("select");reversal.name="reversalBoxes";
+  for(let n=1;n<=5;n++){const option=control("option",String(n));option.value=n;reversal.append(option);}
+  reversal.value=ASJRChartCore.modes.reversalBoxes(prefs.reversal);
+  const info=control("small",""),refresh=()=>{renko.hidden=mode.value!=="renko";brick.disabled=reversal.disabled=renko.hidden;const move=Number(brick.value)*Number(reversal.value);info.textContent=Number.isFinite(move)&&move>0?"Reversal move: "+Number(move.toFixed(2))+" price points · completed source closes only":"Completed source closes only";position();};
+  const reset=control("button","Reset Renko defaults","settings-reset");reset.type="button";reset.onclick=()=>{brick.value=".5";reversal.value="2";refresh();};
+  renko.append(control("strong","Renko"),row("Brick size (price)",brick),row("Reversal (bricks)",reversal),info,reset);form.append(renko);
+  mode.onchange=brick.oninput=reversal.onchange=refresh;renko.hidden=mode.value!=="renko";brick.disabled=reversal.disabled=renko.hidden;info.textContent="Reversal move: "+Number((Number(brick.value)*Number(reversal.value)).toFixed(2))+" price points · completed source closes only";
+ }
+ const actions=control("div","","settings-actions"),cancel=control("button","Cancel"),apply=control("button","Apply");cancel.type="button";cancel.onclick=closeChartSettings;apply.type="submit";actions.append(cancel,apply);form.append(actions);
+ form.onsubmit=e=>{e.preventDefault();if(!form.reportValidity())return;const tf=Number(frame.value);if(timeframes.includes(tf))p.frame.value=String(tf);
+  if(p.main){p.mode.value=mode.value;if(mode.value==="renko"){p.brick.value=brick.value;prefs.reversal=ASJRChartCore.modes.reversalBoxes(reversal.value);}prefs.timeframes={...prefs.timeframes,[p.root.id]:tf};p.applyMode();}
+  else p.frame.onchange();
+  closeChartSettings();
+ };
+ document.body.append(form);activeChartSettings=form;position();frame.focus({preventScroll:true});
+}
 function make(id,tf,main){
  const root=document.getElementById(id),bar=control("div","","bar"),name=control("strong",main?"Main":"Context");
  const frame=control("select");for(const n of timeframes){const o=control("option",n===60?"1H":n+"m");o.value=n;frame.append(o);}const savedFrame=prefs.timeframes?.[id];frame.value=timeframes.includes(savedFrame)?savedFrame:tf;
@@ -77,7 +112,7 @@ function make(id,tf,main){
   put(readFields.volume,b?(Number.isFinite(b.volume)?Math.round(b.volume).toLocaleString("en-GB"):"N/A")+(b.partial?" ~":""):"—");
   if(main)put(readFields.delta,b?(Number.isFinite(b.delta)?Math.round(b.delta).toLocaleString("en-GB"):"N/A"):"—");
  }
- const p={name,frame,flags,read,host,orders,main,scale:null,chart:null,packet:null,dragging:null,root,plot,indicators:{}};
+ const p={name,frame,mode,brick,flags,read,host,orders,main,scale:null,chart:null,packet:null,dragging:null,root,plot,indicators:{}};
  if(main){
   p.bigTradeCanvas=control("canvas","","big-trade-canvas");p.bigTradeTip=control("div","","big-trade-tip");p.bigTradeTip.hidden=true;p.bigTradeHits=[];
   plot.append(p.bigTradeCanvas,p.bigTradeTip);makeBigTradeSettings(p,bar);
@@ -98,7 +133,8 @@ function make(id,tf,main){
   if(main&&bars.length&&snapshot&&rendered!==snapshot.token){rendered=snapshot.token;send({type:"rendered",token:rendered});}
  }});
  p.chart.setPalette("dark","purple-green");
- if(main){const change=()=>{prefs.mode=mode.value;prefs.brick=Math.max(.01,Math.min(10000,Number(brick.value)||.5));brick.hidden=mode.value!=="renko";savePrefs();p.chart.setMode(mode.value,prefs.brick);applyPanels(p);paint(p);};mode.onchange=change;brick.onchange=change;p.chart.setMode(mode.value,Number(brick.value));}
+ if(main){const change=()=>{prefs.mode=mode.value;prefs.brick=Math.max(.01,Math.min(10000,Number(brick.value)||.5));brick.value=prefs.brick;prefs.reversal=ASJRChartCore.modes.reversalBoxes(prefs.reversal);brick.hidden=mode.value!=="renko";savePrefs();p.chart.setMode(mode.value,prefs.brick,prefs.reversal);applyPanels(p);paint(p);};p.applyMode=change;mode.onchange=change;brick.onchange=change;p.chart.setMode(mode.value,Number(brick.value),ASJRChartCore.modes.reversalBoxes(prefs.reversal));}
+ plot.addEventListener("contextmenu",e=>{e.preventDefault();if(!p.dragging&&!e.target.closest(".order-head,.order-price"))openChartSettings(p,e.clientX,e.clientY);});
  frame.onchange=()=>{const value=Number(frame.value);if(timeframes.includes(value)){prefs.timeframes={...prefs.timeframes,[id]:value};savePrefs();}paint(p);};panels.push(p);return p;
 }
 function paint(p){

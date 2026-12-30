@@ -101,7 +101,7 @@ def main():
                 assert page.locator("#main .readout-field").count()==6
                 assert page.locator("#main .readout-label").all_text_contents()==["O -","H -","L -","C -","Vol -","Δ -"]
                 assert page.locator(".panel:not(#main) .readout-label").all_text_contents()==["O -","H -","L -","C -","Vol -"]*2
-                assert page.locator("#main .readout-flow").evaluate("e=>e.getBoundingClientRect().top>e.previousElementSibling.getBoundingClientRect().top")
+                assert page.locator("#main .readout-flow").evaluate("e=>Math.abs(e.getBoundingClientRect().top-e.previousElementSibling.getBoundingClientRect().top)<2")
                 assert page.evaluate("document.body.dataset.draftMove===undefined"),"Readout hover sent an order request"
 
                 assert page.locator("#main .order-label").filter(has_text="⛓").count()==2
@@ -189,6 +189,35 @@ def main():
                 pixels = Counter(im.getdata())
                 assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "New ticker candles are off-screen"
                 assert page.locator("body").get_attribute("data-error") is None
+                # Right-click opens chart settings without sending broker messages.
+                page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                settings=page.locator(".chart-settings")
+                assert settings.is_visible()
+                settings.locator('[name="chartType"]').select_option("renko")
+                assert settings.locator('[name="brickSize"]').input_value()=="0.5"
+                assert settings.locator('[name="reversalBoxes"]').input_value()=="2"
+                settings.locator('[name="brickSize"]').fill("0.25")
+                settings.locator('[name="reversalBoxes"]').select_option("3")
+                settings.get_by_role("button",name="Apply").click()
+                assert not settings.count()
+                assert page.locator("#main .brick").input_value()=="0.25"
+                assert page.evaluate("panels[2].chart.mode")=="renko"
+                assert page.evaluate("JSON.parse(localStorage.getItem('asjr-mainchart-panels')).reversal")==3
+                page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                assert settings.locator('[name="reversalBoxes"]').input_value()=="3"
+                settings.get_by_role("button",name="Reset Renko defaults").click()
+                assert settings.locator('[name="reversalBoxes"]').input_value()=="2"
+                settings.get_by_role("button",name="Cancel").click()
+                assert page.evaluate("JSON.parse(localStorage.getItem('asjr-mainchart-panels')).reversal")==3
+                page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                settings.locator('[name="chartType"]').select_option("normal")
+                settings.get_by_role("button",name="Apply").click()
+                assert page.evaluate("panels[2].chart.mode")=="normal"
+                page.locator("#context1 .plot").click(button="right",position={"x":50,"y":50})
+                assert settings.locator('[name="timeframe"]').count()==1
+                assert settings.locator('[name="chartType"]').count()==0
+                page.keyboard.press("Escape")
+                assert not settings.count()
                 # Each panel persists its own timeframe in this WebView profile.
                 selectors = {"context1":"30", "context2":"5", "main":"15"}
                 for panel_id,value in selectors.items():

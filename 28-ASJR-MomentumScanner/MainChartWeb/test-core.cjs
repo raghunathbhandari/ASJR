@@ -48,3 +48,15 @@ assert.equal(panel.readoutHoverAllowed({},false,false),false);
 assert.equal(panel.readoutHoverAllowed(null,false,false),true);
 assert.equal(panel.readoutHoverAllowed({},true,true),false);
 console.log("PASS: workspace candle readout with order overlay; legacy and linked behavior preserved");
+
+const renkoSource=[100,100.5,100,99.5,99].map((close,i)=>({time:i*60,close}));
+const renkoCloses=reversal=>core.modes.renko(renkoSource,60,.5,.01,9999,reversal).map(b=>[b.open,b.close]);
+assert.deepEqual(renkoCloses(undefined),[[100,100.5],[100,99.5],[99.5,99]]);
+assert.deepEqual(renkoCloses(2),renkoCloses(undefined));
+assert.deepEqual(renkoCloses(1),[[100,100.5],[100.5,100],[100,99.5],[99.5,99]]);
+assert.deepEqual(renkoCloses(3),renkoCloses(2));
+assert.equal(core.modes.renko(renkoSource,60,.5,.01,240,3).length,1);
+assert.equal(core.modes.renko(renkoSource,60,.5,.01,240,2).length,2);
+assert.equal(core.modes.reversalBoxes(0),2);
+assert.equal(core.modes.reversalBoxes(6),2);
+console.log("PASS: configurable Renko reversal, unchanged default and completed source closes");
