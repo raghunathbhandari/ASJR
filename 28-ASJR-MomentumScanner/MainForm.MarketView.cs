@@ -10,6 +10,7 @@ internal sealed partial class MainForm
     readonly ThemeButton marketRefresh=new(){Text="Refresh Market View",AutoSize=true,Height=38};
     readonly Label marketStatus=new(){AutoSize=true,Padding=new Padding(10,9,0,0)};
     readonly Label marketDate=new(){Dock=DockStyle.Top,Height=34,TextAlign=ContentAlignment.MiddleLeft};
+    readonly Dictionary<DataGridView,SortOrder> marketChangeSort=new();
     int marketRevision=-1,marketEtfRevision=-1;
     ScannerManager? marketScanner;
     string? marketConnectionState;
@@ -21,11 +22,11 @@ internal sealed partial class MainForm
             grid.CellDoubleClick+=(_,e)=>{if(e.RowIndex>=0&&e.ColumnIndex==0&&grid.Rows[e.RowIndex].Cells[0].Value is string s)OpenChart(s);};
         }
         foreach(var grid in new[]{marketIndices,marketSectors}){
-            AddColumns(grid,[("Ticker",75),("Market",160),("Close",95),("Change %",95)]);
+            ConfigureEtfGrid(grid,[("Ticker",65),("Market",110),("Change %",90),("Close",82)],grid==marketSectors);
             AddCopyMenu(grid,false,true);
         }
         foreach(var grid in new[]{marketTodayIndices,marketTodaySectors}){
-            AddColumns(grid,[("Ticker",70),("Market",135),("Price",85),("Change %",85),("Last UK",85),("Data",85)]);
+            ConfigureEtfGrid(grid,[("Ticker",65),("Market",110),("Change %",90),("Price",82),("Last UK",80),("Data",80)],grid==marketTodaySectors);
             AddCopyMenu(grid,false,true);
         }
         AddColumns(marketCalendar,[("Ticker",70),("Period",90),("Calendar",155),("Up %",75),("Down %",75),("Flat %",68),("Mean %",75),("Samples",70),("History Bias",105)]);
@@ -108,8 +109,31 @@ internal sealed partial class MainForm
         marketDate.ForeColor=theme.Accent;marketStreakSummary.ForeColor=theme.Accent;
         PaintMarketView();
     }
+    void ConfigureEtfGrid(DataGridView grid,(string Name,int Weight)[] columns,bool sector){
+        grid.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.None;
+        grid.AllowUserToResizeColumns=true;
+        grid.ColumnHeadersDefaultCellStyle.WrapMode=DataGridViewTriState.False;
+        AddColumns(grid,columns);
+        foreach(var spec in columns){
+            var col=grid.Columns[spec.Name]!;
+            col.MinimumWidth=45;col.Width=spec.Weight;col.Resizable=DataGridViewTriState.True;
+        }
+        var change=grid.Columns["Change %"]!;
+        change.HeaderText="% Change";change.SortMode=DataGridViewColumnSortMode.Programmatic;
+        marketChangeSort[grid]=sector?SortOrder.Descending:SortOrder.None;
+        change.HeaderCell.SortGlyphDirection=marketChangeSort[grid];
+        grid.ColumnHeaderMouseClick+=(_,e)=>{
+            if(e.ColumnIndex!=change.Index||e.Button!=MouseButtons.Left)return;
+            marketChangeSort[grid]=marketChangeSort[grid]==SortOrder.Descending?SortOrder.Ascending:SortOrder.Descending;
+            change.HeaderCell.SortGlyphDirection=marketChangeSort[grid];PaintMarketView();
+        };
+    }
+    internal static IEnumerable<T> SortMarketChange<T>(IEnumerable<T> rows,Func<T,double?> change,SortOrder direction)=>
+        direction==SortOrder.None?rows:direction==SortOrder.Ascending?
+        rows.OrderByDescending(r=>change(r).HasValue).ThenBy(change):
+        rows.OrderByDescending(r=>change(r).HasValue).ThenByDescending(change);
     internal static IEnumerable<T> RankSectorEtfs<T>(IEnumerable<T> rows,Func<T,string> group,Func<T,double?> change)=>
-        rows.Where(r=>group(r)!="Index ETF").OrderByDescending(r=>change(r).HasValue).ThenByDescending(change);
+        SortMarketChange(rows.Where(r=>group(r)!="Index ETF"),change,SortOrder.Descending);
     void PaintMarketView()
     {
         if(marketView==null)return;
@@ -135,8 +159,8 @@ internal sealed partial class MainForm
             grid.SuspendLayout();
             try{
                 grid.Rows.Clear();
-                foreach(var q in values){
-                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Close,"0.00"),q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A");
+                foreach(var q in SortMarketChange(values,r=>r.ChangePct,marketChangeSort.GetValueOrDefault(grid))){
+                    int i=grid.Rows.Add(q.Symbol,q.Name,q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A",Number(q.Close,"0.00"));
                     var row=grid.Rows[i];row.Height=grid.RowTemplate.Height;
                     row.Cells["Change %"].Style.ForeColor=q.ChangePct>0?theme.Positive:q.ChangePct<0?theme.Negative:theme.Text;
                     if(q.Symbol==selected)grid.CurrentCell=row.Cells[0];
@@ -155,8 +179,8 @@ internal sealed partial class MainForm
             grid.SuspendLayout();
             try{
                 grid.Rows.Clear();
-                foreach(var q in values){
-                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Price,"0.00"),q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A",UK(q.At,"HH:mm"),q.State);
+                foreach(var q in SortMarketChange(values,r=>r.ChangePct,marketChangeSort.GetValueOrDefault(grid))){
+                    int i=grid.Rows.Add(q.Symbol,q.Name,q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A",Number(q.Price,"0.00"),UK(q.At,"HH:mm"),q.State);
                     var row=grid.Rows[i];row.Height=grid.RowTemplate.Height;
                     row.Cells["Change %"].Style.ForeColor=q.ChangePct>0?theme.Positive:q.ChangePct<0?theme.Negative:theme.Text;
                     if(q.Symbol==selected)grid.CurrentCell=row.Cells[0];

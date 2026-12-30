@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.59 — Market View ETF columns (30 Dec 2026)
+
+- Index and sector/industry ETF tables (Today and Yesterday): % Change before Price/Close; click % Change header to sort numeric ascending or descending, missing values last. Each table retains its chosen sort across refreshes, sector/industry initially descending, index initially original order. Manual column resizing enabled with compact starting widths and horizontal scrolling. Added deterministic numeric sort regression checks. No scanner, market-data or order logic changes; Windows desktop interaction validation pending.
+
 ## Release 2.0.58 — overnight limit edit and close warning classification (30 Dec 2026)
 
 - IONQ short test: entry #4398 SELL 1 filled 33.195. TP #4408, #4438 and #4459 first price modification rejected with 10052 Invalid time in force:OVERNIGHT + DAY; SL #4412 repeat edits accepted. IBKR openOrder returns the display TIF OVERNIGHT + DAY, whereas new limit orders successfully send DAY with IncludeOvernight=True. Outbound price edits normalize that specific echo on the cloned order to DAY, preserving all order identifiers, quantity, side, OCA and session flags. Same-ID recovered LMT price edits stay movable while awaiting audit acknowledgement; definite rejected edit clears its pending tracking instead of locking the existing working order. No change to SL, TP creation, cancellation or OCA logic. Live repeat drag verification pending.
