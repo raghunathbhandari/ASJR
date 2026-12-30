@@ -42,3 +42,9 @@ assert.equal(live.orderPnlText({side:1,quantity:30,entryReference:253.26},255.35
 assert.equal(live.orderPnlText({side:-1,quantity:30,entryReference:253.26},251.29,null,null),"+$59.10 | +0.78%");
 assert.equal(live.orderPnlText(cohr,253.26,null,null),null);
 console.log("PASS: COHR position and exit P&L, stale price labels and short direction");
+
+assert.equal(panel.readoutHoverAllowed({},false,true),true);
+assert.equal(panel.readoutHoverAllowed({},false,false),false);
+assert.equal(panel.readoutHoverAllowed(null,false,false),true);
+assert.equal(panel.readoutHoverAllowed({},true,true),false);
+console.log("PASS: workspace candle readout with order overlay; legacy and linked behavior preserved");

@@ -89,6 +89,19 @@ def main():
                 page.wait_for_function("document.querySelector('.order-label[title=\"Entry filled\"]')!==null && document.querySelectorAll('#main .order-cancel').length===3")
                 assert page.locator("#context1 .order-cancel,#context2 .order-cancel").count()==0
                 assert page.locator("#main .order-line.drag").count()==2
+                # Working order lines must never freeze the main candle readout.
+                plot_box = page.locator("#main .plot").bounding_box()
+                latest_time = page.locator("#main .readout-time").inner_text()
+                last_x = page.evaluate("panels[2].lastCandleX")
+                page.mouse.move(plot_box["x"]+last_x-60,plot_box["y"]+20)
+                page.wait_for_function("(latest)=>document.querySelector('#main .readout-time').textContent!==latest",arg=latest_time)
+                first_hover = page.locator("#main .readout-time").inner_text()
+                page.mouse.move(plot_box["x"]+last_x-120,plot_box["y"]+20)
+                page.wait_for_function("(prior)=>document.querySelector('#main .readout-time').textContent!==prior",arg=first_hover)
+                assert page.locator("#main .readout-field").count()==6
+                assert page.locator("#main .readout-flow").evaluate("e=>e.getBoundingClientRect().top>e.previousElementSibling.getBoundingClientRect().top")
+                assert page.evaluate("document.body.dataset.draftMove===undefined"),"Readout hover sent an order request"
+
                 assert page.locator("#main .order-label").filter(has_text="⛓").count()==2
                 assert page.locator("#main .order-label").first.inner_text()=="Entry"
                 assert page.locator("#main .order-price").first.inner_text()=="150.00"

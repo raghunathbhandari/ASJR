@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.62 — candle hover and readable chart values (30 Dec 2026)
+
+- MainChart with broker order overlays previously suppressed candle selection because the renderer treated the overlay as a draft. Read-only candle hover now updates even with orders visible; existing order interaction and crosshair callbacks are unchanged. Both independent MainChart windows use the same behavior. The main readout uses two compact, spaced rows (UK time and OHLC; volume and delta), with responsive wrapping, and stable value fields. Context charts retain their own data and use the same readable grouping. No order, scanner, market-data or trading logic changes. JavaScript regression checks passed; interactive browser regression added (local Chromium unavailable), Windows desktop hover and layout verification pending.
+
 ## Release 2.0.61 — default chart panel visibility (30 Dec 2026)
 
 - Both MainChart instances start with Trade and DOM panels hidden. Their existing independent toolbar toggles show/hide them on demand. No order, chart display data, scanner, or connection logic changes. Desktop startup/toggle verification pending.

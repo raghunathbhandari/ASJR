@@ -5,6 +5,7 @@ const core=ASJRChartCore, num=Number.isFinite;
 const fmt=n=>Number(n).toLocaleString("en-GB",{maximumFractionDigits:0});
 const money=core.formatPrice;
 const signed=n=>(n>0?"+":"")+fmt(n);
+function readoutHoverAllowed(draft,linked,readoutWhileDraft){return !linked&&(!draft||!!readoutWhileDraft);}
 function groupRows(rows,step,base,profile=false){
  const out=new Map();
  for(const r of rows||[]){
@@ -126,7 +127,8 @@ function create(host,overlay,options={}){
  function select(t){picked=num(t)&&displayBars.some(b=>b.time===t)?t:null;options.onSelect?.(picked);schedule();}
  let linked=false;
  function linkCrosshair(t,p){linked=true;try{if(chartMode==='renko'||latest?.timeframe>=1440||!num(t)||!num(p)){chart.clearCrosshairPosition();return;}const step=(latest?.timeframe||5)*60,bucket=Math.floor(t/step)*step;if(displayBars.some(b=>b.time===bucket))chart.setCrosshairPosition(p,bucket,series);else chart.clearCrosshairPosition();}finally{linked=false;}}
- chart.subscribeCrosshairMove(p=>{if(!draft&&!linked){select(p.point?p.time:null);options.onCrosshair?.(p.point&&chartMode!=='renko'&&latest?.timeframe<1440?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
+ // Scanner workspace orders are an overlay, not a reason to freeze the candle readout.
+ chart.subscribeCrosshairMove(p=>{if(!linked){if(readoutHoverAllowed(draft,linked,options.readoutWhileDraft))select(p.point?p.time:null);if(!draft)options.onCrosshair?.(p.point&&chartMode!=='renko'&&latest?.timeframe<1440?p.time:null,p.point?series.coordinateToPrice(p.point.y):null);}});
  chart.subscribeClick(p=>{if(!draft)select(p.time);});
  chart.timeScale().subscribeVisibleLogicalRangeChange(schedule);
  // Only an actual navigation gesture may request older data, never an initial fit or resize.
@@ -336,7 +338,7 @@ function create(host,overlay,options={}){
  }
  return {update,clear,fit,setScannerMark,setTransportStale,setDraft(value,prices=[]){draft=value;orderPrices=prices.filter(num);lastSettings={...lastSettings,draft:value};},setMode,setPalette,select,schedule,linkCrosshair,setReferenceVisibility,setAnalysis,get bars(){return displayBars;},get mode(){return chartMode;},destroy(){ro.disconnect();host.removeEventListener('pointerup',olderGesture);host.removeEventListener('wheel',olderGesture);if(frame)cancelAnimationFrame(frame);chart.remove();}};
 }
-return {create,seriesChange,validBars,visibleBars,referencePresentation,referenceAxisOptions,drawReferenceStrokes,footprintDeltaBar};
+return {create,seriesChange,validBars,visibleBars,referencePresentation,referenceAxisOptions,drawReferenceStrokes,footprintDeltaBar,readoutHoverAllowed};
 })();
 if(typeof module!=="undefined")module.exports=ASJRChartPanel;
 

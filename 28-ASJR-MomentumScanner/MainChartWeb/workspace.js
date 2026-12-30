@@ -61,6 +61,21 @@ function make(id,tf,main){
  const volFlag=volumeFlag("vol","Vol"),deltaFlag=volumeFlag("delta","Δ Vol");fit.onclick=()=>p.chart.fit();
  bar.append(name,frame,levels,labels,vwap);if(main)bar.append(profiles,rth,mode,brick,volFlag,deltaFlag);bar.append(fit);
  const read=control("div","","readout"),plot=control("div","","plot"),host=control("div","","host"),overlay=control("canvas","","overlay"),orders=control("div","","orders");plot.append(host,overlay,orders);root.append(bar,read,plot);
+ // Stable labelled groups keep the readout legible without rewriting its layout on every tick.
+ const readTime=control("span","—","readout-time"),readOhlc=control("div","","readout-group"),readFlow=control("div","","readout-group readout-flow");
+ const readFields={};
+ function readField(parent,key,label){const item=control("span","","readout-field"),value=control("b","—","readout-value");item.append(control("span",label,"readout-label"),value);parent.append(item);readFields[key]=value;}
+ for(const [key,label] of [["open","O"],["high","H"],["low","L"],["close","C"]])readField(readOhlc,key,label);
+ readField(readFlow,"volume","Vol");if(main)readField(readFlow,"delta","Δ");
+ const readPriceRow=control("div","","readout-row");readPriceRow.append(readTime,readOhlc);
+ read.append(readPriceRow,readFlow);
+ function updateReadout(b){
+  const put=(el,value)=>{if(el.textContent!==value)el.textContent=value;};
+  put(readTime,b?new Date((b.sourceTime??b.time)*1000).toLocaleString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})+" UK":"—");
+  for(const k of ["open","high","low","close"])put(readFields[k],Number.isFinite(b?.[k])?b[k].toFixed(2):"—");
+  put(readFields.volume,b?(Number.isFinite(b.volume)?Math.round(b.volume).toLocaleString("en-GB"):"N/A")+(b.partial?" ~":""):"—");
+  if(main)put(readFields.delta,b?(Number.isFinite(b.delta)?Math.round(b.delta).toLocaleString("en-GB"):"N/A"):"—");
+ }
  const p={name,frame,flags,read,host,orders,main,scale:null,chart:null,packet:null,dragging:null,root,plot,indicators:{}};
  if(main){
   p.bigTradeCanvas=control("canvas","","big-trade-canvas");p.bigTradeTip=control("div","","big-trade-tip");p.bigTradeTip.hidden=true;p.bigTradeHits=[];
@@ -74,10 +89,10 @@ function make(id,tf,main){
  } 
  if(main){for(const key of ["vol","delta"])p.indicators[key]=makeIndicator(p,key);applyPanels(p);new ResizeObserver(()=>applyPanels(p)).observe(root);}
 
- p.chart=ASJRChartPanel.create(host,overlay,{vwap:true,showProfile:main,showDeltaStrip:false,overlayReferenceLines:true,onDraw:({scale,bars,picked,visible,spacing,x})=>{
+ p.chart=ASJRChartPanel.create(host,overlay,{vwap:true,showProfile:main,showDeltaStrip:false,overlayReferenceLines:true,readoutWhileDraft:true,onDraw:({scale,bars,picked,visible,spacing,x})=>{
   p.scale=scale;p.lastCandleX=bars.length?x(bars.at(-1).time):null;
   const b=bars.find(x=>x.time===picked)||bars.at(-1);
-  if(b)read.textContent=new Date((b.sourceTime??b.time)*1000).toLocaleString("en-GB",{timeZone:"Europe/London",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})+" UK | O "+b.open.toFixed(2)+" H "+b.high.toFixed(2)+" L "+b.low.toFixed(2)+" C "+b.close.toFixed(2)+" | Vol "+(Number.isFinite(b.volume)?Math.round(b.volume).toLocaleString("en-GB"):"N/A")+(b.partial?" ~":"")+(main?" | Δ "+(Number.isFinite(b.delta)?Math.round(b.delta).toLocaleString("en-GB"):"N/A"):"");
+  updateReadout(b);
   if(!p.dragging)drawOrders(p);if(main){drawIndicators(p,visible,spacing,x,scale.axis);drawBigTrades(p,visible,x,scale);}
   if(main&&bars.length&&snapshot&&rendered!==snapshot.token){rendered=snapshot.token;send({type:"rendered",token:rendered});}
  }});
