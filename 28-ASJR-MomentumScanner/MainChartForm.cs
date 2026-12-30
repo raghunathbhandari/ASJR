@@ -48,8 +48,8 @@ internal sealed class MainChartForm : Form
     readonly ThemeButton buyLimit=new(){Text="LIMIT",Width=109},sellLimit=new(){Text="LIMIT",Width=109};
     readonly ThemeButton okButton=new(){Text="OK",Width=109},cancelButton=new(){Text="Cancel",Width=109};
     readonly Panel chartArea=new(){Dock=DockStyle.Fill};
-    readonly Panel trading=new(){Dock=DockStyle.Right,Width=260};
-    readonly Panel ladder=new(){Dock=DockStyle.Right,Width=182};
+    readonly Panel trading=new(){Dock=DockStyle.Right,Width=260,Visible=false};
+    readonly Panel ladder=new(){Dock=DockStyle.Right,Width=182,Visible=false};
     readonly DataGridView dom=Grid("Bid","Price","Ask");
     readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     WorkspaceContract? selected;

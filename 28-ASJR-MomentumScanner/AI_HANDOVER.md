@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.61 — default chart panel visibility (30 Dec 2026)
+
+- Both MainChart instances start with Trade and DOM panels hidden. Their existing independent toolbar toggles show/hide them on demand. No order, chart display data, scanner, or connection logic changes. Desktop startup/toggle verification pending.
+
 ## Release 2.0.60 — independent scanner window visibility (30 Dec 2026)
 
 - User confirmed scanner X hides only the scanner while either MainChart remains open. Scanner menu in either MainChart shows the same scanner window again; no restart, reconnect or duplicate manager. Closing either chart leaves the other windows and shared pump running. Scanner auto-scan remains in its existing state in the background. When the final workspace closes, normal application shutdown occurs; File > Exit remains explicit full exit. Existing window positions are retained; opening an additional chart while scanner hidden uses full work area. No order, scanner strategy, market data or trading rule changes. Deterministic tests cover visibility/exit decisions. Desktop test pending.
