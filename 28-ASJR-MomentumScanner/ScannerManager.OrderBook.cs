@@ -48,7 +48,8 @@ internal sealed partial class ScannerManager
     readonly Dictionary<int,ChartPnlMark> valuationMarks=new();
     readonly Dictionary<int,DateTimeOffset> valuationCacheAt=new();
     public ChartPnlMark? BookPositionValuation(int cid){
-        if(!ApiConnected||HistoricalMode||cid<=0)return null;
+        if(HistoricalMode||cid<=0)return null;
+        if(!ApiConnected)return valuationMarks.GetValueOrDefault(cid);
         var now=DateTimeOffset.UtcNow;
         ChartPnlMark? QuoteMark(WorkspaceQuote q)=>q.DataType==1?ChartPnlMark.Create(q.Last,"LAST",q.LastAt):null;
         var chart=WorkspaceQuoteConId==cid?QuoteMark(ChartQuote):null;

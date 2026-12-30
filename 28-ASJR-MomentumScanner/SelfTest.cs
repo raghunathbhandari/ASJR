@@ -17,6 +17,7 @@ internal static class SelfTest
         var cachePnl=ChartPnlMark.Create(251.20,"CLOSE",pnlAt.AddMinutes(-1));
         Check(ChartPnlMark.Select(livePnl,lastPnl,null,cachePnl)==livePnl&&ChartPnlMark.Select(null,lastPnl,null,cachePnl)==lastPnl,"expired live mark retains last known labelled price");
         Check(ChartPnlMark.Select(null,lastPnl,null,ChartPnlMark.Create(251.40,"CLOSE",pnlAt.AddMinutes(1)))?.Price==251.40,"newer cached close supersedes an older mark");
+        Check(ChartPnlMark.Select(livePnl,ChartPnlMark.Create(251.50,"LAST",pnlAt.AddSeconds(1)),null,null)?.Price==251.50,"older quote cannot overwrite newer retained valuation");
         Check(ChartPnlMark.Select(null,null,null,cachePnl)==cachePnl&&ChartPnlMark.Select(null,null,null,null)==null,"cache-only and no-price valuation");
         var recoveredTp=ScannerManager.RecoveredExitReference(-1,30,253.26,null);
         Check(recoveredTp.Price==253.26&&recoveredTp.IsCost,"recovered COHR TP uses same reported cost as position");
