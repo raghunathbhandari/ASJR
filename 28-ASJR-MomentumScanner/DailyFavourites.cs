@@ -7,6 +7,7 @@ internal sealed class DailyFavourites
     readonly string home;
     string[] symbols=[];
     public DateOnly Day{get;private set;}
+    public int Revision{get;private set;}
     public string? Error{get;private set;}
     public IReadOnlyList<string> Symbols=>symbols;
     public DailyFavourites(string home)=>this.home=home;
@@ -17,7 +18,7 @@ internal sealed class DailyFavourites
     public bool EnsureDay(DateOnly day)
     {
         if(Day==day)return false;
-        Day=day;symbols=[];Error=null;
+        Day=day;symbols=[];Error=null;Revision++;
         try{
             symbols=Normalize(JsonSerializer.Deserialize<string[]>(File.ReadAllText(FilePath))??throw new InvalidDataException("Watchlist is not a ticker list."));
         }catch(FileNotFoundException){}catch(DirectoryNotFoundException){}catch(Exception ex){Error=ex.GetBaseException().Message;}
@@ -36,7 +37,7 @@ internal sealed class DailyFavourites
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(tmp,JsonSerializer.Serialize(next));
             File.Move(tmp,path,true);
-            symbols=next;
+            symbols=next;Revision++;
             return true;
         }finally{try{if(File.Exists(tmp))File.Delete(tmp);}catch{}}
     }

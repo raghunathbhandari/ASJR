@@ -19,6 +19,7 @@ internal sealed partial class ScannerManager
         public int EditLeg=-1,CancelLeg=-1;
         public double?[] AvgFill=new double?[3];
         public double EditPrice;
+        public double? EditEchoPrice;
         public DateTimeOffset Sent=DateTimeOffset.UtcNow,LastUpdate=DateTimeOffset.UtcNow;
     }
     readonly Dictionary<int,PaperBracket> papers=new();
@@ -171,10 +172,11 @@ internal sealed partial class ScannerManager
     }
     readonly Dictionary<int,DateTimeOffset> recoveredEditRequested=new();
     readonly Dictionary<int,double> recoveredEditPrice=new();
+    internal static bool ConfirmedEditPrice(string status,double? actual,double expected)=>CanModifyBrokerState(status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001;
     void ConfirmRecoveredEdit(WorkspaceOrder observed){
         if(observed.ClientId!=config.Int("Connection","ClientId")||observed.Account!=PaperAccount||!recoveredEditPrice.TryGetValue(observed.Id,out var expected))return;
         double? actual=observed.Type=="STP"?observed.Stop:observed.Limit;
-        if(CanModifyBrokerState(observed.Status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
+        if(ConfirmedEditPrice(observed.Status,actual,expected)){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
@@ -191,7 +193,7 @@ internal sealed partial class ScannerManager
         var pair=chartBrokerOrders.Single(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==account&&k.Value.ConId==c.ConId);
         var o=pair.Value;var source=chartRecoveredOrderObjects[pair.Key];
         if(o.Action is not ("BUY" or "SELL"))return "Unsupported order side.";
-        if(o.Type=="STP"&&WorkspaceQuoteConId==c.ConId&&ChartQuote.Fresh(DateTimeOffset.UtcNow)&&(o.Action=="BUY"?price<=ChartQuote.Ask!.Value:price>=ChartQuote.Bid!.Value))return "Stop must remain on the correct side of the live spread.";
+        if(o.Type=="STP"&&HasWorkspaceQuote(c.ConId)&&ChartQuoteFor(c.ConId).Fresh(DateTimeOffset.UtcNow)&&(o.Action=="BUY"?price<=ChartQuoteFor(c.ConId).Ask!.Value:price>=ChartQuoteFor(c.ConId).Bid!.Value))return "Stop must remain on the correct side of the live spread.";
         recoveredEditRequested[id]=DateTimeOffset.UtcNow;recoveredEditPrice[id]=price;
         try{AuditBrokerOrder(o,"MODIFY REQUEST",requested:price);ib.ModifyPaperPrice(id,source.Contract,source.Order,o.Type=="STP"?2:1,price);return $"Modification requested for recovered order #{id} at {price:0.00}; verify IBKR acknowledgement.";}
         catch(Exception e){return "Modification uncertain — check Gateway/TWS: "+e.GetBaseException().Message;}
@@ -230,12 +232,12 @@ internal sealed partial class ScannerManager
     public string? ValidatePaper(WorkspaceContract c,ChartOrderDraft draft,string account,bool sl=true,bool tp=true)
     {
         if(!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount!=account||nextBrokerOrderId<0)return "One verified IBKR account, current date and ready API required.";
-        if(c.ConId<=0||Str(c.Contract,"SecType")!="STK"||Str(c.Contract,"Currency")!="USD"||Str(c.Contract,"Exchange")!="SMART"||WorkspaceQuoteConId!=c.ConId)return "Resolved USD stock/ETF and matching quote required.";
+        if(c.ConId<=0||Str(c.Contract,"SecType")!="STK"||Str(c.Contract,"Currency")!="USD"||Str(c.Contract,"Exchange")!="SMART"||!HasWorkspaceQuote(c.ConId))return "Resolved USD stock/ETF and matching quote required.";
         var now=DateTimeOffset.UtcNow;
         if(EntrySubmissionKind(draft.Market,now)==null)return "Market orders require the US stock regular trading session (RTH). Use LIMIT outside RTH.";
         if(!OptionalDraftValid(draft,sl,tp))return "Valid order prices and quantity required.";
-        if(RequiresFreshEntryQuote(draft.Market,now)&&!ChartQuote.Fresh(now))return "Fresh real-time bid/ask required for this entry.";
-        var q=ChartQuote;
+        if(RequiresFreshEntryQuote(draft.Market,now)&&!ChartQuoteFor(c.ConId).Fresh(now))return "Fresh real-time bid/ask required for this entry.";
+        var q=ChartQuoteFor(c.ConId);
         if(draft.Market&&((sl&&(draft.Buy?draft.Stop>=q.Bid!.Value:draft.Stop<=q.Ask!.Value))||(tp&&(draft.Buy?draft.Target<=q.Ask!.Value:draft.Target>=q.Bid!.Value))))return "SL/TP must remain on the correct side of the live spread for a market entry.";
         return null;
     }
@@ -279,9 +281,9 @@ internal sealed partial class ScannerManager
         bool stopWorking=!IsTerminal(p.States[2]),targetWorking=!IsTerminal(p.States[1]);
         if(p.Filled[0]==0&&((stopWorking&&(change.Buy?change.Stop>=change.Entry:change.Stop<=change.Entry))||(targetWorking&&(change.Buy?change.Target<=change.Entry:change.Target>=change.Entry))))return "Before entry fills, working SL/TP must bracket entry.";
         if(stopWorking&&targetWorking&&(change.Buy?change.Stop>=change.Target:change.Stop<=change.Target))return "Working SL and TP must remain in the correct order.";
-        if(p.Filled[0]>0&&leg==2&&WorkspaceQuoteConId==c.ConId&&ChartQuote.Fresh(DateTimeOffset.UtcNow)&&(change.Buy?change.Stop>=ChartQuote.Bid!.Value:change.Stop<=ChartQuote.Ask!.Value))return "Stop must remain on the correct side of the live spread.";
+        if(p.Filled[0]>0&&leg==2&&HasWorkspaceQuote(c.ConId)&&ChartQuoteFor(c.ConId).Fresh(DateTimeOffset.UtcNow)&&(change.Buy?change.Stop>=ChartQuoteFor(c.ConId).Bid!.Value:change.Stop<=ChartQuoteFor(c.ConId).Ask!.Value))return "Stop must remain on the correct side of the live spread.";
         double price=Price(change,leg);
-        p.EditLeg=leg;p.EditPrice=price;p.Sent=DateTimeOffset.UtcNow;
+        p.EditLeg=leg;p.EditPrice=price;p.EditEchoPrice=null;p.Sent=DateTimeOffset.UtcNow;
         paperMessage=$"Modifying order {p.First+leg}; awaiting IBKR acknowledgement.";
         Audit(p,leg,"MODIFY REQUEST",requested:price,qty:change.Quantity);
         try{ib.ModifyPaperPrice(p.First+leg,c.Contract,p.Orders[leg]!,leg,price);log.Write("INFO",paperMessage+" | "+price.ToString(CultureInfo.InvariantCulture));}
@@ -315,14 +317,16 @@ internal sealed partial class ScannerManager
             if(p.EditLeg!=leg&&Num(order,leg==2?"AuxPrice":"LmtPrice") is double observedPrice&&observedPrice>0&&(leg!=0||!p.Draft.Market)&&Math.Abs(Price(p.Draft,leg)-observedPrice)>.000001){
                 p.Draft=p.Draft.Move(leg==0?"Entry":leg==1?"TP":"SL",observedPrice);p.LastUpdate=DateTimeOffset.UtcNow;Audit(p,leg,"IBKR PRICE UPDATE",requested:observedPrice);
             }
-            if(p.EditLeg==leg&&p.States[leg] is ("Submitted" or "PreSubmitted")&&Num(order,leg==2?"AuxPrice":"LmtPrice") is double actual&&Math.Abs(actual-p.EditPrice)<.000001){
-                p.Draft=p.Draft.Move(leg==0?"Entry":leg==1?"TP":"SL",actual);p.EditLeg=-1;
-                paperMessage=$"IBKR confirmed modification {id} | {actual:0.00}";Audit(p,leg,"MODIFY CONFIRMED",requested:actual);log.Write("INFO",paperMessage);OrderTing.Play();
-            }
+            if(p.EditLeg==leg)p.EditEchoPrice=Num(order,leg==2?"AuxPrice":"LmtPrice");
         }else if(name=="orderStatus"&&a.Length>=9&&Convert.ToInt32(a[8])==config.Int("Connection","ClientId")){
             string incoming=Convert.ToString(a[1])??"";if(!IsTerminal(p.States[leg])||incoming=="Filled")p.States[leg]=incoming;p.Filled[leg]=Math.Max(p.Filled[leg],BrokerNumber(a[2])??0);
             if(a.Length>4&&BrokerNumber(a[4]) is double avg&&avg>0)p.AvgFill[leg]=avg;
         }else return;
+        // openOrder may echo the new price before a separate working orderStatus arrives.
+        if(p.EditLeg==leg&&ConfirmedEditPrice(p.States[leg],p.EditEchoPrice,p.EditPrice)&&p.EditEchoPrice is double actual){
+            p.Draft=p.Draft.Move(leg==0?"Entry":leg==1?"TP":"SL",actual);p.EditLeg=-1;p.EditEchoPrice=null;
+            paperMessage=$"IBKR confirmed modification {id} | {actual:0.00}";Audit(p,leg,"MODIFY CONFIRMED",requested:actual);log.Write("INFO",paperMessage);OrderTing.Play();
+        }
         if(priorState!=p.States[leg]||priorFilled!=p.Filled[leg]||priorAvg!=p.AvgFill[leg]){
             p.LastUpdate=DateTimeOffset.UtcNow;
             Audit(p,leg,"IBKR "+p.States[leg],p.AvgFill[leg].HasValue?"Status average fill; exact execution time/price comes from execDetails.":null,

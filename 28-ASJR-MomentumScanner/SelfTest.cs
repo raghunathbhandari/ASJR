@@ -7,6 +7,21 @@ internal static class SelfTest
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
+        Check(!ScannerManager.ConfirmedEditPrice("PendingSubmit",141.17,141.17)&&!ScannerManager.ConfirmedEditPrice("Submitted",null,141.17)&&!ScannerManager.ConfirmedEditPrice("Submitted",141.18,141.17)&&!ScannerManager.ConfirmedEditPrice("Filled",141.17,141.17),"edit remains pending until exact broker price and working status agree");
+        Check(ScannerManager.ConfirmedEditPrice("Submitted",141.17,141.17)&&ScannerManager.ConfirmedEditPrice("PreSubmitted",141.17,141.17)&&ScannerManager.ConfirmedEditPrice("Submitted",141.19,141.19),"working acknowledgement releases repeated limit drags");
+        // Two MainChart windows: contract and request routing never use the last active window.
+        var feedA=new ScannerManager.WorkspaceChartFeed(new WorkspaceContract(101,"COHR",new object()),1){QuoteId=1001,TradeId=1002,Quote=WorkspaceQuote.Empty with{Last=253.26}};
+        var feedB=new ScannerManager.WorkspaceChartFeed(new WorkspaceContract(202,"NVDA",new object()),2){QuoteId=2001,TradeId=2002,Quote=WorkspaceQuote.Empty with{Last=141.17}};
+        var feeds=new Dictionary<int,ScannerManager.WorkspaceChartFeed>{{101,feedA},{202,feedB}};
+        var owners=new Dictionary<int,int>{{1,101},{2,202}};
+        Check(ScannerManager.FeedForSlot(1,owners,feeds)?.Quote.Last==253.26&&ScannerManager.FeedForSlot(2,owners,feeds)?.Quote.Last==141.17,"two chart slots retain their exact contract quote");
+        Check(ScannerManager.FeedForRequest(feeds.Values,1001,false)==feedA&&ScannerManager.FeedForRequest(feeds.Values,2002,true)==feedB&&ScannerManager.FeedForRequest(feeds.Values,2002,false)==null&&ScannerManager.FeedForRequest(feeds.Values,0,false)==null,"IBKR L1/trade callbacks route by exact typed request ID");
+        feedA.Minutes[60]=WorkspaceLiveMinute.First(60,253.26,500,1);
+        Check(feedB.Minutes.Count==0&&feedB.Prints.Count==0,"live tick state does not cross contracts");
+        owners[2]=101;Check(ReferenceEquals(ScannerManager.FeedForSlot(1,owners,feeds),ScannerManager.FeedForSlot(2,owners,feeds)),"same ticker shares the feed");
+        owners.Remove(1);Check(ScannerManager.FeedForSlot(1,owners,feeds)==null&&ScannerManager.FeedForSlot(2,owners,feeds)==feedA,"detach one chart preserves peer's feed");
+        var tiles=MainForm.SplitChartArea(new Rectangle(1280,0,3841,1400));
+        Check(tiles.First==new Rectangle(1280,0,1920,1400)&&tiles.Second==new Rectangle(3200,0,1921,1400),"chart area splits side by side without overlap");
         string favHome=Path.Combine(Path.GetTempPath(),"asjr-favourites-test-"+Guid.NewGuid().ToString("N"));
         try{
             var day=new DateOnly(2026,12,30);var fav=new DailyFavourites(favHome);

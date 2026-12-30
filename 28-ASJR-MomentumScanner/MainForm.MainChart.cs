@@ -1,7 +1,9 @@
 namespace ASJR.Scanner;
 internal sealed partial class MainForm
 {
-    MainChartForm? mainChart;
+    MainChartForm? mainChart,secondChart,activeChart;
+    DailyFavourites? chartFavourites;
+    MainChartForm[] OpenCharts=>new[]{mainChart,secondChart}.OfType<MainChartForm>().Where(c=>!c.IsDisposed).ToArray();
     AccountReportsForm? accountReports;
     // Work-area coordinates (including negative monitor origins) exclude the taskbar.
     internal static (Rectangle Scanner,Rectangle Chart) SplitDesktop(Rectangle area)
@@ -23,29 +25,56 @@ internal sealed partial class MainForm
         if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
         Activate();
     }
-    void OpenMainChart(string? symbol=null)
-    {
-        if(mainChart is {IsDisposed:false} existing){
-            if(existing.IsCurrentContext){
-                if(!string.IsNullOrWhiteSpace(symbol))existing.LoadSymbol(symbol);
-                if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;
-                existing.Activate();return;
-            }
-            existing.Close();
+    internal static (Rectangle First,Rectangle Second) SplitChartArea(Rectangle area){
+        int left=area.Width/2;return (new Rectangle(area.Left,area.Top,left,area.Height),new Rectangle(area.Left+left,area.Top,area.Width-left,area.Height));
+    }
+    void CloseMainCharts(){foreach(var chart in OpenCharts)chart.Close();activeChart=null;}
+    void OpenMainChart(string? symbol=null){
+        var existing=activeChart is {IsDisposed:false}&&activeChart.IsCurrentContext?activeChart:OpenCharts.FirstOrDefault(x=>x.IsCurrentContext);
+        if(existing!=null){
+            if(!string.IsNullOrWhiteSpace(symbol))existing.LoadSymbol(symbol);
+            if(existing.WindowState==FormWindowState.Minimized)existing.WindowState=FormWindowState.Normal;
+            existing.Activate();return;
         }
+        foreach(var old in OpenCharts)old.Close();
+        CreateMainChart(1,symbol);
+    }
+    void OpenAdditionalMainChart(){
+        foreach(var old in OpenCharts.Where(x=>!x.IsCurrentContext).ToArray())old.Close();
+        if(OpenCharts.Length>=2){
+            var other=OpenCharts.FirstOrDefault(x=>!ReferenceEquals(x,activeChart))??OpenCharts[0];
+            if(other.WindowState==FormWindowState.Minimized)other.WindowState=FormWindowState.Normal;
+            other.Activate();return;
+        }
+        CreateMainChart(mainChart is {IsDisposed:false}?2:1,null);
+    }
+    void CreateMainChart(int slot,string? symbol){
         if(scanner==null)scanner=new(config,home,log,scanHistory,false);
         var manager=scanner;
         bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;
         bool SameContext()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff);
         try{
-            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,OpenPortfolio,ShowScannerWindow,ReadChartTickerSummary,url=>OpenWeb(url,"MainChart news/fundamentals"));
-            var bounds=SplitDesktop(Screen.FromControl(this).WorkingArea).Chart;
-            PlaceDesktopWindow(chart,bounds);
-            chart.Load+=(_,_)=>PlaceDesktopWindow(chart,bounds);
-            mainChart=chart;chart.FormClosed+=(_,_)=>{if(ReferenceEquals(mainChart,chart))mainChart=null;};chart.Show();
+            chartFavourites??=new(home);
+            var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,OpenPortfolio,ShowScannerWindow,ReadChartTickerSummary,url=>OpenWeb(url,"MainChart news/fundamentals"),slot,chartFavourites,OpenAdditionalMainChart);
+            if(slot==1)mainChart=chart;else secondChart=chart;
+            chart.Activated+=(_,_)=>activeChart=chart;
+            chart.FormClosed+=(_,_)=>{
+                if(ReferenceEquals(mainChart,chart))mainChart=null;
+                if(ReferenceEquals(secondChart,chart))secondChart=null;
+                if(ReferenceEquals(activeChart,chart))activeChart=OpenCharts.FirstOrDefault();
+                log.Write("INFO",$"MainChart {slot} closed");
+            };
+            var full=Screen.FromControl(this).WorkingArea;
+            var bounds=WindowState==FormWindowState.Minimized?full:SplitDesktop(full).Chart;
+            if(OpenCharts.Length==2){
+                var split=SplitChartArea(bounds);
+                foreach(var item in OpenCharts)PlaceDesktopWindow(item,item.ChartSlot==1?split.First:split.Second);
+                bounds=slot==1?split.First:split.Second;
+            }else PlaceDesktopWindow(chart,bounds);
+            var initialBounds=bounds;chart.Load+=(_,_)=>PlaceDesktopWindow(chart,initialBounds);
+            activeChart=chart;chart.Show();log.Write("INFO",$"MainChart {slot} opened");
         }catch(Exception ex){log.Write("WARN","MainChart: "+ex.GetBaseException().Message);MessageBox.Show(this,ex.GetBaseException().Message,"MainChart");}
     }
-    void OpenAccountReports()=>OpenReportsView(false);
     void OpenPortfolio()=>OpenReportsView(true);
     void OpenReportsView(bool portfolio)
     {

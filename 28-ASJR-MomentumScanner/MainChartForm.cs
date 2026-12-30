@@ -4,6 +4,10 @@ namespace ASJR.Scanner;
 internal sealed class MainChartForm : Form
 {
     readonly ScannerManager manager;
+    internal int ChartSlot {get;}
+    ScannerManager.WorkspaceChartHistory History=>manager.ChartHistory(ChartSlot);
+    WorkspaceQuote CurrentChartQuote=>manager.ChartQuoteFor(selected?.ConId??0);
+    int favouriteRevision=-1;
     readonly Func<bool> contextCurrent;
     readonly string settingsPath;
     readonly Func<string,ChartTickerSummary> readTickerSummary;
@@ -62,21 +66,21 @@ internal sealed class MainChartForm : Form
     DateTimeOffset? lastMinute;int lastCount=-1,lastDailyCount=-1;
     double lastClose,lastVolume,lastOpen,lastHigh,lastLow;
     string domSignature="",paperLineSignature="";
-    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports,Action openPortfolio,Action openScanner,Func<string,ChartTickerSummary> readTickerSummary,Action<string> openSummaryLink)
+    public MainChartForm(ScannerManager manager,Func<bool> contextCurrent,string home,string? initialSymbol,int openingMinutes,Action openReports,Action openPortfolio,Action openScanner,Func<string,ChartTickerSummary> readTickerSummary,Action<string> openSummaryLink,int slot,DailyFavourites sharedFavourites,Action openNewChart)
     {
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;this.readTickerSummary=readTickerSummary;this.openSummaryLink=openSummaryLink;
-        historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
-        favourites=new DailyFavourites(home);favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));
-        Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
+        ChartSlot=slot;historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,slot==1?"MainChart.preferences.json":"MainChart.2.preferences.json");
+        favourites=sharedFavourites;favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));
+        Text=$"ASJR Trading | MainChart {ChartSlot} | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.Manual;
         LoadPreferences();
         initialSymbol??=ReadLastTicker();
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};
         var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Scanner",null,(_,_)=>openScanner()));reportsMenu.Items.Add(new ToolStripMenuItem("Portfolio",null,(_,_)=>openPortfolio()));reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
-        toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,favouriteStar,favouriteList,favouriteAdd,
-            Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
+        toolbar.Controls.AddRange([new Label{Text=$"ASJR MainChart {ChartSlot}",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,favouriteStar,favouriteList,favouriteAdd,
+            Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory(ChartSlot);}),
             Button("Trade",()=>trading.Visible=!trading.Visible),
-            Button("DOM",()=>ladder.Visible=!ladder.Visible),reportsMenu,connection]);
+            Button("DOM",()=>ladder.Visible=!ladder.Visible),Button("+ Chart",openNewChart),reportsMenu,connection]);
         Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(summaryStrip);Controls.Add(toolbar);
         BuildSummaryStrip();
         BuildTrading();BuildLadder();
@@ -92,7 +96,7 @@ internal sealed class MainChartForm : Form
         tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();timer.Start();};
         timer.Tick+=(_,_)=>RefreshWorkspace();
-        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();summaryTips.Dispose();manager.StopWorkspaceQuote();manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();SavePreferences();};
+        FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();summaryTips.Dispose();manager.StopWorkspaceQuote(ChartSlot);manager.CancelWorkspaceLookup(ChartSlot);manager.StopWorkspaceHistory(ChartSlot);SavePreferences();};
     }
     void BuildSummaryStrip(){
         summaryStrip.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -266,8 +270,8 @@ internal sealed class MainChartForm : Form
         if(!string.IsNullOrWhiteSpace(field.Text)){
             if(!double.TryParse(field.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out price)||!double.IsFinite(price)||price<=0){notice.Text="Enter a valid exit price.";return;}
             price=ChartOrderDraft.Round(price);
-        }else if(isStop&&reference.ClosePosition&&manager.ChartQuote.Fresh(DateTimeOffset.UtcNow)){
-            var q=manager.ChartQuote;price=ChartOrderDraft.Round(buy?Math.Min(initial,q.Bid!.Value*(1-pct)):Math.Max(initial,q.Ask!.Value*(1+pct)));
+        }else if(isStop&&reference.ClosePosition&&CurrentChartQuote.Fresh(DateTimeOffset.UtcNow)){
+            var q=CurrentChartQuote;price=ChartOrderDraft.Round(buy?Math.Min(initial,q.Bid!.Value*(1-pct)):Math.Max(initial,q.Ask!.Value*(1+pct)));
         }
         if(contextCurrent()&&selected?.ConId==c.ConId&&manager.TradingAccount==account)notice.Text=manager.AddIndependentExit(c,account,isStop,price,explicitPrice:!string.IsNullOrWhiteSpace(field.Text));
         RefreshActivity();
@@ -290,7 +294,7 @@ internal sealed class MainChartForm : Form
     {
         editBroker=false;editFirst=-1;
         if(selected==null||!direction.HasValue||webChart is {Rendered:false}){notice.Text="Wait for chart candles, then select BUY or SELL.";return;}
-        var q=manager.ChartQuote;bool live=!historical&&subscribed&&q.Fresh(DateTimeOffset.UtcNow);
+        var q=CurrentChartQuote;bool live=!historical&&subscribed&&q.Fresh(DateTimeOffset.UtcNow);
         double price=live?(direction.Value?q.Ask!.Value:q.Bid!.Value):manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow).Minute.LastOrDefault()?.Close??0;
         if(price<=0||!double.IsFinite(price)){notice.Text="No price available for preview.";return;}
         includeSL=includeTP=false;
@@ -338,7 +342,7 @@ internal sealed class MainChartForm : Form
         if(Val(entry) is not { } e||includeSL&&Val(stop)==null||includeTP&&Val(target)==null){notice.Text="Enter valid positive prices.";okButton.Enabled=false;return false;}
         draft=draft.Move("Entry",e);if(includeSL)draft=draft.Move("SL",Val(stop)!.Value);if(includeTP)draft=draft.Move("TP",Val(target)!.Value);DisplayDraft();return (editBroker?manager.PaperDraftValid(draft,true):ScannerManager.OptionalDraftValid(draft,includeSL,includeTP));
     }
-    string LastTickerPath=>Path.Combine(Path.GetDirectoryName(settingsPath)!,"MainChart.lastTicker.txt");
+    string LastTickerPath=>Path.Combine(Path.GetDirectoryName(settingsPath)!,ChartSlot==1?"MainChart.lastTicker.txt":"MainChart.2.lastTicker.txt");
     string? ReadLastTicker(){try{return ScannerManager.NormalizeWorkspaceSymbol(File.ReadAllText(LastTickerPath));}catch{return null;}}
     void SaveLastTicker(string symbol){try{File.WriteAllText(LastTickerPath+".tmp",symbol);File.Move(LastTickerPath+".tmp",LastTickerPath,true);}catch{}}
     void LoadPreferences(){
@@ -372,7 +376,7 @@ internal sealed class MainChartForm : Form
         };
         tickers.ItemHeight=Math.Max(16,tickers.Font.Height+2);
         tickers.TextChanged+=(_,_)=>{if(!updating)UpdateFavouriteControls();};
-        tickers.DropDown+=(_,_)=>{if(favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow)))ReloadSymbols(tickers.Text);};
+        tickers.DropDown+=(_,_)=>{RefreshFavouriteDay();};
         favouriteStar.Click+=(_,_)=>{
             if(!IsCurrentContext)return;
             RefreshFavouriteDay();
@@ -386,7 +390,7 @@ internal sealed class MainChartForm : Form
         UpdateFavouriteControls();
     }
     void RefreshFavouriteDay(){
-        if(favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow)))ReloadSymbols(tickers.Text);
+        favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));if(favouriteRevision!=favourites.Revision&&!tickers.DroppedDown)ReloadSymbols(tickers.Text);
     }
     void UpdateFavouriteControls(){
         var symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
@@ -429,7 +433,7 @@ internal sealed class MainChartForm : Form
                 if(idx>=0)tickers.SelectedIndex=idx;else tickers.Text=symbol??"";
             }finally{tickers.EndUpdate();}
         }finally{updating=false;}
-        UpdateFavouriteControls();
+        favouriteRevision=favourites.Revision;UpdateFavouriteControls();
     }
     void LoadTypedTicker()
     {
@@ -442,23 +446,23 @@ internal sealed class MainChartForm : Form
         if(draft!=null&&selected?.Symbol!=symbol&&MessageBox.Show(this,"Discard the local order preview and change ticker?","MainChart",MessageBoxButtons.YesNo)!=DialogResult.Yes){
             ReloadSymbols(selected?.Symbol);return;
         }
-        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup();RefreshCharts(true);manager.RefreshWorkspaceHistory();manager.RefreshChartBrokerOrders(true);return;}
-        pendingTicker=symbol;manager.CancelWorkspaceLookup();
+        if(selected?.Symbol==symbol&&(webChart!=null||charts.Length==3)){pendingTicker=null;manager.CancelWorkspaceLookup(ChartSlot);RefreshCharts(true);manager.RefreshWorkspaceHistory(ChartSlot);manager.RefreshChartBrokerOrders(true);return;}
+        pendingTicker=symbol;manager.CancelWorkspaceLookup(ChartSlot);
         var known=manager.WorkspaceContracts().SingleOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
         if(known!=null){pendingTicker=null;ChangeTicker(known);return;}
         connection.Text="Resolving "+symbol+" through IBKR";
-        manager.ResolveWorkspaceSymbol(symbol);
+        manager.ResolveWorkspaceSymbol(ChartSlot,symbol);
     }
     void ChangeTicker(WorkspaceContract next)
     {
         if(!contextCurrent())return;
         if(selected?.ConId==next.ConId&&(webChart!=null||charts.Length==3))return;
-        ClearDraft();direction=null;manager.StopWorkspaceQuote();manager.StopWorkspaceHistory();subscribed=false;selected=next;ReloadSymbols(next.Symbol);SaveLastTicker(next.Symbol);RefreshSummary(true);
+        ClearDraft();direction=null;manager.StopWorkspaceQuote(ChartSlot);manager.StopWorkspaceHistory(ChartSlot);subscribed=false;selected=next;ReloadSymbols(next.Symbol);SaveLastTicker(next.Symbol);RefreshSummary(true);
         var data=manager.ReadWorkspaceChart(next,historical?cutoff:DateTimeOffset.UtcNow);
         if(!webUnavailable){
             if(webChart==null){
                 foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
-                webChart=new WebChartWorkspace(Path.GetDirectoryName(settingsPath)!){Dock=DockStyle.Fill};
+                webChart=new WebChartWorkspace(ChartSlot==1?Path.GetDirectoryName(settingsPath)!:Path.Combine(Path.GetDirectoryName(settingsPath)!,"MainChart2")){Dock=DockStyle.Fill};
                 webChart.OrderCancelRequested+=CancelChartOrder;
                 webChart.DraftMoved+=MoveChartOrder;
                 webChart.ExitHandleDragged+=DragExitHandle;
@@ -473,9 +477,9 @@ internal sealed class MainChartForm : Form
             }
             webChart?.NewTicker();webChart?.SetSnapshot(next.Symbol,data,openingMinutes);
         }else BuildNativeCharts(next,data);
-        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text="ASJR Trading | MainChart | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
+        lastCount=-1;nextCache=DateTimeOffset.UtcNow.AddSeconds(2);Text=$"ASJR Trading | MainChart {ChartSlot} | "+next.Symbol+" | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);
         chartHasCandles=data.Minute.Length>0;
-        manager.BeginWorkspaceHistory(next,historical?cutoff:DateTimeOffset.UtcNow,historical);
+        manager.BeginWorkspaceHistory(ChartSlot,next,historical?cutoff:DateTimeOffset.UtcNow,historical);
         manager.RefreshChartBrokerOrders(true);
     }
     void BuildNativeCharts(WorkspaceContract next,CachedChartSnapshot data)
@@ -502,22 +506,22 @@ internal sealed class MainChartForm : Form
     void RefreshWorkspace(){
         if(closed)return;
         RefreshFavouriteDay();
-        if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
+        if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote(ChartSlot);subscribed=false;}manager.CancelWorkspaceLookup(ChartSlot);manager.StopWorkspaceHistory(ChartSlot);connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
         if(manager.ApiConnected&&waitingForConnection!=null){tickers.Text=waitingForConnection;waitingForConnection=null;LoadTypedTicker();}
-        if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote();subscribed=false;}
-        if(manager.WorkspaceLookupRevision!=lookupRevision){
-            lookupRevision=manager.WorkspaceLookupRevision;
-            if(pendingTicker!=null&&manager.WorkspaceResolved is { } resolved&&string.Equals(resolved.Symbol,pendingTicker,StringComparison.OrdinalIgnoreCase)){
+        if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote(ChartSlot);subscribed=false;}
+        if(History.LookupRevision!=lookupRevision){
+            lookupRevision=History.LookupRevision;
+            if(pendingTicker!=null&&History.Resolved is { } resolved&&string.Equals(resolved.Symbol,pendingTicker,StringComparison.OrdinalIgnoreCase)){
                 pendingTicker=null;ChangeTicker(resolved);
             }
         }
         RefreshSummary();
-        if(manager.WorkspaceHistoryRevision!=historyRevision){historyRevision=manager.WorkspaceHistoryRevision;RefreshCharts(true);}
-        if(!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(selected);subscribed=true;}
-        if(webChart!=null&&subscribed&&!historical&&selected!=null)manager.EnsureWorkspaceTrades(selected);
+        if(History.HistoryRevision!=historyRevision){historyRevision=History.HistoryRevision;RefreshCharts(true);}
+        if(!historical&&manager.ApiConnected&&!subscribed&&selected!=null){manager.BeginWorkspaceQuote(ChartSlot,selected);subscribed=true;}
+        if(webChart!=null&&subscribed&&!historical&&selected!=null)manager.EnsureWorkspaceTrades(ChartSlot,selected);
         if(selected!=null&&!historical)manager.RefreshChartBrokerOrders();
-        var q=manager.ChartQuote;
-        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?manager.WorkspaceLookupStatus:manager.WorkspaceHistoryStatus)+manager.ChartBrokerOrderStatus;
+        var q=CurrentChartQuote;
+        connection.Text=$"{(historical?"BACKDATE":manager.WorkspaceEnvironment)} | {manager.ConnectionState} | {manager.WorkspaceAccounts} | {selected?.Symbol??"—"} | L1 {Fmt(q.Last)} | "+(pendingTicker!=null?History.LookupStatus:History.HistoryStatus)+manager.ChartBrokerOrderStatus;
         if(DateTimeOffset.UtcNow>=nextCache){nextCache=DateTimeOffset.UtcNow.AddSeconds(10);RefreshCharts(false);}
         brokerNotice.Text=manager.PaperOrderMessage;RefreshActivity();
         if(selected!=null&&(webChart!=null||charts.Length==3)){
@@ -533,7 +537,9 @@ internal sealed class MainChartForm : Form
         var now=DateTimeOffset.UtcNow;
         double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&now-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
         var pnl=!historical&&selected!=null?manager.BookPositionValuation(selected.ConId):null;
-        foreach(var chart in charts){chart.SetLivePrice(livePrice);chart.SetPnlMark(pnl);}webChart?.SetQuote(livePrice,pnl);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus,manager.WorkspaceTradeGeneration,manager.WorkspaceTradePrints);
+        foreach(var chart in charts){chart.SetLivePrice(livePrice);chart.SetPnlMark(pnl);}webChart?.SetQuote(livePrice,pnl);
+        var feed=manager.WorkspaceFeed(ChartSlot);
+        if(webChart!=null){if(feed!=null&&feed.Contract.ConId==selected?.ConId)webChart.SetLiveMinutes(feed.LiveRevision,feed.Minutes.Values.ToArray(),feed.TradeStatus,feed.Generation,feed.Prints);else webChart.SetLiveMinutes(-1,[],"Trade ticks not subscribed",-1,[]);}
     }
     void CompactDom(){
         dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;

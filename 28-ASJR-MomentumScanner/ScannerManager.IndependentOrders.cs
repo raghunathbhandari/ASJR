@@ -216,9 +216,9 @@ internal sealed partial class ScannerManager
         if(parent>0&&(stop?(buy?price>=reference:price<=reference):(buy?price<=reference:price>=reference)))return Reject("Exit must be on the correct side of the pending entry.");
         if(parent==0&&stop){
             var now=DateTimeOffset.UtcNow;
-            bool matching=WorkspaceQuoteConId==c.ConId;
-            if(!StopSubmissionAllowed(buy,price,ChartQuote,matching,explicitPrice,now))return Reject("Stop must be on the correct side of a fresh matching spread. Outside RTH without a fresh quote, drag or enter an explicit stop price.");
-            if(!ChartQuote.Fresh(now))AddPaperActivity(new(now,account,c.Symbol,0,"SL","STOP PRICE NOTICE",price,"STP",Detail:"Explicit stop without fresh quote; execution can occur on next eligible session. Overnight native stop execution is not guaranteed."));
+            bool matching=HasWorkspaceQuote(c.ConId);
+            if(!StopSubmissionAllowed(buy,price,ChartQuoteFor(c.ConId),matching,explicitPrice,now))return Reject("Stop must be on the correct side of a fresh matching spread. Outside RTH without a fresh quote, drag or enter an explicit stop price.");
+            if(!ChartQuoteFor(c.ConId).Fresh(now))AddPaperActivity(new(now,account,c.Symbol,0,"SL","STOP PRICE NOTICE",price,"STP",Detail:"Explicit stop without fresh quote; execution can occur on next eligible session. Overnight native stop execution is not guaranteed."));
         }
         if(exits.Length==1){double? other=exits[0].Type=="STP"?exits[0].Stop:exits[0].Limit;if(other is not >0||(stop?(buy?price>=other.Value:price<=other.Value):(buy?price<=other.Value:price>=other.Value)))return Reject("TP and SL prices cross.");}
         // Reserve a unique OCA group on the first exit, and join only its broker-verified group.
@@ -459,6 +459,6 @@ internal sealed partial class ScannerManager
         BeepOrderAcknowledgement(id,status);
         if(IsTerminal(status))terminalIndependent[id]=status;
         if(independentRequests.ContainsKey(id))paperMessage=$"IBKR {status} #{id}";
-        if(independentPending.ContainsKey(id)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Any(o=>o.Id==id&&o.ClientId==client&&o.Account==independentPending[id].Account&&o.ConId==independentPending[id].Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;brokerSnapshotDirty=true;}
+        if(independentPending.TryGetValue(id,out var pending)&&(IsTerminal(status)||CanModifyBrokerState(status)&&chartBrokerOrders.Values.Concat(workspaceOrders.Values).Any(o=>o.Id==id&&o.ClientId==client&&o.Account==pending.Account&&o.ConId==pending.Contract))){independentPending.Remove(id);independentChangedAt=DateTimeOffset.UtcNow;brokerSnapshotDirty=true;}
     }
 }

@@ -6,45 +6,57 @@ internal readonly record struct WorkspaceTradePrint(long Sequence,long Time,doub
 
 internal sealed partial class ScannerManager
 {
-    int workspaceQuoteId,workspaceConId,workspaceExecRequest,workspaceTradeId;
+    int workspaceExecRequest,workspaceFeedGeneration;
     readonly Dictionary<int,DateTimeOffset> workspaceTradeRequests=new();
-    readonly SortedDictionary<long,WorkspaceLiveMinute> workspaceLive=new();
-    const int WorkspaceTradePrintLimit=20000;
-    readonly Queue<WorkspaceTradePrint> workspaceTradePrints=new();
-    long workspaceTradeSequence;
-    public int WorkspaceTradeGeneration{get;private set;}
-    public IEnumerable<WorkspaceTradePrint> WorkspaceTradePrints=>workspaceTradePrints;
-    bool workspaceTradeAttempted;
-    public int WorkspaceLiveRevision{get;private set;}
-    public string WorkspaceTradeStatus{get;private set;}="Trade ticks not subscribed";
-    public WorkspaceLiveMinute[] WorkspaceLiveMinutes=>workspaceLive.Values.ToArray();
-    public void EnsureWorkspaceTrades(WorkspaceContract contract)
+    readonly Dictionary<int,WorkspaceChartFeed> workspaceFeeds=new();
+    readonly Dictionary<int,int> workspaceOwners=new();
+    internal sealed class WorkspaceChartFeed(WorkspaceContract contract,int generation)
     {
-        if(!ApiConnected||HistoricalMode||workspaceConId!=contract.ConId||workspaceTradeAttempted)return;
-        var now=DateTimeOffset.UtcNow;
-        if(workspaceTradeRequests.TryGetValue(contract.ConId,out var previous)&&now-previous<TimeSpan.FromSeconds(15)){WorkspaceTradeStatus="Trade ticks pacing wait";return;}
-        workspaceTradeAttempted=true;workspaceTradeRequests[contract.ConId]=now;workspaceTradeId=Id();
-        try{ib.TradeTicks(workspaceTradeId,contract.Contract);WorkspaceTradeStatus="Waiting for live trade ticks";log.Write("INFO","MainChart live Last ticks (no backfill) "+contract.Symbol);}
-        catch(Exception ex){workspaceTradeId=0;WorkspaceTradeStatus="Trade ticks unavailable";log.Write("WARN",ex.GetBaseException().Message);}
-        WorkspaceLiveRevision++;
+        internal WorkspaceContract Contract=contract;
+        internal int QuoteId,TradeId;
+        internal WorkspaceQuote Quote=WorkspaceQuote.Empty;
+        internal string QuoteStatus="Not subscribed",TradeStatus="Trade ticks not subscribed";
+        internal bool TradeAttempted;
+        internal int LiveRevision;
+        internal int Generation=generation;
+        internal long Sequence;
+        internal readonly HashSet<int> Owners=new();
+        internal readonly SortedDictionary<long,WorkspaceLiveMinute> Minutes=new();
+        internal readonly Queue<WorkspaceTradePrint> Prints=new();
     }
-    void StopWorkspaceTrades()
+    const int WorkspaceTradePrintLimit=20000;
+    internal static WorkspaceChartFeed? FeedForSlot(int slot,IReadOnlyDictionary<int,int> owners,IReadOnlyDictionary<int,WorkspaceChartFeed> feeds)=>owners.TryGetValue(slot,out int cid)&&feeds.TryGetValue(cid,out var feed)?feed:null;
+    internal static WorkspaceChartFeed? FeedForRequest(IEnumerable<WorkspaceChartFeed> feeds,int id,bool trade)=>id>0?feeds.FirstOrDefault(f=>(trade?f.TradeId:f.QuoteId)==id):null;
+    internal WorkspaceChartFeed? WorkspaceFeed(int slot)=>FeedForSlot(slot,workspaceOwners,workspaceFeeds);
+    internal bool HasWorkspaceQuote(int conId)=>ApiConnected&&workspaceFeeds.ContainsKey(conId);
+    internal WorkspaceQuote ChartQuoteFor(int conId)=>ApiConnected&&workspaceFeeds.TryGetValue(conId,out var feed)?feed.Quote:WorkspaceQuote.Empty;
+    internal void EnsureWorkspaceTrades(int slot,WorkspaceContract contract)
     {
-        int id=workspaceTradeId;workspaceTradeId=0;workspaceTradeAttempted=false;workspaceLive.Clear();workspaceTradePrints.Clear();WorkspaceTradeGeneration++;WorkspaceLiveRevision++;
-        WorkspaceTradeStatus="Trade ticks not subscribed";
+        if(!ApiConnected||HistoricalMode||WorkspaceFeed(slot) is not {} feed||feed.Contract.ConId!=contract.ConId||feed.TradeAttempted)return;
+        var now=DateTimeOffset.UtcNow;
+        if(workspaceTradeRequests.TryGetValue(contract.ConId,out var previous)&&now-previous<TimeSpan.FromSeconds(15)){feed.TradeStatus="Trade ticks pacing wait";return;}
+        feed.TradeAttempted=true;workspaceTradeRequests[contract.ConId]=now;feed.TradeId=Id();
+        try{ib.TradeTicks(feed.TradeId,contract.Contract);feed.TradeStatus="Waiting for live trade ticks";log.Write("INFO","MainChart live Last ticks (no backfill) "+contract.Symbol);}
+        catch(Exception ex){feed.TradeId=0;feed.TradeStatus="Trade ticks unavailable";log.Write("WARN",ex.GetBaseException().Message);}
+        feed.LiveRevision++;
+    }
+    void StopWorkspaceTrades(WorkspaceChartFeed feed)
+    {
+        int id=feed.TradeId;feed.TradeId=0;feed.TradeAttempted=false;feed.Minutes.Clear();feed.Prints.Clear();feed.LiveRevision++;
+        feed.TradeStatus="Trade ticks not subscribed";
         if(id>0){ExpectCancel(id);try{ib.CancelTradeTicks(id);}catch{}}
     }
     void WorkspaceTradeError(int id,string message)
     {
-        if(id<=0||id!=workspaceTradeId)return;
-        workspaceTradeId=0;WorkspaceTradeStatus="Trade ticks unavailable: "+message;WorkspaceLiveRevision++;
+        if(id<=0||FeedForRequest(workspaceFeeds.Values,id,true) is not {} feed)return;
+        feed.TradeId=0;feed.TradeStatus="Trade ticks unavailable: "+message;feed.LiveRevision++;
+    }
+    void WorkspaceQuoteError(int id,string message)
+    {
+        if(id<=0||FeedForRequest(workspaceFeeds.Values,id,false) is not {} feed)return;
+        feed.Quote=WorkspaceQuote.Empty;feed.QuoteStatus=message;
     }
 
-    WorkspaceQuote workspaceQuote=WorkspaceQuote.Empty;
-    string workspaceQuoteStatus="Not subscribed";
-    public string WorkspaceQuoteStatus=>workspaceQuoteStatus;
-    public int WorkspaceQuoteConId=>ApiConnected?workspaceConId:0;
-    public WorkspaceQuote ChartQuote=>ApiConnected?workspaceQuote:WorkspaceQuote.Empty;
     public string WorkspaceAccounts{get;private set;}="";
     public string WorkspaceEnvironment=>"IBKR port "+config.Int("Connection","Port");
     readonly Dictionary<(string,int),WorkspacePosition> workspacePositions=new();
@@ -91,20 +103,30 @@ internal sealed partial class ScannerManager
        =>new(cutoff,candles.Get(contract.ConId,false).Values.Where(b=>MarketMath.Completed(b.At,1,cutoff)).ToArray(),
         candles.Get(contract.ConId,true).Values.Where(b=>b.At.UtcDateTime.Date<MarketMath.ET(cutoff).Date).ToArray());
 
-    public void BeginWorkspaceQuote(WorkspaceContract contract)
+    public void BeginWorkspaceQuote(int slot,WorkspaceContract contract)
     {
-        StopWorkspaceQuote();
-        if(!ApiConnected||HistoricalMode){workspaceQuoteStatus="Live L1 disabled in backdate/disconnected mode";return;}
-        workspaceConId=contract.ConId;workspaceQuoteId=Id();
-        try{ib.Quote(workspaceQuoteId,contract.Contract);workspaceQuoteStatus="Waiting for IBKR Level 1";log.Write("INFO","MainChart L1 subscription "+contract.Symbol);}
-        catch(Exception ex){workspaceQuoteId=0;workspaceQuoteStatus=ex.GetBaseException().Message;log.Write("WARN","MainChart L1: "+workspaceQuoteStatus);}
+        if(WorkspaceFeed(slot)?.Contract.ConId==contract.ConId)return;
+        StopWorkspaceQuote(slot);
+        if(!ApiConnected||HistoricalMode)return;
+        if(workspaceFeeds.TryGetValue(contract.ConId,out var existing)){
+            existing.Owners.Add(slot);workspaceOwners[slot]=contract.ConId;log.Write("INFO",$"MainChart {slot} shares L1 {contract.Symbol}");return;
+        }
+        var feed=new WorkspaceChartFeed(contract,++workspaceFeedGeneration);feed.Owners.Add(slot);
+        workspaceFeeds[contract.ConId]=feed;workspaceOwners[slot]=contract.ConId;feed.QuoteId=Id();
+        try{ib.Quote(feed.QuoteId,contract.Contract);feed.QuoteStatus="Waiting for IBKR Level 1";log.Write("INFO",$"MainChart {slot} L1 subscription {contract.Symbol}");}
+        catch(Exception ex){feed.QuoteId=0;feed.QuoteStatus=ex.GetBaseException().Message;log.Write("WARN","MainChart L1: "+feed.QuoteStatus);}
     }
-    public void InvalidateWorkspaceQuote(){workspaceQuote=WorkspaceQuote.Empty;workspaceQuoteStatus="L1 unavailable / stale";}
-    public void StopWorkspaceQuote()
+    public void InvalidateWorkspaceQuote(){foreach(var feed in workspaceFeeds.Values){feed.Quote=WorkspaceQuote.Empty;feed.QuoteStatus="L1 unavailable / stale";}}
+    public void StopWorkspaceQuote(int slot)
     {
-        StopWorkspaceTrades();int id=workspaceQuoteId;workspaceQuoteId=workspaceConId=0;InvalidateWorkspaceQuote();
+        if(!workspaceOwners.Remove(slot,out int cid)||!workspaceFeeds.TryGetValue(cid,out var feed))return;
+        feed.Owners.Remove(slot);if(feed.Owners.Count>0)return;
+        workspaceFeeds.Remove(cid);
+        StopWorkspaceTrades(feed);int id=feed.QuoteId;feed.QuoteId=0;
         if(id>0){ExpectCancel(id);try{ib.CancelQuote(id);}catch(Exception ex){log.Write("WARN","MainChart cancel L1: "+ex.GetBaseException().Message);}}
+        log.Write("INFO",$"MainChart {slot} detached {feed.Contract.Symbol}");
     }
+    void StopAllWorkspaceQuotes(){foreach(int slot in workspaceOwners.Keys.ToArray())StopWorkspaceQuote(slot);}
     string JournalPath=>Path.Combine(path,"MainChartExecutions.json");
     void LoadWorkspaceJournal()
     {
@@ -163,29 +185,29 @@ internal sealed partial class ScannerManager
     }
     bool HandleWorkspaceEvent(string name,object?[] a)
     {
-        if(name=="tickByTickAllLast"&&a.Length>=5&&workspaceTradeId>0&&Convert.ToInt32(a[0])==workspaceTradeId){
+        if(name=="tickByTickAllLast"&&a.Length>=5&&FeedForRequest(workspaceFeeds.Values,Convert.ToInt32(a[0]),true) is {} tradeFeed){
             var now=DateTimeOffset.UtcNow;long at=Convert.ToInt64(a[2]);
-            if(!ApiConnected||HistoricalMode||workspaceQuote.DataType!=1||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
+            if(!ApiConnected||HistoricalMode||tradeFeed.Quote.DataType!=1||at<now.ToUnixTimeSeconds()-30||at>now.ToUnixTimeSeconds()+5)return true;
             if(BrokerNumber(a[3]) is not { } price||price<=0||BrokerNumber(a[4]) is not { } size||size<=0)return true;
-            long minute=at/60*60;int side=WorkspaceLiveMinute.Side(workspaceQuote,now,price);
-            workspaceTradePrints.Enqueue(new(++workspaceTradeSequence,at,price,size,side));
-            while(workspaceTradePrints.Count>WorkspaceTradePrintLimit)workspaceTradePrints.Dequeue();
-            workspaceLive[minute]=workspaceLive.TryGetValue(minute,out var old)?old.Add(at,price,size,side):WorkspaceLiveMinute.First(at,price,size,side);
-            while(workspaceLive.Count>1500)workspaceLive.Remove(workspaceLive.Keys.First());
-            WorkspaceTradeStatus="Live trade ticks";WorkspaceLiveRevision++;return true;
+            long minute=at/60*60;int side=WorkspaceLiveMinute.Side(tradeFeed.Quote,now,price);
+            tradeFeed.Prints.Enqueue(new(++tradeFeed.Sequence,at,price,size,side));
+            while(tradeFeed.Prints.Count>WorkspaceTradePrintLimit)tradeFeed.Prints.Dequeue();
+            tradeFeed.Minutes[minute]=tradeFeed.Minutes.TryGetValue(minute,out var old)?old.Add(at,price,size,side):WorkspaceLiveMinute.First(at,price,size,side);
+            while(tradeFeed.Minutes.Count>1500)tradeFeed.Minutes.Remove(tradeFeed.Minutes.Keys.First());
+            tradeFeed.TradeStatus="Live trade ticks";tradeFeed.LiveRevision++;return true;
         }
         if(name=="managedAccounts"){WorkspaceAccounts=Convert.ToString(a[0])??"";WorkspaceReportRevision++;return false;}
-        if(workspaceQuoteId>0&&a.Length>=2&&name is ("marketDataType" or "tickPrice" or "tickSize")&&Convert.ToInt32(a[0])==workspaceQuoteId){
-            var q=workspaceQuote;int field=Convert.ToInt32(a[1]);var now=DateTimeOffset.UtcNow;
-            if(name=="marketDataType"){workspaceQuote=q with{DataType=field};workspaceQuoteStatus="IBKR L1 type "+field;return true;}
+        if(a.Length>=2&&name is ("marketDataType" or "tickPrice" or "tickSize")&&FeedForRequest(workspaceFeeds.Values,Convert.ToInt32(a[0]),false) is {} quoteFeed){
+            var q=quoteFeed.Quote;int field=Convert.ToInt32(a[1]);var now=DateTimeOffset.UtcNow;
+            if(name=="marketDataType"){quoteFeed.Quote=q with{DataType=field};quoteFeed.QuoteStatus="IBKR L1 type "+field;return true;}
             if(a.Length<3)return true;
             double? n=BrokerNumber(a[2]);
             if(name=="tickPrice"){
                 double? price=n is >0?n:null;
-                workspaceQuote=field switch{1 or 66=>q with{Bid=price,BidAt=now,BidSize=q.Bid==price?q.BidSize:null},2 or 67=>q with{Ask=price,AskAt=now,AskSize=q.Ask==price?q.AskSize:null},4 or 68=>q with{Last=price,LastAt=now},_=>q};
+                quoteFeed.Quote=field switch{1 or 66=>q with{Bid=price,BidAt=now,BidSize=q.Bid==price?q.BidSize:null},2 or 67=>q with{Ask=price,AskAt=now,AskSize=q.Ask==price?q.AskSize:null},4 or 68=>q with{Last=price,LastAt=now},_=>q};
             }else{
                 double? size=n is >=0?n:null;
-                workspaceQuote=field switch{0 or 69=>q with{BidSize=size},3 or 70=>q with{AskSize=size},_=>q};
+                quoteFeed.Quote=field switch{0 or 69=>q with{BidSize=size},3 or 70=>q with{AskSize=size},_=>q};
             }
             return true;
         }
@@ -247,6 +269,9 @@ internal sealed partial class ScannerManager
                         AuditBrokerOrder(prior,"IBKR "+status,executed:BrokerNumber(a[4]) is >0?BrokerNumber(a[4]):null,quantity:filled);
                     if(workspaceOrders.TryGetValue(statusKey,out var o)){workspaceOrders[statusKey]=o with{Status=status};WorkspaceReportRevision++;}
                     if(chartBrokerOrders.TryGetValue(statusKey,out var co))chartBrokerOrders[statusKey]=co with{Status=status};
+                    // Confirm only against the exact broker order's echoed price, not the request itself.
+                    var verifiedOrder=workspaceOrders.GetValueOrDefault(statusKey)??chartBrokerOrders.GetValueOrDefault(statusKey);
+                    if(verifiedOrder!=null)ConfirmRecoveredEdit(verifiedOrder);
                 }return true;
             case "execDetails":
                 if(a.Length<3)return true;

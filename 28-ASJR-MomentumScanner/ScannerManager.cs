@@ -285,7 +285,7 @@ internal sealed partial class ScannerManager : IDisposable
     void Fail(string state,string message){terminated=true;ConnectionState=state;Status=message;Cycling=false;Report(message);FlushPendingCache();ib.Dispose();stocks.Clear();members=[];results.Clear();Revision++;}
     public void ChangeDate(Action change)
     {
-        SetAutoScan(false);CancelEtfs();CancelWorkspaceLookup();StopWorkspaceHistory();change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
+        SetAutoScan(false);CancelEtfs();CancelWorkspaceLookup();StopWorkspaceHistory();StopAllWorkspaceQuotes();change();effectiveTime=Backdate.Now(config);analysis=null;analysisTask=null;analyzed.Clear();analyzing=[];currentRaw.Clear();AutoScan=!HistoricalMode&&config.Bool("V2","AutoScan",true);Revision++;
         if(ApiConnected)Rescan();
     }
     public bool Rescan(string? only=null)
@@ -564,8 +564,8 @@ internal sealed partial class ScannerManager : IDisposable
                         historyBackoff=DateTimeOffset.UtcNow.AddSeconds(15);
                         log.Write("WARN","History pacing response: paused new history requests for 15 seconds; no immediate retries.");
                     }
-                    if(failedId==workspaceTradeId&&errorCode is (200 or 321 or 354 or 420 or 10167 or 10168 or 10186 or 10190 or 10189))WorkspaceTradeError(failedId,msg);
-                    if(failedId==workspaceQuoteId&&failedId>0&&errorCode is (200 or 321 or 354 or 10167 or 10168 or 10186)){InvalidateWorkspaceQuote();workspaceQuoteStatus=msg;}
+                    if(errorCode is (200 or 321 or 354 or 420 or 10167 or 10168 or 10186 or 10190 or 10189))WorkspaceTradeError(failedId,msg);
+                    if(errorCode is (200 or 321 or 354 or 10167 or 10168 or 10186))WorkspaceQuoteError(failedId,msg);
                     if(errorCode is 162 or 165 or 166 or 200 or 321 or 366 or 420 or 354 or 10167 or 10168 or 10186){
                         if(failedId==manualChartLookupId&&failedId>0)EndWorkspaceLookup(failedId,false);
                         else if(failedId==workspaceHistoryId&&failedId>0)EndWorkspaceHistory(failedId,false);
@@ -621,7 +621,7 @@ internal sealed partial class ScannerManager : IDisposable
         s.LegacySaved=completed[^1].At;
     }
     void FlushPendingCache(){
-        CancelWorkspaceLookup();StopWorkspaceHistory();
+        CancelWorkspaceLookup();StopWorkspaceHistory();StopAllWorkspaceQuotes();
         CancelEtfs();
         foreach(var s in stocks.Values)PersistLegacy(s,DateTimeOffset.UtcNow,!s.HistoryReady&&s.HistoryId>0);
         foreach(int id in snapshots.Keys.ToArray())EndSnapshot(id,false);

@@ -5,23 +5,28 @@ namespace ASJR.Scanner;
 internal sealed partial class ScannerManager
 {
     readonly Dictionary<string,WorkspaceContract> manualChartContracts=new(StringComparer.OrdinalIgnoreCase);
-    string? manualChartSymbol;
-    int manualChartLookupId;
-    DateTimeOffset manualChartLookupStarted;
+    internal sealed class WorkspaceChartHistory
+    {
+        internal string? WantedSymbol;
+        internal DateTimeOffset LookupRequested;
+        internal int LookupRevision,HistoryRevision;
+        internal string LookupStatus="",HistoryStatus="";
+        internal WorkspaceContract? Resolved,Target;
+        internal DateTimeOffset Cutoff,Next=DateTimeOffset.MaxValue;
+        internal bool Historical;
+        internal readonly Queue<int> Kinds=new();
+    }
+    readonly Dictionary<int,WorkspaceChartHistory> workspaceChartHistory=new();
+    internal WorkspaceChartHistory ChartHistory(int slot)
+    {
+        if(!workspaceChartHistory.TryGetValue(slot,out var state))workspaceChartHistory[slot]=state=new();
+        return state;
+    }
+    int manualChartLookupId,workspaceHistoryId,workspaceHistoryKind,workspaceHistorySlot,lastHistorySlot;
+    DateTimeOffset manualChartLookupStarted,workspaceHistoryStarted,workspaceHistoryRequestCutoff;
+    string? manualChartLookupSymbol;
     readonly List<WorkspaceContract> manualChartMatches=new();
-    public int WorkspaceLookupRevision{get;private set;}
-    public string WorkspaceLookupStatus{get;private set;}="";
-    public WorkspaceContract? WorkspaceResolved{get;private set;}
-    WorkspaceContract? workspaceHistoryTarget;
-    DateTimeOffset workspaceHistoryCutoff,workspaceHistoryNext;
-    bool workspaceHistoryHistorical;
-    readonly Queue<int> workspaceHistoryKinds=new();
-    int workspaceHistoryId,workspaceHistoryKind;
-    DateTimeOffset workspaceHistoryStarted,workspaceHistoryRequestCutoff;
     readonly List<V2.Candle> workspaceHistoryBars=new();
-    
-    public int WorkspaceHistoryRevision{get;private set;}
-    public string WorkspaceHistoryStatus{get;private set;}="";
     int WorkspaceHistoryInFlight=>(manualChartLookupId>0?1:0)+(workspaceHistoryId>0?1:0);
 
     internal static string? NormalizeWorkspaceSymbol(string? text)
@@ -29,63 +34,67 @@ internal sealed partial class ScannerManager
         string s=(text??"").Trim().ToUpperInvariant();
         return s.Length is >0 and <=20&&s.Any(c=>c is >= 'A' and <= 'Z')&&s.All(c=>c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '.' or '-' or ' ')?s:null;
     }
-    public void ResolveWorkspaceSymbol(string text)
+    public void ResolveWorkspaceSymbol(int slot,string text)
     {
-        var symbol=NormalizeWorkspaceSymbol(text);
-        if(symbol==null){WorkspaceLookupStatus="Enter a US ticker (e.g. ANT, COHR)";WorkspaceLookupRevision++;return;}
-        if(!ApiConnected){WorkspaceLookupStatus="Connect IBKR first";WorkspaceLookupRevision++;return;}
-        // A new request supersedes the desired symbol, but the old unnumbered
-        // completion can never select an old ticker.
-        manualChartSymbol=symbol;WorkspaceResolved=null;
+        var state=ChartHistory(slot);var symbol=NormalizeWorkspaceSymbol(text);
+        if(symbol==null){state.LookupStatus="Enter a US ticker (e.g. ANT, COHR)";state.LookupRevision++;return;}
+        if(!ApiConnected){state.LookupStatus="Connect IBKR first";state.LookupRevision++;return;}
+        state.WantedSymbol=symbol;state.Resolved=null;state.LookupRequested=DateTimeOffset.UtcNow;
         if(manualChartContracts.TryGetValue(symbol,out var known)){
-            manualChartSymbol=null;WorkspaceResolved=known;WorkspaceLookupStatus="Resolved "+known.Symbol;WorkspaceLookupRevision++;return;
+            state.WantedSymbol=null;state.Resolved=known;state.LookupStatus="Resolved "+known.Symbol;state.LookupRevision++;return;
         }
-        WorkspaceLookupStatus="Resolving "+symbol+" through IBKR";WorkspaceLookupRevision++;
+        state.LookupStatus="Resolving "+symbol+" through IBKR";state.LookupRevision++;
     }
-    public void CancelWorkspaceLookup(){manualChartSymbol=null;WorkspaceResolved=null;WorkspaceLookupStatus="";WorkspaceLookupRevision++;}
-    string? manualChartLookupSymbol;
+    public void CancelWorkspaceLookup(int slot){
+        var state=ChartHistory(slot);state.WantedSymbol=null;state.Resolved=null;state.LookupStatus="";state.LookupRevision++;
+    }
+    void CancelWorkspaceLookup(){foreach(int slot in workspaceChartHistory.Keys.ToArray())CancelWorkspaceLookup(slot);}
     void EndWorkspaceLookup(int id,bool success)
     {
         if(id!=manualChartLookupId)return;
         var symbol=manualChartLookupSymbol;manualChartLookupId=0;manualChartLookupSymbol=null;
         var matches=manualChartMatches.DistinctBy(x=>x.ConId).ToArray();manualChartMatches.Clear();
         if(success&&matches.Length==1&&symbol!=null)manualChartContracts[symbol]=matches[0];
-        if(manualChartSymbol!=symbol)return; // superseded or closed
-        manualChartSymbol=null;WorkspaceResolved=success&&matches.Length==1?matches[0]:null;
-        WorkspaceLookupStatus=WorkspaceResolved!=null?"Resolved "+WorkspaceResolved.Symbol:
-            matches.Length>1?"Ambiguous ticker — multiple IBKR contracts; no ticker selected":"No matching SMART/USD stock or ETF contract";
-        WorkspaceLookupRevision++;
-        log.Write(WorkspaceResolved==null?"WARN":"INFO","MainChart lookup "+symbol+" | "+WorkspaceLookupStatus);
+        foreach(var (slot,state) in workspaceChartHistory.Where(x=>x.Value.WantedSymbol==symbol&&symbol!=null)){
+            state.WantedSymbol=null;state.Resolved=success&&matches.Length==1?matches[0]:null;
+            state.LookupStatus=state.Resolved!=null?"Resolved "+state.Resolved.Symbol:
+                matches.Length>1?"Ambiguous ticker — multiple IBKR contracts; no ticker selected":"No matching SMART/USD stock or ETF contract";
+            state.LookupRevision++;
+            log.Write(state.Resolved==null?"WARN":"INFO",$"MainChart {slot} lookup {symbol} | {state.LookupStatus}");
+        }
     }
-    public void BeginWorkspaceHistory(WorkspaceContract contract,DateTimeOffset cutoff,bool historical)
+    public void BeginWorkspaceHistory(int slot,WorkspaceContract contract,DateTimeOffset cutoff,bool historical)
     {
-        StopWorkspaceHistory();workspaceHistoryTarget=contract;workspaceHistoryCutoff=cutoff;workspaceHistoryHistorical=historical;
-        workspaceHistoryNext=DateTimeOffset.MinValue;WorkspaceHistoryStatus="Checking shared candle cache";WorkspaceHistoryRevision++;
+        StopWorkspaceHistory(slot);var state=ChartHistory(slot);state.Target=contract;state.Cutoff=cutoff;state.Historical=historical;
+        state.Next=DateTimeOffset.MinValue;state.HistoryStatus="Checking shared candle cache";state.HistoryRevision++;
     }
-    public void RefreshWorkspaceHistory(){if(workspaceHistoryTarget!=null&&workspaceHistoryId==0&&workspaceHistoryKinds.Count==0)workspaceHistoryNext=DateTimeOffset.MinValue;}
-    public void StopWorkspaceHistory()
+    public void RefreshWorkspaceHistory(int slot){
+        var state=ChartHistory(slot);if(state.Target!=null&&(workspaceHistoryId==0||workspaceHistorySlot!=slot)&&state.Kinds.Count==0)state.Next=DateTimeOffset.MinValue;
+    }
+    public void StopWorkspaceHistory(int slot)
     {
-        if(workspaceHistoryId>0)EndWorkspaceHistory(workspaceHistoryId,false);
-        workspaceHistoryTarget=null;workspaceHistoryKinds.Clear();workspaceHistoryNext=DateTimeOffset.MaxValue;
-        WorkspaceHistoryStatus="";WorkspaceHistoryRevision++;
+        var state=ChartHistory(slot);
+        if(workspaceHistoryId>0&&workspaceHistorySlot==slot)EndWorkspaceHistory(workspaceHistoryId,false);
+        state.Target=null;state.Kinds.Clear();state.Next=DateTimeOffset.MaxValue;state.HistoryStatus="";state.HistoryRevision++;
     }
+    void StopWorkspaceHistory(){foreach(int slot in workspaceChartHistory.Keys.ToArray())StopWorkspaceHistory(slot);}
     void EndWorkspaceHistory(int id,bool success)
     {
-        if(id!=workspaceHistoryId||workspaceHistoryTarget is not { } contract)return;
-        int kind=workspaceHistoryKind;int count=workspaceHistoryBars.Count;
-        workspaceHistoryId=0;
+        if(id!=workspaceHistoryId||!workspaceChartHistory.TryGetValue(workspaceHistorySlot,out var state)||state.Target is not {} contract)return;
+        int slot=workspaceHistorySlot,kind=workspaceHistoryKind,count=workspaceHistoryBars.Count;
+        workspaceHistoryId=0;workspaceHistorySlot=0;
         try{
-            if(workspaceHistoryHistorical)candles.CompleteHistorical(contract.ConId,workspaceHistoryRequestCutoff,kind,workspaceHistoryBars,success);
+            if(state.Historical)candles.CompleteHistorical(contract.ConId,workspaceHistoryRequestCutoff,kind,workspaceHistoryBars,success);
             else candles.Complete(contract.ConId,kind==0,workspaceHistoryBars,DateTimeOffset.UtcNow,success);
         }catch(Exception ex){success=false;log.Write("WARN","MainChart cache: "+ex.Message);}
         workspaceHistoryBars.Clear();
         if(!success){ExpectCancel(id);try{ib.CancelHistory(id);}catch{}}
-        // No scanner plan should assume the pre-chart cache is still current.
         snapshotPlans.Remove((contract.ConId,kind));
-        
-        WorkspaceHistoryStatus=$"{contract.Symbol} {(kind==0?"daily":"1m")}: {(success?$"{count} received":"failed / timeout")}";
-        WorkspaceHistoryRevision++;
-        log.Write(success?"INFO":"WARN","MAINCHART HISTORY | "+WorkspaceHistoryStatus);
+        state.HistoryStatus=$"{contract.Symbol} {(kind==0?"daily":"1m")}: {(success?$"{count} received":"failed / timeout")}";
+        state.HistoryRevision++;
+        // Other windows displaying this contract read the same cache, never another ticker's candles.
+        foreach(var peer in workspaceChartHistory.Values.Where(p=>!ReferenceEquals(p,state)&&p.Target?.ConId==contract.ConId))peer.HistoryRevision++;
+        log.Write(success?"INFO":"WARN",$"MAINCHART {slot} HISTORY | {state.HistoryStatus}");
     }
     void PumpWorkspaceHistory(DateTimeOffset now)
     {
@@ -93,38 +102,45 @@ internal sealed partial class ScannerManager
         if(manualChartLookupId>0&&now-manualChartLookupStarted>TimeSpan.FromSeconds(Math.Min(30,timeout)))EndWorkspaceLookup(manualChartLookupId,false);
         if(workspaceHistoryId>0&&now-workspaceHistoryStarted>TimeSpan.FromSeconds(timeout))EndWorkspaceHistory(workspaceHistoryId,false);
         if(!ApiConnected||!ib.Ready)return;
-        // Critical scanner work retains priority; chart work consumes a shared
-        // pacing slot only when no scanner or Market View request is active.
         if(EtfInFlight>0||now<nextRequest||now<historyBackoff||historyStarted.Count+snapshots.Count+WorkspaceHistoryInFlight>=InitialLimit)return;
-        if(manualChartSymbol!=null&&manualChartLookupId==0){
-            int id=Id();manualChartLookupId=id;manualChartLookupSymbol=manualChartSymbol;manualChartLookupStarted=now;manualChartMatches.Clear();
+        var lookup=workspaceChartHistory.Values.Where(s=>s.WantedSymbol!=null).OrderBy(s=>s.LookupRequested).FirstOrDefault();
+        if(lookup?.WantedSymbol is {} wanted&&manualChartLookupId==0){
+            int id=Id();manualChartLookupId=id;manualChartLookupSymbol=wanted;manualChartLookupStarted=now;manualChartMatches.Clear();
             nextRequest=now.AddMilliseconds(PacingMs);
-            try{ib.LookupEtf(id,manualChartSymbol);}catch(Exception ex){log.Write("WARN","MainChart lookup: "+ex.GetBaseException().Message);EndWorkspaceLookup(id,false);}
+            try{ib.LookupEtf(id,wanted);}catch(Exception ex){log.Write("WARN","MainChart lookup: "+ex.GetBaseException().Message);EndWorkspaceLookup(id,false);}
             return;
         }
-        if(Cycling||workspaceHistoryTarget is not { } contract||workspaceHistoryId>0){if(Cycling&&workspaceHistoryTarget!=null&&workspaceHistoryId==0&&now>=workspaceHistoryNext)WorkspaceHistoryStatus="Waiting for current scanner cycle — cached candles shown if available";return;}
-        if(workspaceHistoryHistorical!=HistoricalMode||workspaceHistoryHistorical&&workspaceHistoryCutoff!=EffectiveTime){StopWorkspaceHistory();return;}
-        var reference=workspaceHistoryHistorical?workspaceHistoryCutoff:now;
-        if(workspaceHistoryKinds.Count==0){
-            if(now<workspaceHistoryNext)return;
-            foreach(int kind in new[]{1,0}){
-                bool need=workspaceHistoryHistorical?candles.HistoricalNeeds(contract.ConId,reference,kind,config):candles.Needs(contract.ConId,kind==0,reference);
-                if(need)workspaceHistoryKinds.Enqueue(kind);
+        if(Cycling){foreach(var state in workspaceChartHistory.Values.Where(s=>s.Target!=null&&now>=s.Next))state.HistoryStatus="Waiting for current scanner cycle — cached candles shown if available";return;}
+        if(workspaceHistoryId>0)return;
+        // Keep one outstanding historical request with round-robin service for both chart owners.
+        foreach(var (slot,state) in workspaceChartHistory.OrderBy(x=>x.Key<=lastHistorySlot?1:0).ThenBy(x=>x.Key)){
+            if(state.Target is not {} contract)continue;
+            if(state.Historical!=HistoricalMode||state.Historical&&state.Cutoff!=EffectiveTime){StopWorkspaceHistory(slot);continue;}
+            var reference=state.Historical?state.Cutoff:now;
+            if(state.Kinds.Count==0){
+                if(now<state.Next)continue;
+                foreach(int kind in new[]{1,0}){
+                    bool need=state.Historical?candles.HistoricalNeeds(contract.ConId,reference,kind,config):candles.Needs(contract.ConId,kind==0,reference);
+                    if(need)state.Kinds.Enqueue(kind);
+                }
+                state.Next=state.Historical?DateTimeOffset.MaxValue:now.AddMinutes(1);
+                if(state.Kinds.Count==0){state.HistoryStatus="Shared candle cache ready";state.HistoryRevision++;continue;}
             }
-            // Only one pass each minute; a backdate is evaluated once until refresh.
-            workspaceHistoryNext=workspaceHistoryHistorical?DateTimeOffset.MaxValue:now.AddMinutes(1);
-            if(workspaceHistoryKinds.Count==0){WorkspaceHistoryStatus="Shared candle cache ready";WorkspaceHistoryRevision++;return;}
+            int nextKind=state.Kinds.Dequeue();bool daily=nextKind==0;
+            // A peer may already have filled this exact shared cache while this request was queued.
+            bool stillNeeded=state.Historical?candles.HistoricalNeeds(contract.ConId,reference,nextKind,config):candles.Needs(contract.ConId,daily,reference);
+            if(!stillNeeded){state.HistoryStatus="Shared candle cache ready";state.HistoryRevision++;continue;}
+            string duration=state.Historical?(daily?"45 D":"1 D"):candles.Duration(contract.ConId,daily,reference,true);
+            workspaceHistoryId=Id();workspaceHistorySlot=slot;lastHistorySlot=slot;workspaceHistoryKind=nextKind;workspaceHistoryStarted=now;workspaceHistoryRequestCutoff=reference;workspaceHistoryBars.Clear();
+            nextRequest=now.AddMilliseconds(PacingMs);
+            state.HistoryStatus=$"Loading {contract.Symbol} {(daily?"daily":"1m")} candles | {duration}";state.HistoryRevision++;
+            try{
+                if(state.Historical)ib.HistoricalSnapshot(workspaceHistoryId,contract.Contract,duration,nextKind,reference);
+                else ib.SnapshotHistory(workspaceHistoryId,contract.Contract,duration,daily);
+                log.Write("INFO",$"MAINCHART {slot} HISTORY | {state.HistoryStatus}");
+            }catch(Exception ex){log.Write("WARN","MainChart history: "+ex.GetBaseException().Message);EndWorkspaceHistory(workspaceHistoryId,false);}
+            return;
         }
-        int nextKind=workspaceHistoryKinds.Dequeue();bool daily=nextKind==0;
-        string duration=workspaceHistoryHistorical?(daily?"45 D":"1 D"):candles.Duration(contract.ConId,daily,reference,true);
-        workspaceHistoryId=Id();workspaceHistoryKind=nextKind;workspaceHistoryStarted=now;workspaceHistoryRequestCutoff=reference;workspaceHistoryBars.Clear();
-        nextRequest=now.AddMilliseconds(PacingMs);
-        WorkspaceHistoryStatus=$"Loading {contract.Symbol} {(daily?"daily":"1m")} candles | {duration}";WorkspaceHistoryRevision++;
-        try{
-            if(workspaceHistoryHistorical)ib.HistoricalSnapshot(workspaceHistoryId,contract.Contract,duration,nextKind,reference);
-            else ib.SnapshotHistory(workspaceHistoryId,contract.Contract,duration,daily);
-            log.Write("INFO","MAINCHART HISTORY | "+WorkspaceHistoryStatus);
-        }catch(Exception ex){log.Write("WARN","MainChart history: "+ex.GetBaseException().Message);EndWorkspaceHistory(workspaceHistoryId,false);}
     }
     bool HandleWorkspaceHistoryEvent(string name,object?[] a)
     {

@@ -1,5 +1,18 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.55 — two independent MainChart instances (30 Dec 2026)
+
+- User approved exactly two full MainChart windows, explicitly no trading logic changes. + Chart / + MainChart opens a second window or activates the other if both exist. The existing scanner Eye action targets the last active chart. Initial startup remains one chart, second opens side by side in the chart area (half of full work area if scanner is minimized at opening). Separate ticker, window state, previews, preferences, last-ticker file and WebView profile; daily favourites are shared immediately, account activity remains shared and ticker-labelled.
+- Existing single IBKR connection and central ScannerManager/order engine retained. Changed singleton chart market-data references into per-contract feeds with slot ownership; matching contract requested once for two windows on the same ticker, detached only when its final chart owner closes. Quote and tick callbacks/errors match exact request IDs. The existing minute cache is shared; manual lookups and history targets/status are per window, requests still use existing pacing and one historical request at a time, with fair round-robin scheduling. Chart log entries label slot/ticker where relevant.
+- Instance/data routing changes (separate acknowledgement correction below): original market/limit entry, extended sessions, stop validation, position close, TP/SL/OCA, broker acknowledgement, execution price/P&L, sound, scanner strategy and order rules retained. All trading quote references now use the exact contract rather than one global chart quote. No new order types or changes to existing action gates; broker reconciliation remains shared and serial where previously required. No second broker client or scanner. Closing/minimizing a chart does not cancel another chart's subscriptions or orders.
+- Deterministic checks cover separate feed quotes, request type/ID isolation, same-contract sharing, detached owner routing and tiling. Windows/live IBKR validation of two simultaneous charts and all order actions is required before relying on this release for live trading.
+
+
+### 2.0.55 — repeat limit-order modification
+
+A confirmed working limit must remain movable. A broker `openOrder` price echo may precede its working `orderStatus`; reconcile on both events using exact identity and matched broker price. A new order's acknowledgement can also use the in-progress broker snapshot. No change to order type, routing, price, OCA, cancellation, or session policy. Regression checks cover working status plus exact price; verify in IBKR by dragging a working entry twice (same order ID) and checking the mobile price after each acknowledgement. User-reported runtime symptom requires this retest.
+
+
 ## Release 2.0.54 — daily MainChart favourite watchlist (30 Dec 2026)
 
 - MainChart ticker selector keeps the existing scanned/resolved universe and highlights today's bookmarked tickers with gold stars at the top, followed by remaining alphabetically sorted scan tickers. Adjacent ☆/★ toggles the selected or typed symbol; Fav N switches between all tickers and today's favourites only; + opens a manual ticker-entry dialog and adds without loading a chart. A manually bookmarked ticker can be loaded through the existing IBKR exact-contract resolution path when selected. No duplicate symbols, no order action triggered by bookmarking or filtering. Existing Eye-to-MainChart navigation remains unchanged.

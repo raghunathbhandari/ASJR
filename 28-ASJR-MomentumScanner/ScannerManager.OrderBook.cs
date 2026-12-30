@@ -11,7 +11,7 @@ internal sealed partial class ScannerManager
     public void EnsureOrderBookMarks(){
         if(!ApiConnected||HistoricalMode||!ib.Ready)return;
         // Prefer the existing chart quote; only subscribe for the remaining open positions.
-        var wanted=BookPositions.Select(p=>p.ConId).Where(id=>id!=WorkspaceQuoteConId&&reportPositionContracts.ContainsKey(id)).Distinct().Take(24).ToHashSet();
+        var wanted=BookPositions.Select(p=>p.ConId).Where(id=>!HasWorkspaceQuote(id)&&reportPositionContracts.ContainsKey(id)).Distinct().Take(24).ToHashSet();
         foreach(int cid in reportMarks.Keys.Where(cid=>!wanted.Contains(cid)&&cid!=ActiveBookActionConId()).ToArray())StopReportMark(cid);
         foreach(int cid in wanted){
             if(reportMarks.ContainsKey(cid))continue;
@@ -52,13 +52,13 @@ internal sealed partial class ScannerManager
         if(!ApiConnected)return valuationMarks.GetValueOrDefault(cid);
         var now=DateTimeOffset.UtcNow;
         ChartPnlMark? QuoteMark(WorkspaceQuote q)=>q.DataType==1?ChartPnlMark.Create(q.Last,"LAST",q.LastAt):null;
-        var chart=WorkspaceQuoteConId==cid?QuoteMark(ChartQuote):null;
+        var chart=QuoteMark(ChartQuoteFor(cid));
         var report=reportMarks.TryGetValue(cid,out var r)?QuoteMark(r.Quote):null;
         var latest=new[]{chart,report}.Where(x=>x!=null).OrderByDescending(x=>x!.At).FirstOrDefault();
         var live=latest!=null&&now-latest.At<=TimeSpan.FromSeconds(15)?latest with{Source="LIVE"}:null;
         var previous=valuationMarks.GetValueOrDefault(cid);
         var last=new[]{latest,previous}.Where(x=>x!=null).OrderByDescending(x=>x!.At).FirstOrDefault();
-        var tick=WorkspaceQuoteConId==cid?workspaceLive.Values.LastOrDefault():null;
+        var tick=workspaceFeeds.TryGetValue(cid,out var chartFeed)?chartFeed.Minutes.Values.LastOrDefault():null;
         var tickMark=tick==null?null:ChartPnlMark.Create(tick.Close,"LAST",DateTimeOffset.FromUnixTimeSeconds(tick.LastTime));
         ChartPnlMark? close=null;
         if(live==null&&(!valuationCacheAt.TryGetValue(cid,out var checkedAt)||now-checkedAt>=TimeSpan.FromSeconds(5))){
@@ -75,13 +75,14 @@ internal sealed partial class ScannerManager
     public double? BookPositionMark(int cid){
         if(!ApiConnected||HistoricalMode)return null;
         var now=DateTimeOffset.UtcNow;
-        if(WorkspaceQuoteConId==cid&&ChartQuote.DataType==1&&ChartQuote.LastAt.HasValue&&now-ChartQuote.LastAt.Value<=TimeSpan.FromSeconds(15)&&ChartQuote.Last is >0)return ChartQuote.Last;
+        var chartQuote=ChartQuoteFor(cid);
+        if(chartQuote.DataType==1&&chartQuote.LastAt.HasValue&&now-chartQuote.LastAt.Value<=TimeSpan.FromSeconds(15)&&chartQuote.Last is >0)return chartQuote.Last;
         return reportMarks.TryGetValue(cid,out var mark)&&mark.Quote.DataType==1&&mark.Quote.LastAt.HasValue&&now-mark.Quote.LastAt.Value<=TimeSpan.FromSeconds(15)&&mark.Quote.Last is >0?mark.Quote.Last:null;
     }
     // A close from either surface uses only the contract's matching real-time bid and ask.
     WorkspaceQuote TradingQuote(int conId,DateTimeOffset now){
         if(!ApiConnected||HistoricalMode)return WorkspaceQuote.Empty;
-        if(WorkspaceQuoteConId==conId&&ChartQuote.Fresh(now))return ChartQuote;
+        var chartQuote=ChartQuoteFor(conId);if(chartQuote.Fresh(now))return chartQuote;
         return reportMarks.TryGetValue(conId,out var mark)&&mark.Quote.Fresh(now)?mark.Quote:WorkspaceQuote.Empty;
     }
     public bool BookCloseInProgress=>recoveredClose!=null||paperClose is {Done:false,Failed:false};

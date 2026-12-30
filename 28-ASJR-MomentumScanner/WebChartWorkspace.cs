@@ -85,7 +85,7 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetLiveMinutes(int revision,WorkspaceLiveMinute[] minutes,string status,int generation,IEnumerable<WorkspaceTradePrint> prints)
     {
-        if(!ready||liveRevision==revision)return;
+        if(!ready||liveRevision==revision&&tradeGeneration==generation)return;
         liveRevision=revision;
         var rows=minutes.Select(m=>{
             var at=DateTimeOffset.FromUnixTimeSeconds(m.Time);var day=MarketMath.ET(at).Date;
