@@ -7,6 +7,22 @@ internal static class SelfTest
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
+        string favHome=Path.Combine(Path.GetTempPath(),"asjr-favourites-test-"+Guid.NewGuid().ToString("N"));
+        try{
+            var day=new DateOnly(2026,12,30);var fav=new DailyFavourites(favHome);
+            Check(fav.EnsureDay(day)&&fav.Symbols.Count==0,"new daily watchlist empty");
+            Check(fav.Set(" cohr ",true)&&fav.Set("NVDA",true)&&!fav.Set("COHR",true),"manual / scanned favourite normalization and no duplicate");
+            Check(DailyFavourites.Dropdown(fav.Symbols,new[]{"ANT","COHR","AKAM"},false).SequenceEqual(new[]{"COHR","NVDA","AKAM","ANT"}),"favourites first, remaining scanner tickers sorted, no duplicates");
+            Check(DailyFavourites.Dropdown(fav.Symbols,new[]{"ANT"},true).SequenceEqual(new[]{"COHR","NVDA"}),"favourites-only includes manual symbols not in scanner");
+            var reloaded=new DailyFavourites(favHome);reloaded.EnsureDay(day);
+            Check(reloaded.Symbols.SequenceEqual(new[]{"COHR","NVDA"})&&reloaded.Set("COHR",false),"daily watchlist persists across restart and supports removal");
+            Check(reloaded.EnsureDay(day.AddDays(1))&&reloaded.Symbols.Count==0,"next UK date starts fresh, no carry");
+            Check(reloaded.EnsureDay(day)&&reloaded.Symbols.SequenceEqual(new[]{"NVDA"}),"previous watchlist retained on disk");
+            Check(DailyFavourites.UkDay(new DateTimeOffset(2027,7,1,23,30,0,TimeSpan.Zero))==new DateOnly(2027,7,2),"UK daylight saving date rollover");
+            string bad=Path.Combine(favHome,"Watchlists","2026-12-31.json");File.WriteAllText(bad,"not json");
+            reloaded.EnsureDay(day.AddDays(1));bool blocked=false;try{reloaded.Set("ANT",true);}catch(IOException){blocked=true;}
+            Check(blocked&&File.ReadAllText(bad)=="not json","corrupted watchlist not silently overwritten");
+        }finally{if(Directory.Exists(favHome))Directory.Delete(favHome,true);}
         Check(MainChartForm.SummaryWidths(1200,[400,300,200]).SequenceEqual(new[]{400,300,200}),"single-line summary has no unnecessary internal gaps on wide displays");
         Check(MainChartForm.SummaryWidths(450,[400,300,200]).SequenceEqual(new[]{200,150,100}),"single-line summary shrinks all labels on narrower displays");
         Check(MainChartForm.SummaryWidths(100,[400,0,0]).SequenceEqual(new[]{100,0,0}),"empty news labels consume no width");

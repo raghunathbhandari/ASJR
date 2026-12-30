@@ -16,7 +16,12 @@ internal sealed class MainChartForm : Form
     readonly bool historical;
     readonly DateTimeOffset cutoff;
     readonly int openingMinutes;
-    readonly ComboBox tickers=new(){DropDownStyle=ComboBoxStyle.DropDown,Width=130};
+    readonly ComboBox tickers=new(){DropDownStyle=ComboBoxStyle.DropDown,Width=130,DrawMode=DrawMode.OwnerDrawFixed};
+    readonly ThemeButton favouriteStar=new(){Text="☆",Width=28,Height=25,Margin=new Padding(2,0,0,0)};
+    readonly ThemeButton favouriteList=new(){Text="Fav 0",AutoSize=true,Height=25,Margin=new Padding(2,0,0,0)};
+    readonly ThemeButton favouriteAdd=new(){Text="+",Width=25,Height=25,Margin=new Padding(2,0,2,0)};
+    readonly DailyFavourites favourites;
+    bool favouriteOnly;
     readonly Label connection=new(){AutoSize=true,Padding=new Padding(7,7,0,0)};
     readonly Label ladderStatus=new(){Dock=DockStyle.Top,Height=56};
     readonly Label risk=new(){AutoSize=true,MaximumSize=new Size(239,0)};
@@ -61,13 +66,14 @@ internal sealed class MainChartForm : Form
     {
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;this.readTickerSummary=readTickerSummary;this.openSummaryLink=openSummaryLink;
         historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,"MainChart.preferences.json");
+        favourites=new DailyFavourites(home);favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));
         Text="ASJR Trading | MainChart | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.Manual;
         LoadPreferences();
         initialSymbol??=ReadLastTicker();
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};
         var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Scanner",null,(_,_)=>openScanner()));reportsMenu.Items.Add(new ToolStripMenuItem("Portfolio",null,(_,_)=>openPortfolio()));reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
-        toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,
+        toolbar.Controls.AddRange([new Label{Text="ASJR MainChart",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,favouriteStar,favouriteList,favouriteAdd,
             Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory();}),
             Button("Trade",()=>trading.Visible=!trading.Visible),
             Button("DOM",()=>ladder.Visible=!ladder.Visible),reportsMenu,connection]);
@@ -80,7 +86,7 @@ internal sealed class MainChartForm : Form
         addTP.BackColor=Color.FromArgb(32,105,72);addSL.BackColor=Color.FromArgb(138,54,65);addTP.ForeColor=addSL.ForeColor=Color.White;
         okButton.Enabled=false;okButton.Text="OK";
         notice.Text="Select direction and order type. Verify the connected IBKR account and port.";
-        ReloadSymbols(initialSymbol);
+        BuildFavourites();ReloadSymbols(initialSymbol);
         chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load."});
         tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started)LoadTypedTicker();};
         tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
@@ -349,15 +355,81 @@ internal sealed class MainChartForm : Form
         ReloadSymbols(symbol);
         if(started)LoadTypedTicker();
     }
+    void BuildFavourites(){
+        tickers.DrawItem+=(_,e)=>{
+            e.DrawBackground();
+            if(e.Index<0||e.Index>=tickers.Items.Count)return;
+            string symbol=tickers.Items[e.Index]?.ToString()??"";
+            bool starred=favourites.Contains(symbol),editing=(e.State&DrawItemState.ComboBoxEdit)!=0;
+            var textBounds=e.Bounds;
+            if(!editing){
+                var iconBounds=new Rectangle(e.Bounds.Left+2,e.Bounds.Top,16,e.Bounds.Height);
+                if(starred)TextRenderer.DrawText(e.Graphics,"★",e.Font??tickers.Font,iconBounds,Color.Gold,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+                textBounds.X+=20;textBounds.Width=Math.Max(0,textBounds.Width-20);
+            }
+            TextRenderer.DrawText(e.Graphics,symbol,e.Font??tickers.Font,textBounds,e.ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+            e.DrawFocusRectangle();
+        };
+        tickers.ItemHeight=Math.Max(16,tickers.Font.Height+2);
+        tickers.TextChanged+=(_,_)=>{if(!updating)UpdateFavouriteControls();};
+        tickers.DropDown+=(_,_)=>{if(favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow)))ReloadSymbols(tickers.Text);};
+        favouriteStar.Click+=(_,_)=>{
+            if(!IsCurrentContext)return;
+            RefreshFavouriteDay();
+            string? symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
+            if(symbol==null){MessageBox.Show(this,"Select or type a valid ticker first.","Today's favourites");return;}
+            SaveFavourite(symbol,!favourites.Contains(symbol));
+        };
+        favouriteList.Click+=(_,_)=>{if(!IsCurrentContext)return;RefreshFavouriteDay();favouriteOnly=!favouriteOnly;ReloadSymbols(tickers.Text);tickers.Focus();tickers.DroppedDown=true;};
+        favouriteAdd.Click+=(_,_)=>AddFavouriteDialog();
+        summaryTips.SetToolTip(favouriteAdd,"Add a new ticker to today's watchlist without opening its chart");
+        UpdateFavouriteControls();
+    }
+    void RefreshFavouriteDay(){
+        if(favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow)))ReloadSymbols(tickers.Text);
+    }
+    void UpdateFavouriteControls(){
+        var symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
+        bool starred=favourites.Contains(symbol);
+        favouriteStar.Text=starred?"★":"☆";
+        favouriteStar.ForeColor=starred?Color.Gold:ScannerTheme.Get("Dark").Text;
+        favouriteList.Text=favourites.Error!=null?"Fav !":$"Fav {favourites.Symbols.Count}";
+        favouriteList.ForeColor=favouriteOnly?Color.Gold:ScannerTheme.Get("Dark").Text;
+        summaryTips.SetToolTip(favouriteStar,starred?"Remove "+symbol+" from today's watchlist":"Bookmark selected or typed ticker for today");
+        summaryTips.SetToolTip(favouriteList,favourites.Error??(favouriteOnly?"Show all tickers (favourites first)":"Show today's favourites only")+" · "+favourites.Day.ToString("dd MMM yyyy"));
+    }
+    void SaveFavourite(string symbol,bool add){
+        try{favourites.Set(symbol,add);ReloadSymbols(tickers.Text);}
+        catch(Exception ex){MessageBox.Show(this,ex.GetBaseException().Message,"Today's favourites");}
+    }
+    void AddFavouriteDialog(){
+        if(!IsCurrentContext)return;
+        RefreshFavouriteDay();
+        using var dialog=new Form{Text="Add to today's watchlist",StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,ShowInTaskbar=false,ClientSize=new Size(295,118),Font=Font};
+        var input=new TextBox{Location=new Point(12,30),Width=270,CharacterCasing=CharacterCasing.Upper};
+        var error=new Label{Location=new Point(12,55),Width=270,Height=17};
+        var add=new ThemeButton{Text="Add",Location=new Point(110,82),Width=80,Height=26};
+        var cancel=new ThemeButton{Text="Cancel",Location=new Point(202,82),Width=80,Height=26,DialogResult=DialogResult.Cancel};
+        dialog.Controls.AddRange([new Label{Text="Ticker",Location=new Point(12,9),AutoSize=true},input,error,add,cancel]);
+        dialog.AcceptButton=add;dialog.CancelButton=cancel;
+        add.Click+=(_,_)=>{if(ScannerManager.NormalizeWorkspaceSymbol(input.Text)==null){error.Text="Enter a valid US stock or ETF ticker.";return;}dialog.DialogResult=DialogResult.OK;};
+        ScannerTheme.Get("Dark").Apply(dialog);
+        if(dialog.ShowDialog(this)==DialogResult.OK){RefreshFavouriteDay();SaveFavourite(input.Text,true);}
+    }
     void ReloadSymbols(string? symbol)
     {
-        var items=manager.WorkspaceContracts();
-        if(selected!=null&&!items.Any(x=>x.ConId==selected.ConId))items=items.Append(selected).OrderBy(x=>x.Symbol).ToArray();
+        var items=manager.WorkspaceContracts().Select(x=>x.Symbol);
+        if(selected!=null)items=items.Append(selected.Symbol);
+        var names=DailyFavourites.Dropdown(favourites.Symbols,items,favouriteOnly);
         updating=true;try{
-            tickers.Items.Clear();tickers.Items.AddRange(items.Cast<object>().ToArray());
-            int idx=Array.FindIndex(items,x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
-            if(idx>=0)tickers.SelectedIndex=idx;else tickers.Text=symbol??"";
+            tickers.BeginUpdate();
+            try{
+                tickers.Items.Clear();tickers.Items.AddRange(names.Cast<object>().ToArray());
+                int idx=Array.FindIndex(names,x=>string.Equals(x,symbol,StringComparison.OrdinalIgnoreCase));
+                if(idx>=0)tickers.SelectedIndex=idx;else tickers.Text=symbol??"";
+            }finally{tickers.EndUpdate();}
         }finally{updating=false;}
+        UpdateFavouriteControls();
     }
     void LoadTypedTicker()
     {
@@ -429,6 +501,7 @@ internal sealed class MainChartForm : Form
     }
     void RefreshWorkspace(){
         if(closed)return;
+        RefreshFavouriteDay();
         if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote();subscribed=false;}manager.CancelWorkspaceLookup();manager.StopWorkspaceHistory();connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
         if(manager.ApiConnected&&waitingForConnection!=null){tickers.Text=waitingForConnection;waitingForConnection=null;LoadTypedTicker();}
         if(!manager.ApiConnected&&subscribed){manager.StopWorkspaceQuote();subscribed=false;}
