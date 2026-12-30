@@ -176,7 +176,7 @@ internal sealed partial class ScannerManager
     void ConfirmRecoveredEdit(WorkspaceOrder observed){
         if(observed.ClientId!=config.Int("Connection","ClientId")||observed.Account!=PaperAccount||!recoveredEditPrice.TryGetValue(observed.Id,out var expected))return;
         double? actual=observed.Type=="STP"?observed.Stop:observed.Limit;
-        if(ConfirmedEditPrice(observed.Status,actual,expected)){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,actual.Value);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
+        if(actual is double confirmed&&ConfirmedEditPrice(observed.Status,confirmed,expected)){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,confirmed);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {

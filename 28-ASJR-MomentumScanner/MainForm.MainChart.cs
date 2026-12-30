@@ -75,6 +75,7 @@ internal sealed partial class MainForm
             activeChart=chart;chart.Show();log.Write("INFO",$"MainChart {slot} opened");
         }catch(Exception ex){log.Write("WARN","MainChart: "+ex.GetBaseException().Message);MessageBox.Show(this,ex.GetBaseException().Message,"MainChart");}
     }
+    void OpenAccountReports()=>OpenReportsView(false);
     void OpenPortfolio()=>OpenReportsView(true);
     void OpenReportsView(bool portfolio)
     {
