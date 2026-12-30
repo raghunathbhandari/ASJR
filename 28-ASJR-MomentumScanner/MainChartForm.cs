@@ -72,6 +72,7 @@ internal sealed class MainChartForm : Form
         this.manager=manager;this.contextCurrent=contextCurrent;this.openingMinutes=openingMinutes;this.readTickerSummary=readTickerSummary;this.openSummaryLink=openSummaryLink;
         ChartSlot=slot;historical=manager.HistoricalMode;cutoff=manager.EffectiveTime;settingsPath=Path.Combine(home,slot==1?"MainChart.preferences.json":"MainChart.2.preferences.json");
         favourites=sharedFavourites;favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));
+        AppBrand.Apply(this);
         Text=$"ASJR Trading | MainChart {ChartSlot} | "+typeof(MainChartForm).Assembly.GetName().Version!.ToString(3);WindowState=FormWindowState.Normal;MinimumSize=new Size(1150,710);ShowInTaskbar=true;
         Width=1600;Height=920;Font=new Font("Segoe UI",9);StartPosition=FormStartPosition.Manual;
         LoadPreferences();

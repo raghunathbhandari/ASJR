@@ -42,6 +42,7 @@ internal sealed partial class MainForm : Form
     readonly MenuStrip menu=new(){ShowItemToolTips=true};
     public MainForm()
     {
+        AppBrand.Apply(this);
         Text=$"ASJR Trading — Momentum Scanner V2 | Release {typeof(MainForm).Assembly.GetName().Version!.ToString(3)}";Width=1450;Height=980;MinimumSize=new Size(900,640);
         WindowState=FormWindowState.Normal;StartPosition=FormStartPosition.Manual;ShowInTaskbar=true;Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;
         // Put the initial handle on the launch monitor before WinForms applies its DPI scaling.

@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.66 — ASJR Windows application icon (30 Dec 2026)
+
+- The approved gold circular ASJR emblem is cropped from the original wordmark and packaged as ASJR.ico (16/24/32/48/64/128/256 px). SDK ApplicationIcon sets the executable icon; the same embedded resource supplies the scanner, both MainChart windows and Account Reports title-bar icons. The circular emblem, rather than the full wordmark, is used for legibility at small sizes. No order, chart or scanner logic changes. Icon file dimensions verified locally; Windows resource decode self-test added; desktop/taskbar refresh verification pending.
+
 ## Release 2.0.65 — right-click Chart Settings and compact readout (30 Dec 2026)
 
 - Candle readout now places UK time, OHLC, volume and main delta on a single line when space permits, wrapping only in narrow charts; hyphens and spacing remain. A common chart-area right-click Chart Settings popup is the extension point for future chart preferences. Main chart settings include timeframe, chart type, Renko brick size (default 0.50 price points) and reversal threshold (default 2 bricks; selectable 1–5); Renko reset restores 0.50/2. Context chart popup includes timeframe. Apply saves preferences independently per existing MainChart WebView profile; Cancel/Escape/outside dismiss without committing input. Existing toolbar remains synchronized, and completed source closes remain the Renko input. Default Renko rendering is unchanged; other reversal settings alter synthetic display only. No order, broker, scanner or market-data logic changes. JavaScript syntax and deterministic Renko regressions passed. Browser popup regression added; interactive browser/Windows desktop verification pending (local Chromium unavailable).

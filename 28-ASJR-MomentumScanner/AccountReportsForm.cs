@@ -28,6 +28,7 @@ internal sealed class AccountReportsForm : Form
     public AccountReportsForm(ScannerManager manager,Func<bool> contextCurrent)
     {
         this.manager=manager;this.contextCurrent=contextCurrent;
+        AppBrand.Apply(this);
         Text="ASJR Trading | Account Reports";Width=1330;Height=650;MinimumSize=new Size(820,400);
         StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",9);
         BuildReports();ScannerTheme.Get("Dark").Apply(this);
