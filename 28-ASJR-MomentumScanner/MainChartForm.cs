@@ -58,7 +58,8 @@ internal sealed class MainChartForm : Form
     bool webUnavailable;
     ChartOrderDraft? draft;
     bool? direction;
-    bool updating,closed,started,subscribed,contextLost;
+    bool updating,closed,started,subscribed,contextLost,tickerListOpen;
+    bool TickerPopupActive=>tickerListOpen||tickers.DroppedDown;
     int lookupRevision=-1,historyRevision=-1;
     bool chartHasCandles;
     string? pendingTicker,waitingForConnection;
@@ -92,8 +93,8 @@ internal sealed class MainChartForm : Form
         notice.Text="Select direction and order type. Verify the connected IBKR account and port.";
         BuildFavourites();ReloadSymbols(initialSymbol);
         chartArea.Controls.Add(new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Silver,Text="Type a US stock or ETF ticker above, then press Enter or Load."});
-        tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started)LoadTypedTicker();};
-        tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
+        tickers.SelectionChangeCommitted+=(_,_)=>{if(!updating&&started){tickers.DroppedDown=false;tickerListOpen=false;LoadTypedTicker();}};
+        tickers.KeyDown+=(_,e)=>{if(e.KeyCode==Keys.Enter){tickers.DroppedDown=false;tickerListOpen=false;LoadTypedTicker();e.Handled=true;e.SuppressKeyPress=true;}};
         Shown+=(_,_)=>{started=true;if(!string.IsNullOrWhiteSpace(initialSymbol))LoadTypedTicker();timer.Start();};
         timer.Tick+=(_,_)=>RefreshWorkspace();
         FormClosed+=(_,_)=>{closed=true;timer.Stop();timer.Dispose();summaryTips.Dispose();manager.StopWorkspaceQuote(ChartSlot);manager.CancelWorkspaceLookup(ChartSlot);manager.StopWorkspaceHistory(ChartSlot);SavePreferences();};
@@ -356,6 +357,7 @@ internal sealed class MainChartForm : Form
     internal void LoadSymbol(string symbol)
     {
         if(!IsCurrentContext)return;
+        tickers.DroppedDown=false;tickerListOpen=false;
         ReloadSymbols(symbol);
         if(started)LoadTypedTicker();
     }
@@ -375,8 +377,10 @@ internal sealed class MainChartForm : Form
             e.DrawFocusRectangle();
         };
         tickers.ItemHeight=Math.Max(16,tickers.Font.Height+2);
-        tickers.TextChanged+=(_,_)=>{if(!updating)UpdateFavouriteControls();};
-        tickers.DropDown+=(_,_)=>{RefreshFavouriteDay();};
+        tickers.TextChanged+=(_,_)=>{if(!updating&&!TickerPopupActive)UpdateFavouriteControls();};
+        // Native ComboBox raises DropDown during opening; DroppedDown alone is not a reliable guard then.
+        tickers.DropDown+=(_,_)=>{tickerListOpen=true;};
+        tickers.DropDownClosed+=(_,_)=>{tickerListOpen=false;};
         favouriteStar.Click+=(_,_)=>{
             if(!IsCurrentContext)return;
             RefreshFavouriteDay();
@@ -390,7 +394,7 @@ internal sealed class MainChartForm : Form
         UpdateFavouriteControls();
     }
     void RefreshFavouriteDay(){
-        favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));if(favouriteRevision!=favourites.Revision&&!tickers.DroppedDown)ReloadSymbols(tickers.Text);
+        favourites.EnsureDay(DailyFavourites.UkDay(DateTimeOffset.UtcNow));if(favouriteRevision!=favourites.Revision&&!TickerPopupActive)ReloadSymbols(tickers.Text);
     }
     void UpdateFavouriteControls(){
         var symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
@@ -422,6 +426,7 @@ internal sealed class MainChartForm : Form
     }
     void ReloadSymbols(string? symbol)
     {
+        if(TickerPopupActive)return;
         var items=manager.WorkspaceContracts().Select(x=>x.Symbol);
         if(selected!=null)items=items.Append(selected.Symbol);
         var names=DailyFavourites.Dropdown(favourites.Symbols,items,favouriteOnly);
@@ -505,6 +510,9 @@ internal sealed class MainChartForm : Form
     }
     void RefreshWorkspace(){
         if(closed)return;
+        // Defer UI repaint/layout and selection changes during the native popup. Scanner/IBKR callbacks
+        // run on the separate manager pump; keep broker snapshots refreshed even while browsing tickers.
+        if(TickerPopupActive){if(contextCurrent()&&selected!=null&&!historical)manager.RefreshChartBrokerOrders();return;}
         RefreshFavouriteDay();
         if(!contextCurrent()){if(!contextLost){contextLost=true;if(subscribed){manager.StopWorkspaceQuote(ChartSlot);subscribed=false;}manager.CancelWorkspaceLookup(ChartSlot);manager.StopWorkspaceHistory(ChartSlot);connection.Text="Connection/date changed — reopen MainChart";okButton.Enabled=false;}return;}
         if(manager.ApiConnected&&waitingForConnection!=null){tickers.Text=waitingForConnection;waitingForConnection=null;LoadTypedTicker();}

@@ -1,5 +1,10 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.57 — close recovery and ticker dropdown (30 Dec 2026)
+
+- User reported S Close NOT SENT at 15:00:29 UK; TP #4175 filled 20 at 39.62, SL #4174 cancelled by OCA at 15:01:04. Root defect: recovered close failures permanently blocked the account/contract even before an exit order was sent. A pre-submit failure now logs CLOSE NOT SENT and allows an explicit X to reverify the full broker snapshot; no automatic resend. A sent but uncertain exit remains locked until exact terminal acknowledgement with fresh later broker snapshot, or exact verified working limit exit. Late callbacks retained for reconciliation. Existing close quantity, price/session, cancellation and OCA rules unchanged. Earlier failed-close log was not supplied, so live reproduction of the original failure remains pending.
+- Ticker dropdown: guard opening/open state, defer chart UI/rebuild and toolbar relayout during selection, continue broker manager processing and broker snapshot refresh; normal selection/Enter closes and loads the selected ticker. After popup closes chart UI resumes on the next 500 ms tick. Applies independently to both MainCharts. Runtime dropdown/close verification pending. Regression tests cover pre-submit versus sent close, terminal evidence and fresh reconciliation gates.
+
 ## Release 2.0.56 — sector ETF percentage ranking (30 Dec 2026)
 
 - Market View Today and Yesterday sector/industry ETF tables now rank together by descending numeric Change %, with unavailable values last; index ETFs remain separate. Percent signs are explicit in ETF quotes. Ordering is reapplied on each refresh. Added deterministic coverage for mixed sector/industry groups, negative values, unavailable data and index exclusion. No market-data, scanner, or trading logic changes.

@@ -139,9 +139,22 @@ internal sealed partial class ScannerManager
                 if(state is "Cancelled" or "ApiCancelled" or "Filled"){
                     if(filled<0||filled>recovered.ExitQuantity||(state=="Filled"&&filled!=recovered.ExitQuantity)){FailRecoveredClose(recovered,"Exit fill quantity mismatch.");return true;}
                     if(recovered.TerminalAt==default){recovered.TerminalAt=DateTimeOffset.UtcNow;recovered.TerminalFilled=filled;recovered.Deadline=DateTimeOffset.UtcNow.AddSeconds(30);}
+                    int perm=Convert.ToInt32(a[5]);if(CloseTerminalProof(perm,state,BrokerNumber(a[2]),recovered.ExitQuantity))recovered.TerminalPerm=perm;
                     paperMessage=$"Recovered exit #{id} {state}; verifying remaining position.";
                 }else if(state=="Inactive")FailRecoveredClose(recovered,$"Exit #{id} inactive; verify remaining position.");
                 else if(state is "Submitted" or "PreSubmitted")paperMessage=$"Recovered {recovered.Kind} exit #{id}: {state}, filled {filled:0.####}; awaiting broker position.";
+            }
+            return true;
+        }
+        // A late terminal callback can resolve a previously uncertain sent close.
+        var uncertain=uncertainRecoveredCloses.Values.FirstOrDefault(x=>x.ExitId==id);
+        if(uncertain!=null){
+            if(name=="orderStatus"&&a.Length>=9&&Convert.ToInt32(a[8])==config.Int("Connection","ClientId")){
+                string status=Convert.ToString(a[1])??"";int perm=Convert.ToInt32(a[5]);double? filled=BrokerNumber(a[2]);
+                if(CloseTerminalProof(perm,status,filled,uncertain.ExitQuantity)&&uncertain.TerminalPerm==0){
+                    uncertain.TerminalPerm=perm;uncertain.TerminalAt=DateTimeOffset.UtcNow;uncertain.TerminalFilled=filled!.Value;
+                    brokerSnapshotDirty=true;AuditRecoveredClose(uncertain,"CLOSE TERMINAL RECEIVED",status,filled);
+                }
             }
             return true;
         }
@@ -179,7 +192,8 @@ internal sealed partial class ScannerManager
         public double Quantity=quantity;
         public DateTimeOffset Deadline=DateTimeOffset.UtcNow.AddSeconds(60),Snapshot,NextSnapshot;
         public int Stage,ExitId,ExitQuantity;
-        public DateTimeOffset TerminalAt;
+        public DateTimeOffset TerminalAt,FailedAt;
+        public int TerminalPerm;
         public double TerminalFilled;
         public double Reference,LastFilled;
         public string LastState="";
@@ -188,12 +202,12 @@ internal sealed partial class ScannerManager
         public HashSet<int> PairTerminal=new();
     }
     RecoveredClose? recoveredClose;
-    readonly HashSet<(string,int)> uncertainRecoveredCloses=new();
-    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&(!PositionChangeBlocked(account,conId)||PairXRecoveryAvailable)&&!uncertainRecoveredCloses.Contains((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
+    readonly Dictionary<(string,int),RecoveredClose> uncertainRecoveredCloses=new();
+    public bool PaperCanCloseRecovered(int conId,int id)=>id==RecoveredPositionActionId&&ApiConnected&&ib.Ready&&!HistoricalMode&&PaperAccount is { } account&&(!PositionChangeBlocked(account,conId)||PairXRecoveryAvailable)&&!uncertainRecoveredCloses.ContainsKey((account,conId))&&!ActivePapers(conId,account).Any()&&chartBrokerPositions.TryGetValue((account,conId),out var pos)&&pos.Quantity!=0&&Math.Abs(pos.Quantity)<=int.MaxValue&&pos.Quantity==Math.Truncate(pos.Quantity);
     readonly Dictionary<int,(int Perm,string Status,double Filled)> pairTerminalEvidence=new();
     public string LogPositionCloseBlocked(WorkspaceContract c,string account,string? reason=null){
         reason??=PositionChangeBlocked(account,c.ConId)?PositionChangeBlockReason(account,c.ConId):
-            uncertainRecoveredCloses.Contains((account,c.ConId))?"Prior close outcome uncertain; verify IBKR before another close.":"Position is not verified for a close; refresh broker reports.";
+            uncertainRecoveredCloses.ContainsKey((account,c.ConId))?"Prior close outcome uncertain; verify IBKR before another close.":"Position is not verified for a close; refresh broker reports.";
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,"Close","CLOSE NOT SENT",Detail:reason));
         return paperMessage=reason;
     }
@@ -216,9 +230,37 @@ internal sealed partial class ScannerManager
         AddPaperActivity(new(DateTimeOffset.UtcNow,c.Account,c.Contract.Symbol,c.ExitId>0?c.ExitId:0,"Close",evt,c.Reference>0?c.Reference:null,c.Kind=="MKT"?"MKT ref":"LMT",executed,quantity,Detail:detail));
     }
     void FailRecoveredClose(RecoveredClose c,string reason){
-        uncertainRecoveredCloses.Add((c.Account,c.Contract.ConId));recoveredClose=null;
+        c.FailedAt=DateTimeOffset.UtcNow;recoveredClose=null;brokerSnapshotDirty=true;
+        // A pre-submit failure cannot leave a live close order. The next explicit X must
+        // still run the full position/order verification; never retry automatically.
+        if(!CloseFailureNeedsBrokerProof(c.ExitId)){
+            paperMessage="Recovered close stopped before submission: "+reason+" No close order sent; X can reverify IBKR.";
+            log.Write("WARN",paperMessage);AuditRecoveredClose(c,"CLOSE NOT SENT",paperMessage);return;
+        }
+        uncertainRecoveredCloses[(c.Account,c.Contract.ConId)]=c;
         paperMessage="Recovered close stopped: "+reason+" Check IBKR immediately; do not resend.";
         log.Write("WARN",paperMessage);AuditRecoveredClose(c,"CLOSE UNCERTAIN",reason);
+    }
+    internal static bool CloseFailureNeedsBrokerProof(int exitId)=>exitId>0;
+    internal static bool CloseTerminalProof(int perm,string status,double? filled,int quantity)=>
+        perm>0&&quantity>0&&filled.HasValue&&double.IsFinite(filled.Value)&&filled.Value>=0&&filled.Value<=quantity&&
+        (status is "Cancelled" or "ApiCancelled"||status=="Filled"&&filled.Value==quantity);
+    internal static bool CanClearUncertainClose(bool terminalProven,bool freshSnapshot,bool priorStillWorking)=>
+        terminalProven&&freshSnapshot&&!priorStillWorking;
+    void ReconcileUncertainRecoveredCloses(){
+        foreach(var pair in uncertainRecoveredCloses.ToArray()){
+            var c=pair.Value;
+            if(workspaceReportStart<=c.FailedAt||workspaceReportCompleted<workspaceReportStart)continue;
+            var working=workspaceOrders.Values.Where(o=>o.ConId==c.Contract.ConId&&(o.Account==c.Account||string.IsNullOrEmpty(o.Account))&&!IsTerminal(o.Status)).ToArray();
+            int client=config.Int("Connection","ClientId");
+            bool priorWorking=working.Any(o=>o.Id==c.ExitId&&o.ClientId==client);
+            bool terminal=CanClearUncertainClose(c.TerminalPerm>0&&c.TerminalAt!=default,workspaceReportStart>c.TerminalAt,priorWorking);
+            double actual=workspacePositions.TryGetValue(pair.Key,out var p)?p.Quantity:0;
+            bool limitWorking=c.Kind=="LMT"&&working.Length==1&&VerifiedWorkingCloseLimit(working[0],c.Account,c.Contract.ConId,client,c.ExitId,c.Quantity>0?"SELL":"BUY",c.ExitQuantity,c.Reference,brokerFilled.GetValueOrDefault(OrderKey(client,c.ExitId,working[0].PermId)),actual)&&recoveredOrderObjects.TryGetValue(OrderKey(client,c.ExitId,working[0].PermId),out var source)&&IsCloseLimitReference(working[0],source.Order);
+            if(!terminal&&!limitWorking)continue;
+            uncertainRecoveredCloses.Remove(pair.Key);
+            AuditRecoveredClose(c,"CLOSE RECONCILED",limitWorking?"Exact limit close is working; use its chart line.":"Exact prior exit is terminal; fresh broker snapshot verified. X can recheck the current position.");
+        }
     }
     internal static bool PairCloseTerminalMatches(int expectedPerm,int actualPerm,string status,double? filled)=>
         (expectedPerm==0||expectedPerm==actualPerm)&&status is ("Cancelled" or "ApiCancelled" or "Filled")&&filled.HasValue&&double.IsFinite(filled.Value)&&filled.Value>=0&&(status!="Filled"||filled.Value>0);

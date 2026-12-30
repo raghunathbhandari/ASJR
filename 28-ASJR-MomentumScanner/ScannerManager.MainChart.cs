@@ -166,6 +166,7 @@ internal sealed partial class ScannerManager
     void FinishWorkspaceReport(){
         if(!workspaceReportsActive||!positionsDone||!ordersDone||!executionsDone)return;
         workspaceReportCompleted=DateTimeOffset.UtcNow;
+        ReconcileUncertainRecoveredCloses();
         if(!workspaceReportsVisible){try{ib.StopPositions();}catch{}workspaceReportsActive=false;}
         else if(fullReportsPending&&!ReadOnlyBrokerSnapshotBlocked){fullReportsPending=false;RequestWorkspaceReports(true,false);}
     }
