@@ -189,6 +189,27 @@ def main():
                 pixels = Counter(im.getdata())
                 assert pixels[(56,185,120)] + pixels[(169,123,233)] > 100, "New ticker candles are off-screen"
                 assert page.locator("body").get_attribute("data-error") is None
+                # Each panel persists its own timeframe in this WebView profile.
+                selectors = {"context1":"30", "context2":"5", "main":"15"}
+                for panel_id,value in selectors.items():
+                    page.locator(f"#{panel_id} .bar select").first.select_option(value)
+                page.reload()
+                page.wait_for_function("document.body.dataset.rendered==='yes'")
+                for panel_id,value in selectors.items():
+                    assert page.locator(f"#{panel_id} .bar select").first.input_value()==value
+                # MainChart 2 has a separate WebView2 profile; simulate isolated storage.
+                second = browser.new_page(viewport={"width":1300,"height":760})
+                second.add_init_script(FIXTURE)
+                second.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+                second.wait_for_function("document.body.dataset.rendered==='yes'")
+                for panel_id,value in {"context1":"60","context2":"15","main":"1"}.items():
+                    assert second.locator(f"#{panel_id} .bar select").first.input_value()==value
+                second.locator("#main .bar select").first.select_option("5")
+                second.reload()
+                second.wait_for_function("document.body.dataset.rendered==='yes'")
+                assert second.locator("#main .bar select").first.input_value()=="5"
+                assert page.locator("#main .bar select").first.input_value()=="15"
+                second.close()
                 print("PASS: real Chromium compositing shows candles in all three charts; scroll/zoom responds")
             finally:
                 browser.close()

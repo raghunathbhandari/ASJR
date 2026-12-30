@@ -3,7 +3,8 @@
 const bridge=window.chrome?.webview;
 const send=m=>bridge?.postMessage(m);
 let snapshot=null,quote=null,draft=[],rendered=-1,liveRows=[],tradeStatus="Trade ticks not subscribed",tradePrints=[],tradeGeneration=null;
-let prefs={bigTrades:{},mode:"normal",brick:.5,vol:true,delta:true,volHeight:100,deltaHeight:90};
+const timeframes=[1,5,15,30,60];
+let prefs={timeframes:{},bigTrades:{},mode:"normal",brick:.5,vol:true,delta:true,volHeight:100,deltaHeight:90};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("asjr-mainchart-panels")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("asjr-mainchart-panels",JSON.stringify(prefs));}catch{}}
 const status=document.querySelector("#status");
@@ -51,7 +52,7 @@ function drawBigTrades(p,visible,x,scale){
 }
 function make(id,tf,main){
  const root=document.getElementById(id),bar=control("div","","bar"),name=control("strong",main?"Main":"Context");
- const frame=control("select");for(const n of [1,5,15,30,60]){const o=control("option",n===60?"1H":n+"m");o.value=n;frame.append(o);}frame.value=tf;
+ const frame=control("select");for(const n of timeframes){const o=control("option",n===60?"1H":n+"m");o.value=n;frame.append(o);}const savedFrame=prefs.timeframes?.[id];frame.value=timeframes.includes(savedFrame)?savedFrame:tf;
  const flags={};const flag=(key,label,on)=>{const l=control("label"),i=document.createElement("input");i.type="checkbox";i.checked=on;i.addEventListener("change",()=>paint(p));l.append(i,label);flags[key]=i;return l;};
  const levels=flag("levels","Levels",main),labels=flag("labels","Labels",main),vwap=flag("vwap","VWAP",main),profiles=flag("profiles","VP",main),rth=flag("rth","RTH",false);
  const fit=control("button","Latest");
@@ -98,7 +99,7 @@ function make(id,tf,main){
  }});
  p.chart.setPalette("dark","purple-green");
  if(main){const change=()=>{prefs.mode=mode.value;prefs.brick=Math.max(.01,Math.min(10000,Number(brick.value)||.5));brick.hidden=mode.value!=="renko";savePrefs();p.chart.setMode(mode.value,prefs.brick);applyPanels(p);paint(p);};mode.onchange=change;brick.onchange=change;p.chart.setMode(mode.value,Number(brick.value));}
- frame.onchange=()=>paint(p);panels.push(p);return p;
+ frame.onchange=()=>{const value=Number(frame.value);if(timeframes.includes(value)){prefs.timeframes={...prefs.timeframes,[id]:value};savePrefs();}paint(p);};panels.push(p);return p;
 }
 function paint(p){
  if(!snapshot)return;

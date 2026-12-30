@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.64 — independent saved chart timeframes (30 Dec 2026)
+
+- MainChart web renderer saves each main, upper-context and lower-context timeframe immediately when selected. Existing separate WebView2 profiles for MainChart 1 and 2 keep the six selections independent, persisting across ticker changes, chart closure/reopening and application restart. Existing defaults (main 1m, upper 1H, lower 15m) apply when no valid preference exists. No candle data, scanner or trading logic changes. JavaScript syntax and deterministic tests passed; browser reload/isolated-profile regression added, not run locally because Chromium is unavailable. Native fallback not changed; Windows desktop validation pending.
+
 ## Release 2.0.63 — candle readout label format (30 Dec 2026)
 
 - All MainChart and context-chart candle readout labels now use a hyphen between label and value, e.g. O - 244.67, H - 244.67, L - 243.86, C - 243.97, Vol - 19,038 and Δ - 1,250 (delta on main chart). Existing spacing, hover, and execution behavior unchanged. JavaScript syntax and deterministic tests passed; optional interactive browser assertion added, desktop verification pending.
