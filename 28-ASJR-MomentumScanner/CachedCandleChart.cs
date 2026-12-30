@@ -27,7 +27,11 @@ internal static class CachedChartMath
     public static V2.Candle[] Aggregate(V2.Candle[] minute,DateTime day,int tf,bool observedOnly=false)
     {
         if(tf==1)return minute;
-        if(tf is not (5 or 15 or 30 or 60))throw new ArgumentOutOfRangeException(nameof(tf));
+        if(tf==1440){
+            var a=minute.OrderBy(b=>b.At).ToArray();
+            return a.Length==0?[]:[new(At(day,0),a[0].Open,a.Max(b=>b.High),a.Min(b=>b.Low),a[^1].Close,a.Sum(b=>b.Volume))];
+        }
+        if(tf is not (5 or 15 or 30 or 60 or 240))throw new ArgumentOutOfRangeException(nameof(tf));
         // Fixed ET session boundaries. The standalone viewer keeps strict
         // complete groups; compact MainChart draws observed groups (including
         // sparse/partial periods) without synthesising missing minute prices.
@@ -42,6 +46,8 @@ internal static class CachedChartMath
         }
         return groups.OrderBy(b=>b.At).ToArray();
     }
+    internal static readonly int[] Timeframes=[1,5,15,30,60,240,1440];
+    internal static string FrameName(int tf)=>tf switch{60=>"1H",240=>"4H",1440=>"1D",_=>tf+"m"};
     internal sealed record ChartDay(DateTime Day,V2.Candle[] Bars,Level[] Levels,(DateTimeOffset At,double Price)[] Vwap,double Start,double End)
     {
         public double Position(DateTimeOffset at)=>Start+(at-Bars[0].At).TotalMinutes;
@@ -50,6 +56,19 @@ internal static class CachedChartMath
     public static ChartDay[] Timeline(CachedChartSnapshot snapshot,bool rthOnly,int tf,int openingMinutes,bool observedOnly=false)
     {
         var days=new List<ChartDay>();double start=0;
+        if(tf==1440){
+            var cutoffDay=MarketMath.ET(snapshot.Cutoff).Date;
+            var dates=snapshot.Minute.Where(b=>V2History.Valid(b)&&MarketMath.Completed(b.At,1,snapshot.Cutoff)).Select(b=>MarketMath.ET(b.At).Date).Distinct().ToHashSet();
+            var daily=snapshot.Daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<cutoffDay).GroupBy(b=>b.At.UtcDateTime.Date).ToDictionary(g=>g.Key,g=>g.Last());
+            // The daily cache is RTH only; never use it as extended-hours OHLCV.
+            if(rthOnly)dates.UnionWith(daily.Keys);
+            foreach(var day in dates.OrderBy(d=>d)){
+                var bars=rthOnly&&daily.TryGetValue(day,out var cached)?new[]{cached with{At=At(day,0)}}:Aggregate(Session(snapshot,day,rthOnly),day,tf,true);
+                if(bars.Length==0)continue;
+                days.Add(new(day,bars,Levels(snapshot,day,openingMinutes),Vwap(snapshot,day),start,start+tf));start+=tf;
+            }
+            return days.ToArray();
+        }
         foreach(var group in snapshot.Minute.Where(b=>V2History.Valid(b)&&MarketMath.Completed(b.At,1,snapshot.Cutoff))
             .GroupBy(b=>MarketMath.ET(b.At).Date).OrderBy(g=>g.Key)){
             var local=snapshot with {Minute=group.ToArray()};
@@ -129,7 +148,7 @@ internal sealed class CachedCandleChartForm : Form
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=compact?28:75,Padding=compact?new Padding(3,1,3,1):new Padding(8,4,8,4),WrapContents=!compact,AutoScroll=!compact};
         if(compact){
             var frames=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=55,Margin=new Padding(1,1,2,1),IntegralHeight=true};
-            int[] available=[1,5,15,30,60];string[] frameNames=["1m","5m","15m","30m","1H"];
+            int[] available=CachedChartMath.Timeframes;string[] frameNames=available.Select(CachedChartMath.FrameName).ToArray();
             frames.Items.AddRange(frameNames);frames.SelectedIndex=Array.IndexOf(available,tf);
             frames.SelectedIndexChanged+=(_,_)=>{if(frames.SelectedIndex>=0){tf=available[frames.SelectedIndex];ShowHistory();}};
             // Context charts prioritise the candles; all reference overlays are
@@ -153,8 +172,8 @@ internal sealed class CachedCandleChartForm : Form
             status.Height=17;status.AutoEllipsis=true;info.AutoEllipsis=true;
         }else{
             toolbar.Controls.Add(new Label{Text=symbol+"  |  "+strategy,AutoSize=true,Padding=new Padding(0,8,8,0),Font=new Font(Font,FontStyle.Bold)});
-            foreach(int n in new[]{1,5,15,30,60}){
-                int frame=n;var button=Button(n==60?"1H":n+"m",()=>{tf=frame;ShowHistory();});
+            foreach(int n in CachedChartMath.Timeframes){
+                int frame=n;var button=Button(CachedChartMath.FrameName(n),()=>{tf=frame;ShowHistory();});
                 button.MinimumSize=new Size(42,28);buttons[n]=button;toolbar.Controls.Add(button);
             }
             toolbar.Controls.AddRange([rth,levels,labels,vwap,profiles,Button("Fit all",()=>plot.Fit()),Button("Latest",()=>plot.SelectLatest()),Button("‹",()=>plot.Step(-1)),Button("›",()=>plot.Step(1)),Button("Reload cache",Reload)]);

@@ -12,7 +12,7 @@ const ASJRLiveChart=(()=>{
    const t=row.buckets?.[tf];if(!Number.isFinite(t))continue;
    bucketTimes.add(t);
    const d=delta.get(t)||{buy:0,sell:0,unknown:0};d.buy+=row.buy;d.sell+=row.sell;d.unknown+=row.unknown;delta.set(t,d);
-   if(covered.has(row.time))continue;
+   if(covered.has(row.time)||byTime.get(t)?.source==="daily-cache")continue;
    if(!uncovered.has(t))uncovered.set(t,new Map());
    uncovered.get(t).set(row.time,row);
   }
@@ -26,7 +26,7 @@ const ASJRLiveChart=(()=>{
    for(const row of live.values())if(row.time>=t&&row.time<end)parts.push(row);
    parts.sort((a,b)=>a.time-b.time);
    if(!parts.length)continue;
-   byTime.set(t,{time:t,open:parts[0].open,high:Math.max(...parts.map(x=>x.high)),low:Math.min(...parts.map(x=>x.low)),close:parts.at(-1).close,volume:parts.reduce((v,x)=>v+x.volume,0),period_day:parts[0].period_day,source:historicalCount?"mixed":"live",partial:true});
+   byTime.set(t,{time:t,open:parts[0].open,high:Math.max(...parts.map(x=>x.high)),low:Math.min(...parts.map(x=>x.low)),close:parts.at(-1).close,volume:parts.reduce((v,x)=>v+x.volume,0),period_day:parts[0].period_day,period_key:tf==="1440"?parts[0].period_day:undefined,source:historicalCount?"mixed":"live",partial:true});
   }
   const output=[...byTime.values()];
   for(const b of output){const d=delta.get(b.time);b.delta=d&&d.buy+d.sell>0?d.buy-d.sell:null;b.classified=d?d.buy+d.sell:0;b.unknown=d?.unknown??0;}

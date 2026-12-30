@@ -3,7 +3,7 @@
 const bridge=window.chrome?.webview;
 const send=m=>bridge?.postMessage(m);
 let snapshot=null,quote=null,draft=[],rendered=-1,liveRows=[],tradeStatus="Trade ticks not subscribed",tradePrints=[],tradeGeneration=null;
-const timeframes=[1,5,15,30,60];
+const timeframes=[1,5,15,30,60,240,1440];
 let prefs={timeframes:{},bigTrades:{},mode:"normal",brick:.5,reversal:2,vol:true,delta:true,volHeight:100,deltaHeight:90};
 try{prefs={...prefs,...JSON.parse(localStorage.getItem("asjr-mainchart-panels")||"{}")};}catch{}
 function savePrefs(){try{localStorage.setItem("asjr-mainchart-panels",JSON.stringify(prefs));}catch{}}
@@ -87,7 +87,7 @@ function openChartSettings(p,x,y){
 }
 function make(id,tf,main){
  const root=document.getElementById(id),bar=control("div","","bar"),name=control("strong",main?"Main":"Context");
- const frame=control("select");for(const n of timeframes){const o=control("option",n===60?"1H":n+"m");o.value=n;frame.append(o);}const savedFrame=prefs.timeframes?.[id];frame.value=timeframes.includes(savedFrame)?savedFrame:tf;
+ const frame=control("select");for(const n of timeframes){const o=control("option",n===1440?"1D":n===240?"4H":n===60?"1H":n+"m");o.value=n;frame.append(o);}const savedFrame=prefs.timeframes?.[id];frame.value=timeframes.includes(savedFrame)?savedFrame:tf;
  const flags={};const flag=(key,label,on)=>{const l=control("label"),i=document.createElement("input");i.type="checkbox";i.checked=on;i.addEventListener("change",()=>paint(p));l.append(i,label);flags[key]=i;return l;};
  const levels=flag("levels","Levels",main),labels=flag("labels","Labels",main),vwap=flag("vwap","VWAP",main),profiles=flag("profiles","VP",main),rth=flag("rth","RTH",false);
  const fit=control("button","Latest");

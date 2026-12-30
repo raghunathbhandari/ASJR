@@ -37,14 +37,15 @@ internal sealed partial class ScannerManager
             return paperMessage;
         }
     }
-    public string? PaperStartBlock(int conId,bool buy,string account){
+    public string? PaperStartBlock(int conId,bool buy,string account,bool hasExits=false){
         if(IndependentChanging)return "A broker order change is being reconciled; wait for its result.";
         if(PaperCloseBusy)return "A confirmed market close is being reconciled; wait for its result.";
         if(ActivePapers(conId,account).Any(p=>p.Failed||!p.Confirmed||p.EditLeg>=0||p.CancelPending))return "An order for this ticker is unresolved; inspect broker before adding another.";
-        if(ActivePapers(conId,account).Any(p=>p.Draft.Buy!=buy))return "Opposite bracket on same ticker would net against another trade; close it first.";
         if(chartPositionsAt==default||chartOrdersAt==default||DateTimeOffset.UtcNow-chartPositionsAt>TimeSpan.FromSeconds(45)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(45))return "Wait for a fresh IBKR position and working-order snapshot.";
-        if(WorkingFor(conId,account).Any(o=>!IsNamedExit(o)&&o.Action!=(buy?"BUY":"SELL")))return "An opposite or unresolved working entry exists for this ticker.";
-        if(chartBrokerPositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy)return "Reported position is opposite to proposed entry; refresh Reports and reconcile first.";
+        var working=WorkingFor(conId,account);
+        bool opposite=ActivePapers(conId,account).Any(p=>p.Draft.Buy!=buy)||working.Any(o=>!IsNamedExit(o)&&o.Action!=(buy?"BUY":"SELL"))||
+            chartBrokerPositions.TryGetValue((account,conId),out var position)&&position.Quantity!=0&&(position.Quantity>0)!=buy;
+        if(opposite&&(hasExits||working.Length>0||ActivePapers(conId,account).Any()))return "Opposite order would change the net position while other orders or TP/SL exist. Cancel conflicting working exits/orders before submitting a standalone opposite order.";
         return null;
     }
     static bool IsTerminal(string s)=>s is "Filled" or "Cancelled" or "ApiCancelled";
@@ -243,23 +244,28 @@ internal sealed partial class ScannerManager
         return null;
     }
     internal static string? EntrySubmissionKind(bool market,DateTimeOffset now)=>market?(IsRegularOrderSession(now)?"MKT":null):"LMT";
-    internal static bool RequiresFreshEntryQuote(bool market,DateTimeOffset now)=>market||IsRegularOrderSession(now);
+    internal static bool RequiresFreshEntryQuote(bool market,DateTimeOffset now)=>market;
     internal static ChartOrderDraft EffectiveEntryDraft(ChartOrderDraft draft,string session)=>draft;
     internal static bool OptionalDraftValid(ChartOrderDraft d,bool sl,bool tp)=>d.Quantity>0&&double.IsFinite(d.Entry)&&d.Entry>0&&
         (!sl||double.IsFinite(d.Stop)&&d.Stop>0&&(d.Buy?d.Stop<d.Entry:d.Stop>d.Entry))&&
         (!tp||double.IsFinite(d.Target)&&d.Target>0&&(d.Buy?d.Target>d.Entry:d.Target<d.Entry));
+    public string LogEntryBlocked(WorkspaceContract c,ChartOrderDraft draft,string account,string reason){
+        AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,"Entry","ENTRY NOT SENT",draft.Entry,draft.Market?"MKT ref":"LMT",Quantity:draft.Quantity,Detail:(draft.Buy?"BUY":"SELL")+" | "+reason));
+        return paperMessage=reason;
+    }
     public string SubmitPaper(WorkspaceContract c,ChartOrderDraft draft,string account,string session,bool sl=true,bool tp=true)
     {
-        if(EntrySubmissionKind(draft.Market,DateTimeOffset.UtcNow)!=session)return "Session or order type changed; market orders require RTH. Use LIMIT outside RTH.";
-        if(PaperStartBlock(c.ConId,draft.Buy,account) is { } block)return block;
-        if(ValidatePaper(c,draft,account,sl,tp) is { } error)return error;
+        if(EntrySubmissionKind(draft.Market,DateTimeOffset.UtcNow)!=session)return LogEntryBlocked(c,draft,account,"Session or order type changed; market orders require RTH. Use LIMIT outside RTH.");
+        if(PaperStartBlock(c.ConId,draft.Buy,account,sl||tp) is { } block)return LogEntryBlocked(c,draft,account,block);
+        if(ValidatePaper(c,draft,account,sl,tp) is { } error)return LogEntryBlocked(c,draft,account,error);
+        if(!draft.Market&&!ChartQuoteFor(c.ConId).Fresh(DateTimeOffset.UtcNow))AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,"Entry","LIMIT PRICE NOTICE",draft.Entry,"LMT",Quantity:draft.Quantity,Detail:"Explicit reviewed limit price; live bid/ask not fresh."));
         draft=EffectiveEntryDraft(draft,session);
-        if(requestId>int.MaxValue-8||nextBrokerOrderId>int.MaxValue-8)return "Order ID limit reached.";
+        if(requestId>int.MaxValue-8||nextBrokerOrderId>int.MaxValue-8)return LogEntryBlocked(c,draft,account,"Order ID limit reached.");
         int first=Math.Max(nextBrokerOrderId,requestId+1);
         requestId=first+2;nextBrokerOrderId=first+3;
         object[] orders;
         try{orders=ib.BuildPaperBracket(first,account,draft,sl,tp);}
-        catch(Exception ex){return "SDK order construction failed: "+ex.GetBaseException().Message;}
+        catch(Exception ex){return LogEntryBlocked(c,draft,account,"SDK order construction failed: "+ex.GetBaseException().Message);}
         LoadWorkspaceJournal();
         BeginGrossBasis(c,account);
         // New submissions are displayed/recovered by broker identity, never by a locally assumed three-ID bracket.

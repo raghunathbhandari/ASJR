@@ -60,3 +60,16 @@ assert.equal(core.modes.renko(renkoSource,60,.5,.01,240,2).length,2);
 assert.equal(core.modes.reversalBoxes(0),2);
 assert.equal(core.modes.reversalBoxes(6),2);
 console.log("PASS: configurable Renko reversal, unchanged default and completed source closes");
+
+// Additional frames share the same exact-minute merge, with RTH daily cache authoritative.
+{
+ const row={time:120,open:99,high:105,low:98,close:104,volume:20,buy:10,sell:5,unknown:5,rth:true,period_day:"2026-12-30",buckets:{"240":0,"1440":0}};
+ const four=live.merge({timeframe:240,bars:[]},[],[row],true);
+ assert.equal(four[0].close,104);assert.equal(four[0].volume,20);
+ const day=live.merge({timeframe:1440,bars:[]},[],[row],true);
+ assert.equal(day[0].period_key,"2026-12-30");assert.equal(day[0].volume,20);
+ const prior={time:0,open:90,high:110,low:80,close:100,volume:1000,source:"daily-cache"};
+ const kept=live.merge({timeframe:1440,bars:[prior]},[],[row],true);
+ assert.equal(kept[0].volume,1000);assert.equal(kept[0].close,100);
+}
+console.log("PASS: 4H and 1D live merge and authoritative daily cache");

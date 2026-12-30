@@ -92,7 +92,7 @@ internal sealed class WebChartWorkspace : UserControl
             var close=CachedChartMath.At(day,MarketMath.RegularCloseHour(day));
             var starts=new[]{CachedChartMath.At(day,0),CachedChartMath.At(day,4),CachedChartMath.At(day,9,30),close,CachedChartMath.At(day,20)};
             var start=starts.Where(x=>x<=at).Max();
-            var buckets=new[]{1,5,15,30,60}.ToDictionary(tf=>tf.ToString(),tf=>start.AddMinutes(Math.Floor((at-start).TotalMinutes/tf)*tf).ToUnixTimeSeconds());
+            var buckets=CachedChartMath.Timeframes.ToDictionary(tf=>tf.ToString(),tf=>(tf==1440?CachedChartMath.At(day,0):start.AddMinutes(Math.Floor((at-start).TotalMinutes/tf)*tf)).ToUnixTimeSeconds());
             return new{time=m.Time,open=m.Open,high=m.High,low=m.Low,close=m.Close,volume=m.Volume,buy=m.Buy,sell=m.Sell,unknown=m.Unknown,last=m.LastTime,period_day=day.ToString("yyyy-MM-dd"),rth=MarketMath.IsRth(at),buckets};
         });
         if(tradeGeneration!=generation){tradeGeneration=generation;tradeSequence=0;}
@@ -107,9 +107,9 @@ internal sealed class WebChartWorkspace : UserControl
     internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
     {
         var frames=new Dictionary<string,object>();
-        foreach(int tf in new[]{1,5,15,30,60})foreach(bool rth in new[]{false,true}){
+        foreach(int tf in CachedChartMath.Timeframes)foreach(bool rth in new[]{false,true}){
             var days=CachedChartMath.Timeline(data,rth,tf,openingMinutes,true);
-            var bars=days.SelectMany(d=>d.Bars.Select(b=>new{time=b.At.ToUnixTimeSeconds(),open=b.Open,high=b.High,low=b.Low,close=b.Close,volume=b.Volume,period_day=d.Day.ToString("yyyy-MM-dd"),source="historical"})).ToArray();
+            var bars=days.SelectMany(d=>d.Bars.Select(b=>new{time=b.At.ToUnixTimeSeconds(),open=b.Open,high=b.High,low=b.Low,close=b.Close,volume=b.Volume,period_day=d.Day.ToString("yyyy-MM-dd"),source=tf==1440&&rth&&data.Daily.Any(x=>x.At.UtcDateTime.Date==d.Day&&V2History.Valid(x)&&d.Day<MarketMath.ET(data.Cutoff).Date)?"daily-cache":"historical",period_key=tf==1440?d.Day.ToString("yyyy-MM-dd"):null})).ToArray();
             // Align the VWAP point with the displayed aggregated candle time,
             // using only observed completed minutes in that bucket.
             var points=days.SelectMany(d=>{

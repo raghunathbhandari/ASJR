@@ -149,7 +149,7 @@ internal static class SelfTest
         var regularTime=new DateTimeOffset(2026,12,29,15,0,0,TimeSpan.Zero);
         var weekendTime=new DateTimeOffset(2026,12,27,15,0,0,TimeSpan.Zero);
         Check(ScannerManager.EntrySubmissionKind(false,overnightTime)=="LMT"&&ScannerManager.EntrySubmissionKind(false,regularTime)=="LMT"&&ScannerManager.EntrySubmissionKind(false,weekendTime)=="LMT"&&ScannerManager.EntrySubmissionKind(true,overnightTime)==null&&ScannerManager.EntrySubmissionKind(true,weekendTime)==null&&ScannerManager.EntrySubmissionKind(true,regularTime)=="MKT","limit submission anytime; market entry RTH only");
-        Check(!ScannerManager.RequiresFreshEntryQuote(false,overnightTime)&&ScannerManager.RequiresFreshEntryQuote(false,regularTime)&&ScannerManager.RequiresFreshEntryQuote(true,overnightTime),"only explicit off-session limit draft can use cached price");
+        Check(!ScannerManager.RequiresFreshEntryQuote(false,overnightTime)&&!ScannerManager.RequiresFreshEntryQuote(false,regularTime)&&ScannerManager.RequiresFreshEntryQuote(true,overnightTime)&&ScannerManager.RequiresFreshEntryQuote(true,regularTime),"explicit limit draft may use reviewed price, market requires fresh quote");
         Check(ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,true,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,false,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,false,true,overnightTime)&&!ScannerManager.StopSubmissionAllowed(true,30,WorkspaceQuote.Empty,true,true,regularTime),"explicit off-session stop allowed without live quote, no stale automatic or mismatched-ticker stop");
         var earlyFlags=new EarlyOrderFlags();IBConnection.ConfigureOrderSession(earlyFlags,true);
         Check(earlyFlags.OutsideRth&&earlyFlags.IncludeEarly&&!earlyFlags.IncludeOvernight,"LMT requests outside RTH and preferred early flag");
@@ -384,6 +384,7 @@ internal static class SelfTest
         using(var packet=System.Text.Json.JsonDocument.Parse(WebChartWorkspace.BuildSnapshot("TEST",wholeSnapshot,5,7))){
             var webRoot=packet.RootElement;var frames=webRoot.GetProperty("frames");
             Check(webRoot.GetProperty("token").GetInt32()==7&&frames.GetProperty("1a").GetProperty("bars").GetArrayLength()==12&&frames.GetProperty("1r").GetProperty("bars").GetArrayLength()==6,"Web chart common full-session cache and RTH toggle");
+            Check(frames.GetProperty("240a").GetProperty("bars").GetArrayLength()>0&&frames.GetProperty("1440a").GetProperty("bars").GetArrayLength()==1&&frames.GetProperty("1440r").GetProperty("bars").GetArrayLength()==2,"4H and 1D snapshots, prior RTH daily cache included only in RTH");
             Check(!webRoot.TryGetProperty("scanner_mark",out _),"Web chart snapshot does not fabricate tick prices");
             Check(File.Exists(Path.Combine(AppContext.BaseDirectory,"MainChartWeb","lightweight-charts.standalone.production.js")),"Bundled exact chart engine asset");
         }

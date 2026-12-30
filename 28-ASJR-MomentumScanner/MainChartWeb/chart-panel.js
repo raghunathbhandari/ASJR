@@ -182,7 +182,7 @@ function create(host,overlay,options={}){
   const ctx=overlay.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);if(!latest)return;
   const a=latest.timeframe>=1440||latest.data_mode==="candles"?{}:lastSettings.analysis||{},cvdVisible=options.cvdPanel&&a.cvd===true&&chartMode!=="renko";
   const right=w-chart.priceScale("right").width(),bottom=h-chart.timeScale().height(),floor=bottom-(cvdVisible?Math.min(64,Math.max(34,Math.floor(bottom*.25))):chartMode!=="renko"&&showDeltaStrip&&latest.timeframe<1440&&latest.data_mode!=="candles"?28:0);if(right<60||floor<40)return;
-  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+(latest.timeframe===1440?"1D":latest.timeframe===10080?"1W":latest.timeframe+"m"),right/2,floor/2,right*.78);ctx.restore();
+  ctx.save();ctx.globalAlpha=.09;ctx.fillStyle=palette.text;ctx.textAlign="center";ctx.font="600 28px system-ui";ctx.fillText((latest.contract||latest.symbol)+" · "+(latest.timeframe===1440?"1D":latest.timeframe===10080?"1W":latest.timeframe===240?"4H":latest.timeframe+"m"),right/2,floor/2,right*.78);ctx.restore();
   legend.row=legend.mode=legend.delta=legend.bubbles="";
   const range=chart.timeScale().getVisibleLogicalRange();
   const ix=range?Math.max(0,Math.min(displayBars.length-1,Math.floor(range.to))):displayBars.length-1;
@@ -207,7 +207,7 @@ function create(host,overlay,options={}){
   if(rk!==refKey){for(const l of priceLines)series.removePriceLine(l);priceLines=axisOptions.map(r=>series.createPriceLine(r));refKey=rk;}
   if(latest.session_levels)legend.mode="Levels "+scope.reference_target_day+(historical?" · historical session summary (not replay)":" · live session")+(scope.session_summary?"":" · unavailable")+(scope.reference_provisional?.length?" · * provisional":"");
   if(lastSettings.showWeeklyLines)legend.mode+=" · Weekly "+(core.weeklyLabels(scope,palette).length?"OHLCV ~ / * provisional":"unavailable")+" · historical week summary, not replay";
-  if(latest.timeframe>=1440)legend.mode+=" · available minute OHLCV; partial coverage; no period footprint";
+  if(latest.timeframe>=1440)legend.mode+=" · cached OHLCV; current/extended coverage may be partial; no period footprint";
   if(latest.data_mode==="candles")legend.mode+=" · Candle only · estimated VP/VWAP · no tick tools";
  const bars=visibleBars(displayBars,chart.timeScale().getVisibleLogicalRange()),mark=displayBars.at(-1)?.close,base=Number(latest.bin_cents)||Math.round((latest.volume_unit==='contracts'?25:1));
  if(!Number.isFinite(mark)||base<=0){if(chartMode==="renko"){legend.row="Renko · "+money(renkoBrick)+" points · no completed bricks";legend.mode=[legend.mode,"Completed source closes only"].filter(Boolean).join(" · ");legend.delta=showDeltaStrip?"No per-brick delta":"";}return;}

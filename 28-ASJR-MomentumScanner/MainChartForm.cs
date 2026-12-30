@@ -283,8 +283,8 @@ internal sealed class MainChartForm : Form
         if(!ReadDraftInputs()||selected==null||!contextCurrent()||historical)return;
         var d=draft!;var contract=selected;bool modifying=editBroker;int first=editFirst;
         if(manager.TradingAccount is not { } account){notice.Text="One verified IBKR account and ready connection required.";return;}
-        if(!modifying&&manager.ValidatePaper(contract,d,account,includeSL,includeTP) is { } reason){notice.Text=reason;return;}
-        if(!modifying&&manager.PaperStartBlock(contract.ConId,d.Buy,account) is { } block){notice.Text=block;return;}
+        if(!modifying&&manager.ValidatePaper(contract,d,account,includeSL,includeTP) is { } reason){notice.Text=manager.LogEntryBlocked(contract,d,account,reason);RefreshActivity();return;}
+        if(!modifying&&manager.PaperStartBlock(contract.ConId,d.Buy,account,includeSL||includeTP) is { } block){notice.Text=manager.LogEntryBlocked(contract,d,account,block);RefreshActivity();return;}
         string? session=ScannerManager.EntrySubmissionKind(d.Market,DateTimeOffset.UtcNow);
         if(!modifying&&session==null){notice.Text="Market orders require RTH. Use LIMIT outside RTH.";return;}
         if(!contextCurrent()||selected?.ConId!=contract.ConId||manager.TradingAccount!=account||draft!=d||editBroker!=modifying||editFirst!=first){notice.Text="Order context or price changed — review and submit again.";return;}
