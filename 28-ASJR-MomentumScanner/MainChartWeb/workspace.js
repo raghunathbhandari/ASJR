@@ -137,6 +137,12 @@ function make(id,tf,main){
  plot.addEventListener("contextmenu",e=>{e.preventDefault();if(!p.dragging&&!e.target.closest(".order-head,.order-price"))openChartSettings(p,e.clientX,e.clientY);});
  frame.onchange=()=>{const value=Number(frame.value);if(timeframes.includes(value)){prefs.timeframes={...prefs.timeframes,[id]:value};savePrefs();}paint(p);};panels.push(p);return p;
 }
+function setSubchartsVisible(visible){
+ const workspace=document.getElementById("workspace");
+ workspace.classList.toggle("main-only",!visible);
+ for(const p of panels){if(!p.main)p.root.hidden=!visible;p.chart.schedule();}
+ if(visible)for(const p of panels)if(!p.main)paint(p);
+}
 function paint(p){
  if(!snapshot)return;
  const key=String(p.frame.value)+(p.flags.rth.checked?"r":"a"),data=snapshot.frames[key];
@@ -302,7 +308,8 @@ function drawOrders(p){
 try{
  make("context1",60,false);make("context2",15,false);make("main",1,true);
  bridge?.addEventListener("message",({data:m})=>{try{
-  if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradePrints=[];tradeGeneration=null;tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
+  if(m.type==="subcharts"&&typeof m.visible==="boolean"){setSubchartsVisible(m.visible);}
+   else if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradePrints=[];tradeGeneration=null;tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
   else if(m.type==="quote"&&snapshot?.token===m.token){if(quote?.price===m.price&&quote?.pnlPrice===m.pnlPrice&&quote?.pnlSource===m.pnlSource&&quote?.pnlAt===m.pnlAt)return;quote=m;for(const p of panels){p.chart.setScannerMark(m.price);p.chart.schedule();}}
   else if(m.type==="liveMinutes"&&snapshot?.token===m.token){liveRows=m.rows||[];tradeStatus=m.status||"";if(tradeGeneration!==m.generation){tradeGeneration=m.generation;tradePrints=[];}if(Array.isArray(m.prints)&&m.prints.length)tradePrints=tradePrints.concat(m.prints).slice(-20000);for(const p of panels)paint(p);}
   else if(m.type==="draft"&&snapshot?.token===m.token){draft=m.lines;for(const p of panels){p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();}}

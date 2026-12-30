@@ -14,7 +14,7 @@ internal sealed class WebChartWorkspace : UserControl
     readonly string profilePath;
     readonly System.Windows.Forms.Timer startup=new(){Interval=15000};
     string? pending,pendingDraft;
-    bool ready,failed;
+    bool ready,failed,subchartsVisible=true;
     int token;
     double? lastQuote;
     ChartPnlMark? lastPnlMark;
@@ -60,7 +60,7 @@ internal sealed class WebChartWorkspace : UserControl
         try{
             using var doc=JsonDocument.Parse(e.WebMessageAsJson);var m=doc.RootElement;
             string? type=m.GetProperty("type").GetString();
-            if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;if(pending!=null)Post(pending);if(pendingDraft!=null)Post(pendingDraft);return;}
+            if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;SetSubchartsVisible(subchartsVisible);if(pending!=null)Post(pending);if(pendingDraft!=null)Post(pendingDraft);return;}
             if(type=="error"){Fail(m.GetProperty("message").GetString()??"Web chart error");return;}
             if(!m.TryGetProperty("token",out var t)||!t.TryGetInt32(out int value)||value!=token)return;
             if(type=="rendered"){Rendered=true;return;}
@@ -72,6 +72,7 @@ internal sealed class WebChartWorkspace : UserControl
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }
     void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
+    public void SetSubchartsVisible(bool visible){subchartsVisible=visible;Post(JsonSerializer.Serialize(new{type="subcharts",visible}));}
     public void NewTicker(){token++;Rendered=false;lastQuote=null;lastPnlMark=null;liveRevision=-1;tradeGeneration=-1;tradeSequence=0;pending=pendingDraft=null;}
     public void SetSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes)
     {

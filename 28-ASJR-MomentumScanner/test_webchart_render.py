@@ -218,6 +218,18 @@ def main():
                 assert settings.locator('[name="chartType"]').count()==0
                 page.keyboard.press("Escape")
                 assert not settings.count()
+                # Top-level hide/show keeps the same chart objects and expands the main chart.
+                width = page.locator("#workspace").bounding_box()["width"]
+                page.evaluate("window.originalMain=panels[2].chart; window.sendFixture({type:'subcharts',visible:false})")
+                page.wait_for_function("document.querySelector('#context1').hidden && document.querySelector('#context2').hidden")
+                assert not page.locator("#context1").is_visible() and not page.locator("#context2").is_visible()
+                assert abs(page.locator("#main").bounding_box()["width"]-width)<2
+                assert page.evaluate("panels[2].chart===window.originalMain")
+                page.evaluate("window.sendFixture({type:'subcharts',visible:true})")
+                page.wait_for_function("!document.querySelector('#context1').hidden && !document.querySelector('#context2').hidden")
+                assert page.locator("#context1").is_visible() and page.locator("#context2").is_visible()
+                assert page.locator("#main").bounding_box()["width"]<width
+                assert page.evaluate("panels[2].chart===window.originalMain")
                 # Each panel persists its own timeframe in this WebView profile.
                 selectors = {"context1":"30", "context2":"5", "main":"15"}
                 for panel_id,value in selectors.items():

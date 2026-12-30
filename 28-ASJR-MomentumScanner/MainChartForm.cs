@@ -48,6 +48,8 @@ internal sealed class MainChartForm : Form
     readonly ThemeButton buyLimit=new(){Text="LIMIT",Width=109},sellLimit=new(){Text="LIMIT",Width=109};
     readonly ThemeButton okButton=new(){Text="OK",Width=109},cancelButton=new(){Text="Cancel",Width=109};
     readonly Panel chartArea=new(){Dock=DockStyle.Fill};
+    readonly ThemeButton subchartsButton=new(){Text="Hide Subcharts",AutoSize=true,Height=25,Margin=new Padding(2,0,2,0)};
+    bool subchartsVisible=true;
     readonly Panel trading=new(){Dock=DockStyle.Right,Width=260,Visible=false};
     readonly Panel ladder=new(){Dock=DockStyle.Right,Width=182,Visible=false};
     readonly DataGridView dom=Grid("Bid","Price","Ask");
@@ -80,9 +82,10 @@ internal sealed class MainChartForm : Form
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=33,WrapContents=false,Padding=new Padding(3,2,3,2)};
         var reportsMenu=new MenuStrip{Dock=DockStyle.None,AutoSize=true,Margin=new Padding(1),Padding=Padding.Empty};reportsMenu.Items.Add(new ToolStripMenuItem("Scanner",null,(_,_)=>openScanner()));reportsMenu.Items.Add(new ToolStripMenuItem("Portfolio",null,(_,_)=>openPortfolio()));reportsMenu.Items.Add(new ToolStripMenuItem("Reports",null,(_,_)=>openReports()));
         toolbar.Controls.AddRange([new Label{Text=$"ASJR MainChart {ChartSlot}",AutoSize=true,Padding=new Padding(0,7,4,0)},tickers,favouriteStar,favouriteList,favouriteAdd,
-            Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),Button("Candles",()=>{RefreshCharts(true);manager.RefreshWorkspaceHistory(ChartSlot);}),
+            Button("Load",LoadTypedTicker),Button("Tickers",()=>ReloadSymbols(tickers.Text)),subchartsButton,
             Button("Trade",()=>trading.Visible=!trading.Visible),
             Button("DOM",()=>ladder.Visible=!ladder.Visible),Button("+ Chart",openNewChart),reportsMenu,connection]);
+        subchartsButton.Click+=(_,_)=>SetSubchartsVisible(!subchartsVisible);
         Controls.Add(chartArea);Controls.Add(ladder);Controls.Add(trading);Controls.Add(summaryStrip);Controls.Add(toolbar);
         BuildSummaryStrip();
         BuildTrading();BuildLadder();
@@ -479,7 +482,7 @@ internal sealed class MainChartForm : Form
                     // Defer disposal until the WebView event has returned.
                     BeginInvoke(new Action(()=>{old?.Dispose();if(!closed&&selected!=null){BuildNativeCharts(selected,manager.ReadWorkspaceChart(selected,historical?cutoff:DateTimeOffset.UtcNow));notice.Text="Web renderer unavailable; native fallback: "+reason;DisplayDraft();}}));
                 };
-                chartArea.Controls.Add(webChart);webChart.Start();
+                chartArea.Controls.Add(webChart);webChart.SetSubchartsVisible(subchartsVisible);webChart.Start();
             }
             webChart?.NewTicker();webChart?.SetSnapshot(next.Symbol,data,openingMinutes);
         }else BuildNativeCharts(next,data);
@@ -498,9 +501,24 @@ internal sealed class MainChartForm : Form
         charts=new[]{60,15,1}.Select(n=>new CachedCandleChartForm(next.Symbol,n==1?"Main (native fallback)":"Context (native fallback)",data,Reload,openingMinutes,null,n,true){TopLevel=false,FormBorderStyle=FormBorderStyle.None,Dock=DockStyle.Fill}).ToArray();
         small.Controls.Add(charts[0],0,0);small.Controls.Add(charts[1],0,1);layout.Controls.Add(small,0,0);layout.Controls.Add(charts[2],1,0);chartArea.Controls.Add(layout);
         foreach(var chart in charts)chart.Show();
+        ApplyNativeSubchartVisibility();
         charts[2].TradeCancelRequested+=CancelChartOrder;
         charts[2].TradeDragged+=MoveChartOrder;
         charts[2].ExitHandleDragged+=DragExitHandle;
+    }
+    void SetSubchartsVisible(bool visible){
+        subchartsVisible=visible;subchartsButton.Text=visible?"Hide Subcharts":"Show Subcharts";
+        webChart?.SetSubchartsVisible(visible);ApplyNativeSubchartVisibility();
+    }
+    void ApplyNativeSubchartVisibility(){
+        if(charts.Length!=3||chartArea.Controls.OfType<TableLayoutPanel>().FirstOrDefault() is not {} layout||layout.GetControlFromPosition(0,0) is not {} small)return;
+        layout.SuspendLayout();
+        try{
+            small.Visible=subchartsVisible;
+            layout.ColumnStyles[0].SizeType=subchartsVisible?SizeType.Percent:SizeType.Absolute;
+            layout.ColumnStyles[0].Width=subchartsVisible?27:0;
+            layout.ColumnStyles[1].Width=subchartsVisible?73:100;
+        }finally{layout.ResumeLayout(true);}
     }
     void RefreshCharts(bool force){
         if(selected==null||!contextCurrent())return;
