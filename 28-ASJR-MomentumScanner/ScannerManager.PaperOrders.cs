@@ -175,15 +175,16 @@ internal sealed partial class ScannerManager
     internal static bool ConfirmedEditPrice(string status,double? actual,double expected)=>CanModifyBrokerState(status)&&actual.HasValue&&Math.Abs(actual.Value-expected)<.000001;
     void ConfirmRecoveredEdit(WorkspaceOrder observed){
         if(observed.ClientId!=config.Int("Connection","ClientId")||observed.Account!=PaperAccount||!recoveredEditPrice.TryGetValue(observed.Id,out var expected))return;
+        if(IsTerminal(observed.Status)){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);return;}
         double? actual=observed.Type=="STP"?observed.Stop:observed.Limit;
         if(actual is double confirmed&&ConfirmedEditPrice(observed.Status,confirmed,expected)){recoveredEditRequested.Remove(observed.Id);recoveredEditPrice.Remove(observed.Id);UpdateIndependentRequestPrice(observed.Id,confirmed);AuditBrokerOrder(observed,"MODIFY CONFIRMED",requested:actual);OrderTing.Play();}
     }
     public bool PaperCanMoveRecovered(int conId,int id)
     {
         if(PaperAccount is not {} account||PositionChangeBlocked(account,conId)||!PaperCanCancelRecovered(conId,id)||closeOrders.TryGetValue(id,out var close)&&!close.WorkingLimit)return false;
-        if(recoveredEditRequested.ContainsKey(id))return false;
+        // A pending audit is not a permission lock for same-ID limit price changes.
         int client=config.Int("Connection","ClientId");
-        return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&CanModifyBrokerState(k.Value.Status)&&brokerFilled.GetValueOrDefault(k.Key)<k.Value.Quantity&&(k.Value.Type!="STP"||brokerFilled.GetValueOrDefault(k.Key)==0)&&chartRecoveredOrderObjects.ContainsKey(k.Key));
+        return chartBrokerOrders.Any(k=>k.Value.Id==id&&k.Value.ClientId==client&&k.Value.Account==PaperAccount&&k.Value.ConId==conId&&k.Value.Type is ("LMT" or "STP")&&(!recoveredEditRequested.ContainsKey(id)||k.Value.Type=="LMT")&&CanModifyBrokerState(k.Value.Status)&&brokerFilled.GetValueOrDefault(k.Key)<k.Value.Quantity&&(k.Value.Type!="STP"||brokerFilled.GetValueOrDefault(k.Key)==0)&&chartRecoveredOrderObjects.ContainsKey(k.Key));
     }
     public string MoveRecoveredPaperOrder(WorkspaceContract c,string account,int id,double price)
     {
@@ -294,6 +295,12 @@ internal sealed partial class ScannerManager
     void PaperError(int id,int code,string message)
     {
         if(CloseError(id,code,message))return;
+        if(recoveredEditRequested.ContainsKey(id)&&DefinitiveSubmissionReject(code,message)&&chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==id&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==PaperAccount) is {} rejectedEdit){
+            // Rejection of an edit is not rejection of the existing working order.
+            recoveredEditRequested.Remove(id);recoveredEditPrice.Remove(id);brokerSnapshotDirty=true;
+            paperMessage=$"IBKR modification rejected #{id}: {message}";
+            AuditBrokerOrder(rejectedEdit,"IBKR RESPONSE "+code,message);return;
+        }
         if(independentPending.TryGetValue(id,out var pending)){AddPaperActivity(new(DateTimeOffset.UtcNow,pending.Account,pending.Symbol,id,"Broker","IBKR RESPONSE "+code,Detail:message));if(!IsScheduledOrderWarning(code,message)&&code!=202)paperMessage="IBKR order response — "+message;ObserveIndependentRejection(id,code,message);}
         if(FindPaper(id) is not { } p||id<p.First||id>p.First+2){var o=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==id&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==PaperAccount);if(o!=null)AuditBrokerOrder(o,"IBKR RESPONSE "+code,message);return;}
         Audit(p,id-p.First,"IBKR RESPONSE "+code,message);

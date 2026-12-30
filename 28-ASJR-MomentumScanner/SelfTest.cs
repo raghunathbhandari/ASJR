@@ -5,8 +5,14 @@ internal static class SelfTest
     sealed class EarlyOrderFlags {public bool OutsideRth{get;set;} public bool IncludeEarly{get;set;} public bool IncludeOvernight{get;set;}}
     sealed class LegacyOrderFlags {public bool OutsideRth{get;set;} public bool IncludeOvernight{get;set;}}
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
+    sealed class ModificationFlags {public string Tif{get;set;}="OVERNIGHT + DAY";public bool OutsideRth{get;set;}=true;public bool IncludeOvernight{get;set;}=true;public string OcaGroup{get;set;}="pair";public int TotalQuantity{get;set;}=1;public string Action{get;set;}="BUY";}
     public static void Run()
     {
+        Check(ScannerManager.CloseProcessingNotice(2109,"Attribute 'Outside Regular Trading Hours' is ignored based on the order type and destination. PlaceOrder is now being processed.")&&!ScannerManager.CloseProcessingNotice(10052,"Invalid time in force:OVERNIGHT + DAY"),"2109 processing notice must not falsely fail a market close");
+        var overnightEdit=new ModificationFlags();IBConnection.NormalizeModificationTif(overnightEdit);
+        Check(overnightEdit.Tif=="DAY"&&overnightEdit.IncludeOvernight&&overnightEdit.OutsideRth&&overnightEdit.OcaGroup=="pair"&&overnightEdit.TotalQuantity==1&&overnightEdit.Action=="BUY","overnight TP modification uses outbound DAY and retains broker order attributes");
+        overnightEdit.Tif="GTC";IBConnection.NormalizeModificationTif(overnightEdit);Check(overnightEdit.Tif=="GTC","regular GTC stop/limit modification retains TIF");
+
         // Market View's sector/industry table uses one numeric percentage ranking, not group order or formatted text.
         var sectorQuotes=new MarketQuote[]{new("XLK","Technology","Sector",100,0.1),new("SMH","Semiconductors","Industry",99,10.2),new("XLF","Financials","Sector",90,-0.2),new("XLI","Industrials","Sector",90,-2.0),new("XLV","Health","Sector",null,null),new("SPY","S&P","Index ETF",100,20)};
         var sectorOrder=new[]{"SMH","XLK","XLF","XLI","XLV"};

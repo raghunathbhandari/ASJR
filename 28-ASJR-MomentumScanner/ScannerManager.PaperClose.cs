@@ -121,13 +121,14 @@ internal sealed partial class ScannerManager
             }
         }catch(Exception ex){CloseFail(c,ex.GetBaseException().Message);}
     }
+    internal static bool CloseProcessingNotice(int code,string message)=>code==2109&&message.Contains("Outside Regular Trading Hours",StringComparison.OrdinalIgnoreCase)&&message.Contains("ignored",StringComparison.OrdinalIgnoreCase)&&message.Contains("being processed",StringComparison.OrdinalIgnoreCase);
     bool CloseError(int id,int code,string message){
         if(recoveredClose is { } recovered&&recovered.ExitId>0&&recovered.ExitId==id){
-            AuditRecoveredClose(recovered,"IBKR RESPONSE "+code,message);if(code!=202&&!IsScheduledOrderWarning(code,message))FailRecoveredClose(recovered,$"IBKR {code}: {message}");
+            AuditRecoveredClose(recovered,"IBKR RESPONSE "+code,message);if(code!=202&&!IsScheduledOrderWarning(code,message)&&!CloseProcessingNotice(code,message))FailRecoveredClose(recovered,$"IBKR {code}: {message}");
             return true;
         }
         if(!closeOrders.TryGetValue(id,out var c))return false;
-        if(code==202||IsScheduledOrderWarning(code,message)){AuditClose(c,"IBKR RESPONSE "+code,message);return true;} // Wait for the terminal status and actual filled quantity.
+        if(code==202||IsScheduledOrderWarning(code,message)||CloseProcessingNotice(code,message)){AuditClose(c,"IBKR RESPONSE "+code,message);return true;} // Wait for the terminal status and actual filled quantity.
         if(!c.Done&&!c.Failed)CloseFail(c,$"IBKR {code}: {message}");return true;
     }
     bool CloseEvent(string name,object?[] a,int id){

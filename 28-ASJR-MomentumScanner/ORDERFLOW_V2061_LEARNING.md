@@ -1,5 +1,11 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Release 2.0.58 — overnight limit edit and close warning classification (30 Dec 2026)
+
+- IONQ short test: entry #4398 SELL 1 filled 33.195. TP #4408, #4438 and #4459 first price modification rejected with 10052 Invalid time in force:OVERNIGHT + DAY; SL #4412 repeat edits accepted. IBKR openOrder returns the display TIF OVERNIGHT + DAY, whereas new limit orders successfully send DAY with IncludeOvernight=True. Outbound price edits normalize that specific echo on the cloned order to DAY, preserving all order identifiers, quantity, side, OCA and session flags. Same-ID recovered LMT price edits stay movable while awaiting audit acknowledgement; definite rejected edit clears its pending tracking instead of locking the existing working order. No change to SL, TP creation, cancellation or OCA logic. Live repeat drag verification pending.
+- IONQ X close #4462 BUY 1 filled 33.078 at 15:58:49 UK; user confirmed X working in 2.0.57. Earlier S close #3867 also filled despite warning 2109. Treat the exact outside-RTH ignored / order being processed notice as non-fatal instead of CLOSE UNCERTAIN. Await normal broker status/fill, retaining all actual close reconciliation and quantity rules.
+- Added deterministic tests for TIF normalization and unchanged attributes, and 2109 close notice classification.
+
 ## Release 2.0.57 — close recovery and ticker dropdown (30 Dec 2026)
 
 - User reported S Close NOT SENT at 15:00:29 UK; TP #4175 filled 20 at 39.62, SL #4174 cancelled by OCA at 15:01:04. Root defect: recovered close failures permanently blocked the account/contract even before an exit order was sent. A pre-submit failure now logs CLOSE NOT SENT and allows an explicit X to reverify the full broker snapshot; no automatic resend. A sent but uncertain exit remains locked until exact terminal acknowledgement with fresh later broker snapshot, or exact verified working limit exit. Late callbacks retained for reconciliation. Existing close quantity, price/session, cancellation and OCA rules unchanged. Earlier failed-close log was not supplied, so live reproduction of the original failure remains pending.

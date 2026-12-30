@@ -150,8 +150,16 @@ internal sealed class IBConnection : IDisposable
         if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
         client.placeOrder(id,(dynamic)contract,(dynamic)order);
     }
+    // IBKR returns a display TIF "OVERNIGHT + DAY" in openOrder. It accepts DAY
+    // plus the existing overnight/early routing flag on outbound placeOrder, not that label.
+    internal static void NormalizeModificationTif(object order){
+        var tif=order.GetType().GetProperty("Tif");
+        if(tif is {CanWrite:true}&&string.Equals(tif.GetValue(order) as string,"OVERNIGHT + DAY",StringComparison.OrdinalIgnoreCase))
+            tif.SetValue(order,"DAY");
+    }
     public void ModifyPaperPrice(int id,object contract,object source,int leg,double price){
         var clone=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(source,null)!;
+        NormalizeModificationTif(clone);
         dynamic o=clone;if(leg==2)o.AuxPrice=price;else o.LmtPrice=price;o.Transmit=true;
         PlacePaperOrder(id,contract,clone);
     }
