@@ -7,6 +7,12 @@ internal static class SelfTest
     sealed class BasicOrderFlags {public bool OutsideRth{get;set;}}
     public static void Run()
     {
+        // Market View's sector/industry table uses one numeric percentage ranking, not group order or formatted text.
+        var sectorQuotes=new MarketQuote[]{new("XLK","Technology","Sector",100,0.1),new("SMH","Semiconductors","Industry",99,10.2),new("XLF","Financials","Sector",90,-0.2),new("XLI","Industrials","Sector",90,-2.0),new("XLV","Health","Sector",null,null),new("SPY","S&P","Index ETF",100,20)};
+        var sectorOrder=new[]{"SMH","XLK","XLF","XLI","XLV"};
+        Check(MainForm.RankSectorEtfs(sectorQuotes,q=>q.Group,q=>q.ChangePct).Select(q=>q.Symbol).SequenceEqual(sectorOrder),"previous session sector ETF percentage gain order");
+        Check(MainForm.RankSectorEtfs(sectorQuotes.Select(q=>new MarketTodayQuote(q.Symbol,q.Name,q.Group,q.Close,q.ChangePct,null,"Test")),q=>q.Group,q=>q.ChangePct).Select(q=>q.Symbol).SequenceEqual(sectorOrder),"today sector ETF percentage gain order");
+
         Check(!ScannerManager.ConfirmedEditPrice("PendingSubmit",141.17,141.17)&&!ScannerManager.ConfirmedEditPrice("Submitted",null,141.17)&&!ScannerManager.ConfirmedEditPrice("Submitted",141.18,141.17)&&!ScannerManager.ConfirmedEditPrice("Filled",141.17,141.17),"edit remains pending until exact broker price and working status agree");
         Check(ScannerManager.ConfirmedEditPrice("Submitted",141.17,141.17)&&ScannerManager.ConfirmedEditPrice("PreSubmitted",141.17,141.17)&&ScannerManager.ConfirmedEditPrice("Submitted",141.19,141.19),"working acknowledgement releases repeated limit drags");
         // Two MainChart windows: contract and request routing never use the last active window.

@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — development branch
 
+## Release 2.0.56 — sector ETF percentage ranking (30 Dec 2026)
+
+- Market View Today and Yesterday sector/industry ETF tables now rank together by descending numeric Change %, with unavailable values last; index ETFs remain separate. Percent signs are explicit in ETF quotes. Ordering is reapplied on each refresh. Added deterministic coverage for mixed sector/industry groups, negative values, unavailable data and index exclusion. No market-data, scanner, or trading logic changes.
+
 ## Release 2.0.55 — two independent MainChart instances (30 Dec 2026)
 
 - User approved exactly two full MainChart windows, explicitly no trading logic changes. + Chart / + MainChart opens a second window or activates the other if both exist. The existing scanner Eye action targets the last active chart. Initial startup remains one chart, second opens side by side in the chart area (half of full work area if scanner is minimized at opening). Separate ticker, window state, previews, preferences, last-ticker file and WebView profile; daily favourites are shared immediately, account activity remains shared and ticker-labelled.

@@ -108,6 +108,8 @@ internal sealed partial class MainForm
         marketDate.ForeColor=theme.Accent;marketStreakSummary.ForeColor=theme.Accent;
         PaintMarketView();
     }
+    internal static IEnumerable<T> RankSectorEtfs<T>(IEnumerable<T> rows,Func<T,string> group,Func<T,double?> change)=>
+        rows.Where(r=>group(r)!="Index ETF").OrderByDescending(r=>change(r).HasValue).ThenByDescending(change);
     void PaintMarketView()
     {
         if(marketView==null)return;
@@ -134,7 +136,7 @@ internal sealed partial class MainForm
             try{
                 grid.Rows.Clear();
                 foreach(var q in values){
-                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Close,"0.00"),Number(q.ChangePct,Signed));
+                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Close,"0.00"),q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A");
                     var row=grid.Rows[i];row.Height=grid.RowTemplate.Height;
                     row.Cells["Change %"].Style.ForeColor=q.ChangePct>0?theme.Positive:q.ChangePct<0?theme.Negative:theme.Text;
                     if(q.Symbol==selected)grid.CurrentCell=row.Cells[0];
@@ -143,7 +145,7 @@ internal sealed partial class MainForm
             }finally{grid.ResumeLayout();}
         }
         PaintQuotes(marketIndices,prior?.Rows.Where(r=>r.Group=="Index ETF")??[]);
-        PaintQuotes(marketSectors,prior==null?Enumerable.Empty<MarketQuote>():prior.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
+        PaintQuotes(marketSectors,prior==null?Enumerable.Empty<MarketQuote>():RankSectorEtfs(prior.Rows,r=>r.Group,r=>r.ChangePct));
         if(prior!=null)yesterdayTiming.Text+=$" | US session: {prior.Session??"N/A"}";
         if(intraday!=null)todayTiming.Text+=$" | US date: {intraday.AsOf} | Prior close: {intraday.Session??"N/A"}";
         void PaintToday(DataGridView grid,IEnumerable<MarketTodayQuote> values)
@@ -154,7 +156,7 @@ internal sealed partial class MainForm
             try{
                 grid.Rows.Clear();
                 foreach(var q in values){
-                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Price,"0.00"),Number(q.ChangePct,Signed),UK(q.At,"HH:mm"),q.State);
+                    int i=grid.Rows.Add(q.Symbol,q.Name,Number(q.Price,"0.00"),q.ChangePct.HasValue?Number(q.ChangePct,Signed)+"%":"N/A",UK(q.At,"HH:mm"),q.State);
                     var row=grid.Rows[i];row.Height=grid.RowTemplate.Height;
                     row.Cells["Change %"].Style.ForeColor=q.ChangePct>0?theme.Positive:q.ChangePct<0?theme.Negative:theme.Text;
                     if(q.Symbol==selected)grid.CurrentCell=row.Cells[0];
@@ -163,7 +165,7 @@ internal sealed partial class MainForm
             }finally{grid.ResumeLayout();}
         }
         PaintToday(marketTodayIndices,intraday?.Rows.Where(r=>r.Group=="Index ETF")??[]);
-        PaintToday(marketTodaySectors,intraday==null?Enumerable.Empty<MarketTodayQuote>():intraday.Rows.Where(r=>r.Group!="Index ETF").OrderBy(r=>r.Group=="Sector"?0:1).ThenByDescending(r=>r.ChangePct.HasValue).ThenByDescending(r=>r.ChangePct));
+        PaintToday(marketTodaySectors,intraday==null?Enumerable.Empty<MarketTodayQuote>():RankSectorEtfs(intraday.Rows,r=>r.Group,r=>r.ChangePct));
         string Summary(MarketCurrentStreak s)
         {
             if(s.Side==null)return s.Symbol+": no valid current completed-session streak";
