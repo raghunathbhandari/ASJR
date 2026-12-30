@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — Learning and research notes
 
+## Release 2.0.63 — candle readout label format (30 Dec 2026)
+
+- All MainChart and context-chart candle readout labels now use a hyphen between label and value, e.g. O - 244.67, H - 244.67, L - 243.86, C - 243.97, Vol - 19,038 and Δ - 1,250 (delta on main chart). Existing spacing, hover, and execution behavior unchanged. JavaScript syntax and deterministic tests passed; optional interactive browser assertion added, desktop verification pending.
+
 ## Release 2.0.62 — candle hover and readable chart values (30 Dec 2026)
 
 - MainChart with broker order overlays previously suppressed candle selection because the renderer treated the overlay as a draft. Read-only candle hover now updates even with orders visible; existing order interaction and crosshair callbacks are unchanged. Both independent MainChart windows use the same behavior. The main readout uses two compact, spaced rows (UK time and OHLC; volume and delta), with responsive wrapping, and stable value fields. Context charts retain their own data and use the same readable grouping. No order, scanner, market-data or trading logic changes. JavaScript regression checks passed; interactive browser regression added (local Chromium unavailable), Windows desktop hover and layout verification pending.

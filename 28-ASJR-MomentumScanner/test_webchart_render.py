@@ -99,6 +99,8 @@ def main():
                 page.mouse.move(plot_box["x"]+last_x-120,plot_box["y"]+20)
                 page.wait_for_function("(prior)=>document.querySelector('#main .readout-time').textContent!==prior",arg=first_hover)
                 assert page.locator("#main .readout-field").count()==6
+                assert page.locator("#main .readout-label").all_text_contents()==["O -","H -","L -","C -","Vol -","Δ -"]
+                assert page.locator(".panel:not(#main) .readout-label").all_text_contents()==["O -","H -","L -","C -","Vol -"]*2
                 assert page.locator("#main .readout-flow").evaluate("e=>e.getBoundingClientRect().top>e.previousElementSibling.getBoundingClientRect().top")
                 assert page.evaluate("document.body.dataset.draftMove===undefined"),"Readout hover sent an order request"
 

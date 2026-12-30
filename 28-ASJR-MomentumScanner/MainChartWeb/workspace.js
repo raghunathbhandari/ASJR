@@ -64,7 +64,7 @@ function make(id,tf,main){
  // Stable labelled groups keep the readout legible without rewriting its layout on every tick.
  const readTime=control("span","—","readout-time"),readOhlc=control("div","","readout-group"),readFlow=control("div","","readout-group readout-flow");
  const readFields={};
- function readField(parent,key,label){const item=control("span","","readout-field"),value=control("b","—","readout-value");item.append(control("span",label,"readout-label"),value);parent.append(item);readFields[key]=value;}
+ function readField(parent,key,label){const item=control("span","","readout-field"),value=control("b","—","readout-value");item.append(control("span",label+" -","readout-label"),value);parent.append(item);readFields[key]=value;}
  for(const [key,label] of [["open","O"],["high","H"],["low","L"],["close","C"]])readField(readOhlc,key,label);
  readField(readFlow,"volume","Vol");if(main)readField(readFlow,"delta","Δ");
  const readPriceRow=control("div","","readout-row");readPriceRow.append(readTime,readOhlc);
