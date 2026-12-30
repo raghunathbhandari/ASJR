@@ -33,3 +33,12 @@ assert.equal(live.tradeMarkers(prints,trades,1,false,3000).length,0);
 assert.equal(live.tradeRadius(1000,1000,12),5.4);
 assert.equal(live.tradeRadius(100000,1000,12),12);
 console.log("PASS: actual trade print filter, session-aligned bucket, RTH and marker size");
+
+const cohr={side:1,quantity:30,price:253.26,closePosition:true};
+assert.equal(live.orderPnlText(cohr,253.26,251.29,"LIVE"),"−$59.10 | −0.78%");
+assert.equal(live.orderPnlText(cohr,253.26,251.29,"LAST"),"−$59.10 | −0.78% | LAST");
+assert.equal(live.orderPnlText(cohr,253.26,251.29,"CLOSE"),"−$59.10 | −0.78% | CLOSE");
+assert.equal(live.orderPnlText({side:1,quantity:30,entryReference:253.26},255.35,null,null),"+$62.70 | +0.83%");
+assert.equal(live.orderPnlText({side:-1,quantity:30,entryReference:253.26},251.29,null,null),"+$59.10 | +0.78%");
+assert.equal(live.orderPnlText(cohr,253.26,null,null),null);
+console.log("PASS: COHR position and exit P&L, stale price labels and short direction");

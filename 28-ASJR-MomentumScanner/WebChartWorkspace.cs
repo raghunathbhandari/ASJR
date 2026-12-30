@@ -17,6 +17,7 @@ internal sealed class WebChartWorkspace : UserControl
     bool ready,failed;
     int token;
     double? lastQuote;
+    ChartPnlMark? lastPnlMark;
     int liveRevision=-1,tradeGeneration=-1;
     long tradeSequence;
     public bool Rendered {get;private set;}
@@ -71,16 +72,16 @@ internal sealed class WebChartWorkspace : UserControl
         }catch(JsonException){}catch(InvalidOperationException){}catch(KeyNotFoundException){}
     }
     void Post(string json){if(ready&&!failed&&!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(json);}
-    public void NewTicker(){token++;Rendered=false;lastQuote=null;liveRevision=-1;tradeGeneration=-1;tradeSequence=0;pending=pendingDraft=null;}
+    public void NewTicker(){token++;Rendered=false;lastQuote=null;lastPnlMark=null;liveRevision=-1;tradeGeneration=-1;tradeSequence=0;pending=pendingDraft=null;}
     public void SetSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes)
     {
         if(failed||IsDisposed)return;
         pending=BuildSnapshot(symbol,data,openingMinutes,token);Post(pending);
     }
-    public void SetQuote(double? price)
+    public void SetQuote(double? price,ChartPnlMark? pnl)
     {
-        if(!ready||price==lastQuote)return;lastQuote=price;
-        Post(JsonSerializer.Serialize(new{type="quote",token,price}));
+        if(!ready||price==lastQuote&&pnl==lastPnlMark)return;lastQuote=price;lastPnlMark=pnl;
+        Post(JsonSerializer.Serialize(new{type="quote",token,price,pnlPrice=pnl?.Price,pnlSource=pnl?.Source,pnlAt=pnl?.At.ToUnixTimeSeconds()}));
     }
     public void SetLiveMinutes(int revision,WorkspaceLiveMinute[] minutes,string status,int generation,IEnumerable<WorkspaceTradePrint> prints)
     {
@@ -101,7 +102,7 @@ internal sealed class WebChartWorkspace : UserControl
     }
     public void SetDraft(ChartTradeLine[] lines)
     {
-        pendingDraft=JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,orderType=x.OrderType,canDragTP=x.CanDragTP,canDragSL=x.CanDragSL,exitHandleVersion=x.ExitHandleVersion,ocaLinked=x.OcaLinked})});Post(pendingDraft);
+        pendingDraft=JsonSerializer.Serialize(new{type="draft",token,lines=lines.Select(x=>new{name=x.Name,price=x.Price,color=ColorTranslator.ToHtml(x.Color),movable=x.Movable,canCancel=x.CanCancel,orderId=x.OrderId,confirmed=x.Confirmed,caption=x.Caption,closePosition=x.ClosePosition,side=x.Side,quantity=x.Quantity,entryReference=x.EntryReference,referenceIsCost=x.ReferenceIsCost,orderType=x.OrderType,canDragTP=x.CanDragTP,canDragSL=x.CanDragSL,exitHandleVersion=x.ExitHandleVersion,ocaLinked=x.OcaLinked})});Post(pendingDraft);
     }
     internal static string BuildSnapshot(string symbol,CachedChartSnapshot data,int openingMinutes,int token)
     {

@@ -47,6 +47,15 @@ const ASJRLiveChart=(()=>{
  function tradeRadius(size,min,maxRadius){
   return Math.min(maxRadius,Math.max(3,maxRadius*.45*Math.sqrt(size/Math.max(1,min))));
  }
- return {merge,tradeMarkers,tradeRadius};
+ // Display only; no order command uses this value.
+ function orderPnlText(d,price,mark,source){
+  const basis=d.closePosition?(d.entryReference>0?d.entryReference:d.price):d.entryReference;
+  const value=d.closePosition?mark:price;
+  if(!Number.isFinite(value)||value<=0||!Number.isFinite(basis)||basis<=0||!Number.isFinite(d.quantity)||d.quantity<=0||![-1,1].includes(d.side))return null;
+  const diff=d.side*(value-basis),amount=diff*d.quantity,pct=diff/basis*100;
+  const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
+  return signed(amount,"$","")+" | "+signed(pct,"","%")+(d.closePosition&&["LAST","CLOSE"].includes(source)?" | "+source:"");
+ }
+ return {merge,tradeMarkers,tradeRadius,orderPnlText};
 })();
 if(typeof module!=="undefined")module.exports=ASJRLiveChart;

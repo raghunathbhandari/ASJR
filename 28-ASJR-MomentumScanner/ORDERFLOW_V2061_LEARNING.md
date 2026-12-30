@@ -1,5 +1,12 @@
 # MainChart — V2.0.61 source review and implementation contract
 
+## Release 2.0.53 — persistent position and exit P&L (30 Dec 2026)
+
+- COHR recovered position screenshot showed COST P&L temporarily blank after the existing 15-second L1 expiry; recovered TP stayed blank when the original execution could not be corroborated. The order-label valuation now uses the fresh current L1 last, otherwise the newest known same-ticker last trade / cached minute close, with explicit LAST or CLOSE indicator and price/time in the web tooltip. No unknown price is fabricated; retained marks are keyed by broker contract ID, so switching tickers cannot leak another symbol's price. MainChart, Reports Positions and Portfolio now share the same read-only mark selector; Reports/Portfolio display LAST/CLOSE and the UK source timestamp in the price and P&L tooltips. The existing trading-quote freshness gate is independent. Cache lookup is throttled to five seconds per contract and no new subscriptions are added. Live quote expiry for chart/DOM and all order validation is unchanged.
+- Recovered named TP/SL with a matched opposite-side broker position on the same account/contract uses the verified execution basis when available, otherwise the actual broker position average (labelled COST). A working LMT parent continues to use the parent limit; a missing/flat/unrelated position cannot supply a basis. Both native and web labels share these rules. Projected exit P&L uses remaining exit quantity and order price, not the moving market price.
+- COHR fixture: 30 shares at cost 253.26; TP 255.35 gives +$62.70 / +0.83%; last 251.29 gives −$59.10 / −0.78%. Test stale/fallback/unknown price, long/short and recovered cost reference. No order execution, close/cancel, OCA, trigger, quote freshness gating or IBKR session flag changes. Live visual validation remains pending.
+
+
 ## Release 2.0.52 — live trade diamond overlay (29 Dec 2026)
 
 - MainChart candle mode shows read-only diamonds at the actual observed IBKR Last trade price and the corresponding session-aligned candle bucket. Green = estimated buy-side, purple = estimated sell-side, grey = unclassified. These are trade prints, not true submitted order sizes, and not historical candle volume. No backfill or invented ticks. Hover a marker for size, price, estimated side and UK time.

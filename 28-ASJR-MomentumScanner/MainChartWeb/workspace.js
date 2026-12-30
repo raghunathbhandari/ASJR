@@ -131,22 +131,15 @@ function orderText(d,price){
  if(d.name==="Entry"&&d.side&&d.quantity>0){
   const prefix=side+" | "+Number(d.quantity.toFixed(4))+" | ";
   if(d.closePosition){
-   const cost=!(d.entryReference>0),basis=cost?d.price:d.entryReference;
-   const mark=quote?.price;
-   if(!Number.isFinite(mark)||mark<=0||!Number.isFinite(basis)||basis<=0)return prefix+(cost?"COST":"POS")+" | P&L —";
-   const diff=d.side*(mark-basis),amount=diff*d.quantity,pct=diff/basis*100;
-   const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
-   return prefix+(cost?"COST | ":"")+signed(amount,"$","")+" | "+signed(pct,"","%");
+   const cost=!(d.entryReference>0),profit=ASJRLiveChart.orderPnlText(d,price,quote?.pnlPrice??quote?.price,quote?.pnlSource);
+   return prefix+(profit?(cost?"COST | ":"")+profit:(cost?"COST":"POS")+" | P&L —");
   }
   return prefix+(d.orderType||"LMT");
  }
- if((d.name==="TP"||d.name==="SL")&&d.side&&d.quantity>0&&d.entryReference>0){
-  const delta=d.side*(price-d.entryReference),amount=delta*d.quantity,pct=delta/d.entryReference*100;
-  const signed=(v,prefix,suffix)=>(v<0?"−":"+")+prefix+Math.abs(v).toFixed(2)+suffix;
-  return d.name+(d.ocaLinked?" ⛓︎":"")+" | "+signed(amount,"$","")+" | "+signed(pct,"","%");
+ if(d.name==="TP"||d.name==="SL"){
+  const profit=ASJRLiveChart.orderPnlText(d,price,null,null);
+  return d.name+(d.ocaLinked?" ⛓︎":"")+" | "+(profit?(d.referenceIsCost?"COST | ":"")+profit:"—");
  }
- // The complete broker identity remains in the tooltip; keep the chart tag compact.
- if(d.name==="TP"||d.name==="SL")return d.name+(d.ocaLinked?" ⛓︎":"")+" | —";
  if(d.name==="Entry"&&d.side)return side+" | "+(d.closePosition?"POS":d.orderType||"ORDER");
  return d.name;
 }
@@ -230,7 +223,7 @@ function drawOrders(p){
   const color=d.name==="TP"?"#28754e":d.name==="SL"?"#9a3b48":d.side===-1?"#9a3b48":d.side===1?"#28754e":d.color;
   row.line.style.setProperty("--order-color",color);
   row.line.style.width=Math.max(0,p.scale.axis-8)+"px";row.line.style.top=y+"px";
-  row.label.textContent=orderText(d,d.price);row.price.textContent=d.price.toFixed(2);row.label.title=d.caption||d.name;row.price.title=d.movable?"Drag to change order price":String(d.price);
+  row.label.textContent=orderText(d,d.price);row.price.textContent=d.price.toFixed(2);row.label.title=(d.caption||d.name)+(d.referenceIsCost?" | IBKR reported cost basis":"")+(d.closePosition&&quote?.pnlAt?" | P&L mark "+Number(quote.pnlPrice).toFixed(2)+" ("+quote.pnlSource+") · "+new Date(quote.pnlAt*1000).toLocaleString("en-GB",{timeZone:"Europe/London"})+" UK":"");row.price.title=d.movable?"Drag to change order price":String(d.price);
   const allowed=d.canCancel&&Number.isInteger(d.orderId)&&d.orderId>=0;
   for(const b of row.buttons){b.setAttribute("aria-disabled",String(!allowed));b.title=allowed?(d.closePosition?"Close filled position at market":"Cancel working order")+(d.orderId===0?" (discard local preview)":" #"+d.orderId):"Not currently actionable — check order/connection in IBKR";b.setAttribute("aria-label",b.title);}
   for(const b of row.exitButtons){const name=b.textContent,enabled=!!d["canDrag"+name];b.setAttribute("aria-disabled",String(!enabled));b.title=enabled?"Drag "+name+" to desired price"+(d.orderId===0?" (preview, then OK)":" (submit on drop)"):"Exit already exists or entry is not uniquely actionable";b.setAttribute("aria-label",b.title);}
@@ -258,7 +251,7 @@ try{
  make("context1",60,false);make("context2",15,false);make("main",1,true);
  bridge?.addEventListener("message",({data:m})=>{try{
   if(m.type==="snapshot"){if(snapshot?.token!==m.token){quote=null;draft=[];liveRows=[];tradePrints=[];tradeGeneration=null;tradeStatus="Trade ticks not subscribed";rendered=-1;for(const p of panels)p.chart.clear();}snapshot=m;for(const p of panels)paint(p);status.textContent=m.summary;}
-  else if(m.type==="quote"&&snapshot?.token===m.token){if(quote?.price===m.price)return;quote=m;for(const p of panels)p.chart.setScannerMark(m.price);}
+  else if(m.type==="quote"&&snapshot?.token===m.token){if(quote?.price===m.price&&quote?.pnlPrice===m.pnlPrice&&quote?.pnlSource===m.pnlSource&&quote?.pnlAt===m.pnlAt)return;quote=m;for(const p of panels){p.chart.setScannerMark(m.price);p.chart.schedule();}}
   else if(m.type==="liveMinutes"&&snapshot?.token===m.token){liveRows=m.rows||[];tradeStatus=m.status||"";if(tradeGeneration!==m.generation){tradeGeneration=m.generation;tradePrints=[];}if(Array.isArray(m.prints)&&m.prints.length)tradePrints=tradePrints.concat(m.prints).slice(-20000);for(const p of panels)paint(p);}
   else if(m.type==="draft"&&snapshot?.token===m.token){draft=m.lines;for(const p of panels){p.chart.setDraft(p.main&&draft.length?{}:null,p.main?draft.map(x=>x.price):[]);p.chart.schedule();}}
  }catch(e){send({type:"error",message:String(e.message)});}});

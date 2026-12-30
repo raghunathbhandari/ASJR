@@ -177,6 +177,7 @@ internal sealed class CachedCandleChartForm : Form
     internal void RefreshSnapshot(CachedChartSnapshot next){snapshot=next;ShowHistory();}
     internal void SetTradeLines(ChartTradeLine[] lines)=>plot.SetTradeLines(lines);
     internal void SetLivePrice(double? price)=>plot.SetLivePrice(price);
+    internal void SetPnlMark(ChartPnlMark? mark)=>plot.SetPnlMark(mark);
     internal event Action<string,double,int>? TradeDragged {add=>plot.TradeDragged+=value;remove=>plot.TradeDragged-=value;}
     internal event Action<string,int>? TradeCancelRequested {add=>plot.TradeCancelRequested+=value;remove=>plot.TradeCancelRequested-=value;}
     internal event Action<string,double,int,int>? ExitHandleDragged {add=>plot.ExitHandleDragged+=value;remove=>plot.ExitHandleDragged-=value;}
@@ -218,9 +219,9 @@ internal sealed class CachedCandleChartForm : Form
     }
 }
 
-internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null,bool CanDragTP=false,bool CanDragSL=false,int ExitHandleVersion=0,bool OcaLinked=false)
+internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool Movable,bool Confirmed=false,bool CanCancel=false,int OrderId=0,string? Caption=null,bool ClosePosition=false,int Side=0,double Quantity=0,double? EntryReference=null,string? OrderType=null,bool CanDragTP=false,bool CanDragSL=false,int ExitHandleVersion=0,bool OcaLinked=false,bool ReferenceIsCost=false)
 {
-    internal string DisplayText(double price,double? mark=null)
+    internal string DisplayText(double price,double? mark=null,string? markSource=null)
     {
         if(Name=="Entry"&&Side!=0&&Quantity>0){
             string label=$"{(Side>0?"BUY":"SELL")} | {Quantity:0.####} | ";
@@ -228,11 +229,11 @@ internal sealed record ChartTradeLine(string Name,double Price,Color Color,bool 
             bool cost=EntryReference is not >0;double basis=EntryReference is >0?EntryReference.Value:Price;
             if(mark is not >0||!double.IsFinite(mark.Value)||basis<=0||!double.IsFinite(basis))return label+(cost?"COST":"POS")+" | P&L —";
             double delta=Side*(mark.Value-basis),amount=delta*Quantity,pct=delta/basis*100;
-            return label+(cost?"COST | ":"")+$"{(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
+            return label+(cost?"COST | ":"")+$"{(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%"+(markSource is "LAST" or "CLOSE"?" | "+markSource:"");
         }
         if(Name is ("TP" or "SL")&&Side!=0&&Quantity>0&&EntryReference is >0){
             double delta=Side*(price-EntryReference.Value),amount=delta*Quantity,pct=delta/EntryReference.Value*100;
-            return $"{Name}{(OcaLinked?" ⛓︎":"")} | {(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
+            return $"{Name}{(OcaLinked?" ⛓︎":"")} | {(ReferenceIsCost?"COST | ":"")}{(amount<0?"−":"+")}${Math.Abs(amount):0.00} | {(pct<0?"−":"+")}{Math.Abs(pct):0.00}%";
         }
         if(Name is ("TP" or "SL"))return Name+(OcaLinked?" ⛓︎":"")+" | —";
         if(Name=="Entry"&&Side!=0)return $"{(Side>0?"BUY":"SELL")} | {(ClosePosition?"POS":OrderType??"ORDER")}";
@@ -252,7 +253,9 @@ internal sealed class CandlePlot : Control
     bool showLabels=true,showLevels=true,showVwap=true,showProfiles=true,dragging;float dragX;double dragStart,left,right=1;
     Point? cursor;
     double? livePrice;
+    ChartPnlMark? pnlMark;
     internal void SetLivePrice(double? value){if(livePrice!=value){livePrice=value;Invalidate();}}
+    internal void SetPnlMark(ChartPnlMark? value){if(pnlMark!=value){pnlMark=value;Invalidate();}}
     ChartTradeLine[] tradeLines=[];string? draggedTrade;int draggedOrderId;float draggedStartY;double draggedStartPrice,draggedPrice;double axisLow,axisHigh,dragLow,dragHigh;
     internal event Action<string,double,int>? TradeDragged;
     internal event Action<string,int>? TradeCancelRequested;
@@ -501,7 +504,7 @@ internal sealed class CandlePlot : Control
         var visibleOrders=tradeLines.Select(o=>(Order:o,Price:draggedTrade==o.Name&&draggedOrderId==o.OrderId?draggedPrice:o.Price))
             .Where(x=>double.IsFinite(x.Price)&&x.Price>=lo&&x.Price<=hi).OrderByDescending(x=>x.Price).ToArray();
         float priceW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Price.ToString("0.00"),priceFont).Width)+8;
-        float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price,livePrice),orderFont).Width)+10;
+        float desiredLabelW=visibleOrders.Length==0?0:visibleOrders.Max(x=>g.MeasureString(x.Order.DisplayText(x.Price,pnlMark?.Price??livePrice,pnlMark?.Source),orderFont).Width)+10;
         float edge=priceRect.Right-4,priceX=edge-priceW,plotStart=priceRect.Left+4;
         float plotWidth=Math.Max(0,edge-plotStart),controlsW=visibleOrders.Any(x=>x.Order.Name=="Entry")?buttonW+2*exitW+3*gap:buttonW+gap,desiredGroupW=desiredLabelW+controlsW;
         float orderX=plotStart+Math.Max(0,Math.Min(plotWidth*.62f,Math.Min(plotWidth*.80f-desiredGroupW,plotWidth-priceW-desiredGroupW-12)));
@@ -522,7 +525,7 @@ internal sealed class CandlePlot : Control
             var label=new RectangleF(orderX,cy-rowH/2,labelW,rowH);var first=new RectangleF(label.Right+gap,label.Y,buttonW,rowH);
             var priceBox=new RectangleF(priceX,label.Y,priceW,rowH);
             g.FillRectangle(fill,label);
-            g.DrawString(order.DisplayText(price,livePrice),orderFont,Brushes.White,new RectangleF(label.X+6,label.Y,Math.Max(0,label.Width-10),label.Height),labelFormat);
+            g.DrawString(order.DisplayText(price,pnlMark?.Price??livePrice,pnlMark?.Source),orderFont,Brushes.White,new RectangleF(label.X+6,label.Y,Math.Max(0,label.Width-10),label.Height),labelFormat);
             g.DrawString(price.ToString("0.00"),priceFont,Brushes.White,priceBox,centerFormat);
             using(var buttonFill=new SolidBrush(order.CanCancel?color:Color.FromArgb(80,color))){
                 g.FillRectangle(buttonFill,first);g.DrawString("×",orderFont,Brushes.White,first,centerFormat);

@@ -47,6 +47,11 @@ internal sealed partial class ScannerManager
         return null;
     }
     static bool IsTerminal(string s)=>s is "Filled" or "Cancelled" or "ApiCancelled";
+    internal static (double? Price,bool IsCost) RecoveredExitReference(int exitSide,double positionQty,double brokerAverage,double? fillReference){
+        if(exitSide is not (1 or -1)||!double.IsFinite(positionQty)||positionQty*exitSide>=0)return (null,false);
+        if(fillReference is >0&&double.IsFinite(fillReference.Value))return (fillReference,false);
+        return brokerAverage>0&&double.IsFinite(brokerAverage)?(brokerAverage,true):(null,false);
+    }
     public ChartTradeLine[] PaperDisplay(int conId){
         if(HistoricalMode||!ApiConnected)return [];
         var active=ActivePapers(conId,PaperAccount).ToArray();
@@ -90,15 +95,17 @@ internal sealed partial class ScannerManager
             if(chartRecoveredOrderObjects.TryGetValue(pair.Key,out var source)){
                 quantity=Num(source.Order,"TotalQuantity")??order.Quantity;parentId=Int(source.Order,"ParentId");
             }
-            string name="Entry";double? reference=null;int displaySide=side;
+            string name="Entry";double? reference=null;bool referenceIsCost=false;int displaySide=side;
             if((parentId>0||chartRecoveredOrderObjects.TryGetValue(pair.Key,out var exitSource)&&Str(exitSource.Order,"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal))&&side!=0&&order.Type is ("LMT" or "STP")){
                 var parent=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==parentId&&o.ClientId==order.ClientId&&o.Account==order.Account&&o.ConId==conId&&o.Action!=order.Action&&o.Action is ("BUY" or "SELL"));
-                if(parent is {Type:"LMT",Limit:>0})reference=parent.Limit;
-                else if((parentId==0||parent is null)&&!active.Any(p=>p.Account==order.Account)&&chartBrokerPositions.TryGetValue((order.Account,conId),out var position)&&position.Quantity*side<0&&position.Average>0)reference=GrossFillReference(position.Account,conId,position.Quantity);
+                if(parent is {Type:"LMT",Limit:>0}&&!IsTerminal(parent.Status))reference=parent.Limit;
+                else if((parentId==0||parent is null||parent.Status=="Filled")&&chartBrokerPositions.TryGetValue((order.Account,conId),out var position)&&position.Quantity*side<0){
+                    (reference,referenceIsCost)=RecoveredExitReference(side,position.Quantity,position.Average,GrossFillReference(position.Account,conId,position.Quantity));
+                }
                 name=order.Type=="STP"?"SL":"TP";displaySide=-side;
             }
             quantity=Math.Max(0,quantity-brokerFilled.GetValueOrDefault(pair.Key));
-            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{Name=name,OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id),Side=displaySide,Quantity=quantity,EntryReference=reference,OrderType=order.Type}));
+            lines.AddRange(BrokerOrderLines(order).Select(x=>x with{Name=name,OrderId=order.Id,CanCancel=PaperCanCancelRecovered(conId,order.Id),Movable=PaperCanMoveRecovered(conId,order.Id),Side=displaySide,Quantity=quantity,EntryReference=reference,ReferenceIsCost=referenceIsCost,OrderType=order.Type}));
         }
         // Link only broker-confirmed paired working ASJR exits, never coincident prices or draft legs.
         var linked=LinkedExitIds(conId,PaperAccount);

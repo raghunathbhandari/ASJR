@@ -53,3 +53,12 @@ internal static class WorkspaceCsv
     }
     static bool StartsWithAny(this string s,params string[] prefixes)=>prefixes.Any(p=>s.StartsWith(p,StringComparison.Ordinal));
 }
+
+// Read-only valuation reference. Never used to submit or modify broker orders.
+internal sealed record ChartPnlMark(double Price,string Source,DateTimeOffset At)
+{
+    internal static ChartPnlMark? Create(double? price,string source,DateTimeOffset? at)=>
+        price is >0&&double.IsFinite(price.Value)&&at.HasValue?new(price.Value,source,at.Value):null;
+    internal static ChartPnlMark? Select(ChartPnlMark? live,ChartPnlMark? last,ChartPnlMark? tick,ChartPnlMark? close)=>
+        live??new[]{tick,close,last}.Where(x=>x!=null).OrderByDescending(x=>x!.At).FirstOrDefault();
+}

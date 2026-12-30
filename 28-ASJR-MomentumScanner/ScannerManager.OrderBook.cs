@@ -44,6 +44,33 @@ internal sealed partial class ScannerManager
         }
         return true;
     }
+    // Shared display-only marks, isolated by broker contract ID. Never feed TradingQuote or order routing.
+    readonly Dictionary<int,ChartPnlMark> valuationMarks=new();
+    readonly Dictionary<int,DateTimeOffset> valuationCacheAt=new();
+    public ChartPnlMark? BookPositionValuation(int cid){
+        if(!ApiConnected||HistoricalMode||cid<=0)return null;
+        var now=DateTimeOffset.UtcNow;
+        ChartPnlMark? QuoteMark(WorkspaceQuote q)=>q.DataType==1?ChartPnlMark.Create(q.Last,"LAST",q.LastAt):null;
+        var chart=WorkspaceQuoteConId==cid?QuoteMark(ChartQuote):null;
+        var report=reportMarks.TryGetValue(cid,out var r)?QuoteMark(r.Quote):null;
+        var latest=new[]{chart,report}.Where(x=>x!=null).OrderByDescending(x=>x!.At).FirstOrDefault();
+        var live=latest!=null&&now-latest.At<=TimeSpan.FromSeconds(15)?latest with{Source="LIVE"}:null;
+        var previous=valuationMarks.GetValueOrDefault(cid);
+        var last=new[]{latest,previous}.Where(x=>x!=null).OrderByDescending(x=>x!.At).FirstOrDefault();
+        var tick=WorkspaceQuoteConId==cid?workspaceLive.Values.LastOrDefault():null;
+        var tickMark=tick==null?null:ChartPnlMark.Create(tick.Close,"LAST",DateTimeOffset.FromUnixTimeSeconds(tick.LastTime));
+        ChartPnlMark? close=null;
+        if(live==null&&(!valuationCacheAt.TryGetValue(cid,out var checkedAt)||now-checkedAt>=TimeSpan.FromSeconds(5))){
+            valuationCacheAt[cid]=now;
+            try{
+                var bar=candles.Get(cid,false).Values.LastOrDefault(b=>MarketMath.Completed(b.At,1,now));
+                if(bar!=null)close=ChartPnlMark.Create(bar.Close,"CLOSE",bar.At);
+            }catch(Exception ex){log.Write("WARN","P&L cache mark: "+ex.GetBaseException().Message);}
+        }
+        var result=ChartPnlMark.Select(live,last,tickMark,close);
+        if(result!=null)valuationMarks[cid]=result.Source=="LIVE"?result with{Source="LAST"}:result;
+        return result;
+    }
     public double? BookPositionMark(int cid){
         if(!ApiConnected||HistoricalMode)return null;
         var now=DateTimeOffset.UtcNow;

@@ -449,7 +449,7 @@ internal sealed class MainChartForm : Form
         brokerNotice.Text=manager.PaperOrderMessage;RefreshActivity();
         if(selected!=null&&(webChart!=null||charts.Length==3)){
             var lines=manager.PaperDisplay(selected.ConId);
-            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType+":"+x.OcaLinked));
+            string signature=string.Join("|",lines.Select(x=>x.Name+":"+x.Price.ToString(CultureInfo.InvariantCulture)+":"+x.CanCancel+":"+x.OrderId+":"+x.Confirmed+":"+x.Caption+":"+x.Movable+":"+x.ClosePosition+":"+x.Side+":"+x.Quantity+":"+x.EntryReference+":"+x.OrderType+":"+x.OcaLinked+":"+x.ReferenceIsCost));
             if(signature!=paperLineSignature){paperLineSignature=signature;SendTradeLines(lines);}
         }
         if(draft?.Market==true&&!editBroker&&!stop.Focused&&!target.Focused&&q.Fresh(DateTimeOffset.UtcNow)&&!historical){
@@ -457,8 +457,10 @@ internal sealed class MainChartForm : Form
             if(ChartOrderDraft.Round(mark)!=draft.Entry){draft=draft with{Entry=ChartOrderDraft.Round(mark)};DisplayDraft();}
         }
         UpdateDom(q);
-        double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&DateTimeOffset.UtcNow-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
-        foreach(var chart in charts)chart.SetLivePrice(livePrice);webChart?.SetQuote(livePrice);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus,manager.WorkspaceTradeGeneration,manager.WorkspaceTradePrints);
+        var now=DateTimeOffset.UtcNow;
+        double? livePrice=!historical&&q.DataType==1&&q.LastAt.HasValue&&now-q.LastAt.Value<TimeSpan.FromSeconds(15)?q.Last:null;
+        var pnl=!historical&&selected!=null?manager.BookPositionValuation(selected.ConId):null;
+        foreach(var chart in charts){chart.SetLivePrice(livePrice);chart.SetPnlMark(pnl);}webChart?.SetQuote(livePrice,pnl);webChart?.SetLiveMinutes(manager.WorkspaceLiveRevision,manager.WorkspaceLiveMinutes,manager.WorkspaceTradeStatus,manager.WorkspaceTradeGeneration,manager.WorkspaceTradePrints);
     }
     void CompactDom(){
         dom.Font=new Font("Segoe UI",8);dom.RowTemplate.Height=21;dom.ColumnHeadersHeight=25;

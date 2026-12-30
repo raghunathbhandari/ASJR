@@ -63,10 +63,13 @@ internal sealed class AccountReportsForm : Form
     void UpdatePositionMarks(){
         foreach(DataGridViewRow row in positions.Rows){
             if(row.Tag is not WorkspacePosition p)continue;
-            double? mark=manager.BookPositionMark(p.ConId);
+            var valuation=manager.BookPositionValuation(p.ConId);double? mark=valuation?.Price;
             var basis=manager.BookPositionBasis(p);
             var pnl=mark.HasValue?ScannerManager.BookPnl(basis.Price,mark.Value,p.Quantity):null;
-            row.Cells[4].Value=Fmt(basis.Price);row.Cells[5].Value=basis.Source;row.Cells[6].Value=Fmt(mark);
+            row.Cells[4].Value=Fmt(basis.Price);row.Cells[5].Value=basis.Source;
+            row.Cells[6].Value=Fmt(mark)+(valuation?.Source is "LAST" or "CLOSE"?" ("+valuation.Source+")":"");
+            string markTip=valuation==null?"No observed price available":$"{valuation.Source} · {CachedChartMath.UKTime(valuation.At):dd MMM yyyy HH:mm:ss} UK";
+            row.Cells[6].ToolTipText=row.Cells[7].ToolTipText=row.Cells[8].ToolTipText=markTip;
             PnlCell(row.Cells[7],pnl?.Amount);PnlCell(row.Cells[8],pnl?.Percent,"%");
             row.Cells[9].Value="Close";
         }
