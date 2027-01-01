@@ -35,3 +35,31 @@ footer{display:flex;gap:12px}footer span{min-width:0;overflow:hidden;text-overfl
 
 /* The top-level Subcharts switch is layout-only; keep the main chart instance and order overlays. */
 #workspace .panel[hidden]{display:none}#workspace.main-only{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}#workspace.main-only #main{grid-column:1;grid-row:1}
+
+/* MainChart appearance and main-only study surfaces. Order semantics stay unchanged. */
+body,.panel,.plot,.hist-panel,.study-panel{background:var(--chart-bg,#111315);color:var(--chart-text,#c8d0d7)}
+#workspace,.grip{background:var(--chart-border,#343b42)}
+.bar,.readout,footer,.chart-settings,.big-trade-tip{background:var(--chart-surface,#20262a);color:var(--chart-text,#c8d0d7)}
+.bar strong,.readout-time,.readout-label,.readout-value,.hist-title,footer a,.chart-settings small{color:var(--chart-text,#c8d0d7)}
+button,select,.brick,.chart-settings select,.chart-settings input[type=number],.indicator-fields input[type=text]{background:var(--chart-bg,#111315);color:var(--chart-text,#c8d0d7);border-color:var(--chart-border,#343b42)}
+button:hover,button.active{color:var(--chart-accent,#70b69a);border-color:var(--chart-accent,#70b69a)}
+body[data-theme=light] .order-price{color:#263238;text-shadow:none}
+.order-cancel,.order-exit{background:var(--order-color);color:white;border:0}
+.study-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+.study-legend{position:absolute;left:5px;top:3px;right:90px;z-index:4;pointer-events:none;color:var(--chart-text);font:10px "Segoe UI",sans-serif;line-height:15px;max-height:30px;overflow:hidden;text-overflow:ellipsis;text-shadow:0 0 4px var(--chart-bg)}
+.study-pick{position:absolute;z-index:4;top:35px;left:50%;transform:translateX(-50%);padding:5px 10px;border:1px solid var(--chart-border);background:var(--chart-surface);color:var(--chart-text);pointer-events:none}
+.study-panel{flex:none;min-height:35px;border-top:1px solid var(--chart-border);display:flex;flex-direction:column;overflow:hidden}
+.indicator-settings{width:min(370px,calc(100vw - 12px));gap:8px}
+.settings-head,.indicator-add{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.indicator-add select{flex:1;width:auto}
+.indicator-list{display:grid;gap:5px}
+.indicator-item{border:1px solid var(--chart-border);border-radius:3px;padding:5px}
+.indicator-item summary{cursor:pointer;display:flex;align-items:center;gap:5px;min-height:23px}
+.indicator-item summary::before{content:"▸"}.indicator-item[open] summary::before{content:"▾"}
+.indicator-item summary span:nth-of-type(2){flex:1}
+.indicator-swatch{width:10px;height:10px;border-radius:2px;flex:none}
+.indicator-item button.indicator-remove{height:22px;padding:0 6px}
+.indicator-fields{display:grid;gap:6px;padding:7px 0 2px}
+.indicator-fields input[type=text]{width:120px;height:27px;padding:3px 6px}
+.indicator-fields input[type=color]{width:50px;height:24px}
+.study-legend[hidden],.study-pick[hidden]{display:none}

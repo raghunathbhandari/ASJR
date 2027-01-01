@@ -20,6 +20,7 @@ internal sealed class WebChartWorkspace : UserControl
     ChartPnlMark? lastPnlMark;
     int liveRevision=-1,tradeGeneration=-1;
     long tradeSequence;
+    public Func<string,int,bool,object?>? ReadBenchmark {get;set;}
     public bool Rendered {get;private set;}
     public event Action<string>? Failed;
     public event Action<string,double,int>? DraftMoved;
@@ -63,6 +64,11 @@ internal sealed class WebChartWorkspace : UserControl
             if(type=="ready"){ready=true;startup.Stop();loading.Visible=false;SetSubchartsVisible(subchartsVisible);if(pending!=null)Post(pending);if(pendingDraft!=null)Post(pendingDraft);return;}
             if(type=="error"){Fail(m.GetProperty("message").GetString()??"Web chart error");return;}
             if(!m.TryGetProperty("token",out var t)||!t.TryGetInt32(out int value)||value!=token)return;
+            if(type=="benchmarkRequest"&&m.TryGetProperty("symbol",out var bs)&&bs.GetString() is ("SPY" or "QQQ")&&m.TryGetProperty("frame",out var bf)&&bf.TryGetInt32(out int frame)&&CachedChartMath.Timeframes.Contains(frame)&&m.TryGetProperty("rth",out var br)&&br.ValueKind is (JsonValueKind.True or JsonValueKind.False)){
+                string symbol=bs.GetString()!;bool rth=br.GetBoolean();
+                object bars=ReadBenchmark?.Invoke(symbol,frame,rth)??Array.Empty<object>();
+                Post(JsonSerializer.Serialize(new{type="benchmarkData",token,symbol,frame,rth,bars}));return;
+            }
             if(type=="rendered"){Rendered=true;return;}
             if(type=="draftMove"&&m.TryGetProperty("name",out var n)&&m.TryGetProperty("price",out var p)&&p.TryGetDouble(out double price)&&double.IsFinite(price)&&price>0&&n.GetString() is "Entry" or "SL" or "TP")
                 DraftMoved?.Invoke(n.GetString()!,price,m.TryGetProperty("orderId",out var moveId)&&moveId.TryGetInt32(out int moving)?moving:0);
@@ -130,7 +136,7 @@ internal sealed class WebChartWorkspace : UserControl
         object? Prior(CachedVolumeProfile.Profile? p)=>p==null?null:new{bottom=p.Bins[0].Low,step=p.Bins[0].High-p.Bins[0].Low,rows=p.Bins.Select(b=>b.Volume)};
         object? Current(CachedVolumeProfile.Profile? p)=>p==null?null:new{bottom=p.Bins[0].Low,step=p.Bins[0].High-p.Bins[0].Low,rows=p.Bins.Select(b=>new{price=b.Mid,volume=b.Volume})};
         string Describe(string name,CachedVolumeProfile.Profile? p)=>p==null?name+" VP unavailable":$"{name} {p.Date:dd MMM}: POC {p.Poc:F2} VAH {p.Vah:F2} VAL {p.Val:F2} ({p.ObservedMinutes}m)";
-        return JsonSerializer.Serialize(new{type="snapshot",token,symbol,day=pair.CurrentDate.ToString("yyyy-MM-dd"),frames,levels,previous=Prior(pair.Previous),current=Current(pair.Current),summary=$"Cached OHLCV | {Describe("Yesterday",pair.Previous)} | {Describe("Today",pair.Current)} | Estimated 70% VA / VWAP"});
+        return JsonSerializer.Serialize(new{type="snapshot",token,symbol,cutoff=data.Cutoff.ToUnixTimeSeconds(),pivotDays=data.Daily.Where(b=>V2History.Valid(b)&&b.At.UtcDateTime.Date<MarketMath.ET(data.Cutoff).Date).Select(b=>new{day=b.At.UtcDateTime.Date.ToString("yyyy-MM-dd"),high=b.High,low=b.Low,close=b.Close}),day=pair.CurrentDate.ToString("yyyy-MM-dd"),frames,levels,previous=Prior(pair.Previous),current=Current(pair.Current),summary=$"Cached OHLCV | {Describe("Yesterday",pair.Previous)} | {Describe("Today",pair.Current)} | Estimated 70% VA / VWAP"});
     }
     protected override void Dispose(bool disposing){if(disposing){startup.Stop();startup.Dispose();}base.Dispose(disposing);}
 }

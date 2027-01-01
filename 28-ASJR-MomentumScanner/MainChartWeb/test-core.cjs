@@ -73,3 +73,25 @@ console.log("PASS: configurable Renko reversal, unchanged default and completed 
  assert.equal(kept[0].volume,1000);assert.equal(kept[0].close,100);
 }
 console.log("PASS: 4H and 1D live merge and authoritative daily cache");
+
+const I=require("./indicators.js");
+assert.deepEqual(I.average([1,2,3,4],2,"SMA"),[null,1.5,2.5,3.5]);
+assert.deepEqual(I.average([1,2,3,4],2,"EMA"),[null,1.5,2.5,3.5]);
+assert.deepEqual(I.average([1,2,3],2,"WMA"),[null,5/3,8/3]);
+assert.deepEqual(I.average([1,2,3],2,"RMA"),[null,1.5,2.25]);
+assert.deepEqual(I.average([1,2,null,4,5],2),[null,1.5,null,null,4.5]);
+const bb=I.bollinger([1,2,3],3,2);assert.equal(bb.mid[2],2);assert.ok(Math.abs(bb.upper[2]-2-2*Math.sqrt(2/3))<1e-12);
+const sample=[10,12,14,11,9,12].map((close,i)=>({time:i*60,open:close,high:close,low:close,close,volume:10*(i+1),period_day:"2026-12-30"}));
+assert.equal(I.anchoredVwap(sample,60)[0],null);assert.equal(I.anchoredVwap(sample,60)[2],13.2);
+assert.deepEqual(I.rvol(sample,2).slice(0,3),[null,null,2]);
+assert.equal(I.strength(sample,sample,2)[2],100);assert.equal(I.strength(sample,[],2)[2],null);
+assert.deepEqual(I.zigzag(sample,2,"price",360,1).map(p=>p.value),[10,14,9]);
+assert.deepEqual(I.zigzag(sample,2,"price",300,1).map(p=>p.value),[10,14]);
+const vp=I.rangeProfile(sample,0,300,20);assert.ok(Math.abs(vp.bins.reduce((n,b)=>n+b.volume,0)-210)<1e-8);
+assert.equal(I.developing(sample,1,"session")[0],10.5);
+assert.equal(I.pivots(sample,[{day:"2026-12-29",high:12,low:6,close:9},{day:"2026-12-30",high:100,low:100,close:100}],"daily").P[0],9);
+assert.equal(I.pivots(sample,[{day:"2026-12-21",high:12,low:6,close:9},{day:"2026-12-29",high:100,low:100,close:100}],"weekly").P[0],9);
+assert.equal(I.normalize({type:"ma",period:900}).period,500);
+assert.deepEqual(I.periods("9,20,9,200,0,501"),[9,20,200]);
+assert.equal(I.compute(I.normalize({type:"rs"}),sample,{anchorKey:"x",benchmarks:{}}).panel,true);
+console.log("PASS: main-chart indicator calculations, missing data, valid periods, no future pivot/zigzag input");

@@ -140,17 +140,49 @@ def main():
                 page.wait_for_function("panels.every(p=>p.chart.bars.at(-1).close===151.5)")
                 assert page.evaluate("panels[2].chart.bars.at(-1).delta") == 50
                 page.evaluate("panels[2].chart.fit()")
-                page.locator("#main .big-trade-button").click()
-                min_input = page.locator("#main .big-trade-settings input[type=number]").first
-                min_input.fill("50")
-                min_input.press("Tab")
+                def open_indicators():
+                    page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                    page.get_by_role("button",name="Indicators…").click()
+                    return page.locator(".indicator-settings")
+                menu=open_indicators()
+                assert page.locator(".big-trade-button").count()==0
+                big=menu.locator("details").filter(has=page.get_by_text("Big Trades",exact=True))
+                big.locator("summary").click()
+                big.locator("input[type=number]").first.fill("50")
+                big.locator("select").select_option("circle")
+                menu.get_by_role("button",name="Apply").click()
                 page.wait_for_function("document.querySelector('#main .big-trade-canvas').dataset.markers==='1'")
                 assert page.locator("#main .big-trade-canvas").evaluate("e=>getComputedStyle(e).pointerEvents") == "none"
-                min_input.fill("90")
-                min_input.press("Tab")
+                menu=open_indicators()
+                big=menu.locator("details").filter(has=page.get_by_text("Big Trades",exact=True))
+                big.locator("summary").click()
+                assert big.locator("select").input_value()=="circle"
+                big.locator("input[type=number]").first.fill("90")
+                big.locator("select").select_option("rectangle")
+                menu.get_by_role("button",name="Apply").click()
                 page.wait_for_function("document.querySelector('#main .big-trade-canvas').dataset.markers==='0'")
                 assert page.evaluate("JSON.parse(localStorage.getItem('asjr-mainchart-panels')).bigTrades.TEST.min") == 90
-                page.locator("#main .big-trade-button").click()
+                menu=open_indicators()
+                menu.get_by_role("button",name="+ Add").click()
+                menu.locator('input[name="period"]').fill("9")
+                menu.get_by_role("button",name="Apply").click()
+                assert page.locator("#main .study-legend").inner_text().find("EMA 9")>=0
+                assert page.locator("#context1 .study-canvas,#context2 .study-canvas").count()==0
+                menu=open_indicators()
+                menu.locator(".indicator-add select").select_option("bb")
+                menu.get_by_role("button",name="+ Add").click()
+                menu.get_by_role("button",name="Apply").click()
+                assert page.locator("#main .study-legend").inner_text().find("BB 20")>=0
+                page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                settings=page.locator(".chart-settings")
+                settings.locator('[name="chartTheme"]').select_option("light")
+                settings.locator('[name="candleScheme"]').select_option("monk")
+                settings.get_by_role("button",name="Apply").click()
+                assert page.locator("body").get_attribute("data-theme")=="light"
+                page.locator("#main .plot").click(button="right",position={"x":80,"y":80})
+                settings.locator('[name="chartTheme"]').select_option("dark")
+                settings.locator('[name="candleScheme"]').select_option("purple-green")
+                settings.get_by_role("button",name="Apply").click()
                 assert page.locator("#main .hist-title").nth(1).inner_text().find("classified live") >= 0
                 grip = page.locator("#main .grip").first
                 volume = page.locator("#main .hist-panel").first
@@ -216,6 +248,7 @@ def main():
                 page.locator("#context1 .plot").click(button="right",position={"x":50,"y":50})
                 assert settings.locator('[name="timeframe"]').count()==1
                 assert settings.locator('[name="chartType"]').count()==0
+                assert settings.get_by_role("button",name="Indicators…").count()==0
                 page.keyboard.press("Escape")
                 assert not settings.count()
                 # Top-level hide/show keeps the same chart objects and expands the main chart.

@@ -472,6 +472,12 @@ internal sealed class MainChartForm : Form
             if(webChart==null){
                 foreach(Control control in chartArea.Controls.Cast<Control>().ToArray())control.Dispose();
                 webChart=new WebChartWorkspace(ChartSlot==1?Path.GetDirectoryName(settingsPath)!:Path.Combine(Path.GetDirectoryName(settingsPath)!,"MainChart2")){Dock=DockStyle.Fill};
+                webChart.ReadBenchmark=(symbol,frame,rth)=>{
+                    var contract=manager.WorkspaceContracts().FirstOrDefault(x=>string.Equals(x.Symbol,symbol,StringComparison.OrdinalIgnoreCase));
+                    if(contract==null||!contextCurrent())return Array.Empty<object>();
+                    var cache=manager.ReadWorkspaceChart(contract,historical?cutoff:DateTimeOffset.UtcNow);
+                    return CachedChartMath.Timeline(cache,rth,frame,openingMinutes,true).SelectMany(d=>d.Bars.Select(b=>new{time=b.At.ToUnixTimeSeconds(),close=b.Close})).ToArray();
+                };
                 webChart.OrderCancelRequested+=CancelChartOrder;
                 webChart.DraftMoved+=MoveChartOrder;
                 webChart.ExitHandleDragged+=DragExitHandle;
