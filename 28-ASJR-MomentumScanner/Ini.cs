@@ -108,7 +108,7 @@ internal sealed class Ini
     {
         if (Int("Connection","Port") is <1 or >65535 || Int("Connection","ClientId",-1)<0 || Get("Connection","Host").Length==0) throw new ArgumentException("Invalid connection.");
         if (Int("Connection","MarketDataType",1) is not (1 or 2 or 3 or 4)) throw new ArgumentException("MarketDataType must be 1, 2, 3 or 4.");
-        UpgradeMomentumPreset();UpgradeBulk();UpgradeYahoo();V2.Upgrade(this);V2.Validate(this);
+        UpgradeMomentumPreset();UpgradeBulk();UpgradeYahoo();V2.Upgrade(this);V2.Validate(this);LocationScanner.Validate(this);
         if( Int("General","MaxDataSubscriptions") is <1 or >49 || Int("General","RefreshInterval")<1 || Int("General","RequestIntervalMs")<500 || Int("General","StaleQuoteSeconds")<5) throw new ArgumentException("Invalid scanner limits.");
         int batch=Int("General","HistoryBatchSize"),inFlight=Int("General","MaxInitialHistoryInFlight");
         if(batch is <1 or >10 || inFlight is <1 or >20 || batch>inFlight)throw new ArgumentException("History batch size must be 1–10 and no greater than the initial history concurrency limit (1–20).");

@@ -34,6 +34,7 @@ internal sealed partial class MainForm
             e.Graphics.FillRectangle(fill,e.Bounds);
             TextRenderer.DrawText(e.Graphics,name,Font,e.Bounds,e.Index==v2Tabs.SelectedIndex?theme.Accent:theme.Text,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
         };
+        v2Tabs.TabPages.Add(BuildLocationPage());
         v2Tabs.TabPages.Add(BuildMarketPage());
         foreach(string key in V2.Lists){
             string k=key;
@@ -184,6 +185,7 @@ internal sealed partial class MainForm
     }
     void RefreshV2Status()
     {
+        RefreshLocationStatus();
         bool historical=Backdate.Enabled(config);bool running=!historical&&(scanner?.AutoScan??config.Bool("V2","AutoScan",true));
         autoStart.Enabled=!historical&&!running;autoStop.Enabled=historical?scanner?.Cycling==true:running;
         autoState.Text=historical?"Backdate • "+Backdate.Day(config)+" • manual scans only":running?"Automatic • every 5 minutes":"Manual mode • automatic scans stopped";
@@ -334,6 +336,7 @@ internal sealed partial class MainForm
     void OpenMainChartForRow(DataGridViewRow row)
     {
         if(row.Tag is V2Item item)OpenMainChart(item.Item.Detail.Data.Symbol);
+        else if(row.Tag is ScannerManager.LocationRow location)OpenMainChart(location.Symbol);
     }
     void PaintV2Rows(string k)
     {

@@ -390,6 +390,7 @@ internal sealed class MainChartForm : Form
             RefreshFavouriteDay();
             string? symbol=ScannerManager.NormalizeWorkspaceSymbol(tickers.Text);
             if(symbol==null){MessageBox.Show(this,"Select or type a valid ticker first.","Today's favourites");return;}
+            if(favourites.IsFixed(symbol)){MessageBox.Show(this,"Permanent favourite: edit Setup → Watchlist to remove it.","Fixed Watchlist");return;}
             SaveFavourite(symbol,!favourites.Contains(symbol));
         };
         favouriteList.Click+=(_,_)=>{if(!IsCurrentContext)return;RefreshFavouriteDay();favouriteOnly=!favouriteOnly;ReloadSymbols(tickers.Text);tickers.Focus();tickers.DroppedDown=true;};
@@ -407,8 +408,8 @@ internal sealed class MainChartForm : Form
         favouriteStar.ForeColor=starred?Color.Gold:ScannerTheme.Get("Dark").Text;
         favouriteList.Text=favourites.Error!=null?"Fav !":$"Fav {favourites.Symbols.Count}";
         favouriteList.ForeColor=favouriteOnly?Color.Gold:ScannerTheme.Get("Dark").Text;
-        summaryTips.SetToolTip(favouriteStar,starred?"Remove "+symbol+" from today's watchlist":"Bookmark selected or typed ticker for today");
-        summaryTips.SetToolTip(favouriteList,favourites.Error??(favouriteOnly?"Show all tickers (favourites first)":"Show today's favourites only")+" · "+favourites.Day.ToString("dd MMM yyyy"));
+        summaryTips.SetToolTip(favouriteStar,favourites.IsFixed(symbol)?"Permanent favourite — edit Setup → Watchlist":starred?"Remove "+symbol+" from today's watchlist":"Bookmark selected or typed ticker for today");
+        summaryTips.SetToolTip(favouriteList,favourites.Error??(favouriteOnly?"Show all tickers (favourites first)":"Show fixed and daily favourites only")+" · "+favourites.Day.ToString("dd MMM yyyy"));
     }
     void SaveFavourite(string symbol,bool add){
         try{favourites.Set(symbol,add);ReloadSymbols(tickers.Text);}

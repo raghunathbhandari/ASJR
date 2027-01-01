@@ -51,11 +51,11 @@ internal sealed partial class MainForm : Form
         if(!File.Exists(ConfigPath))File.Copy(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"),ConfigPath);
         try{
             config=Ini.Load(ConfigPath);
-            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo(),v2=V2.Upgrade(config);
+            bool preset=config.UpgradeMomentumPreset(),bulk=config.UpgradeBulk(),yf=config.UpgradeYahoo(),v2=V2.Upgrade(config),location=LocationScanner.Upgrade(config);
             if(v2){string backup=ConfigPath+".pre-v2."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","V2 INI backup: "+backup);}
             if(preset){var backup=ConfigPath+".pre-momentum-preset."+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",CultureInfo.InvariantCulture);File.Copy(ConfigPath,backup);log.Write("INFO","Applied separate scanner preset; previous INI backed up: "+backup);}
             config.Validate();
-            if(preset||bulk||yf||v2){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
+            if(preset||bulk||yf||v2||location){config.Save(ConfigPath);if(bulk)log.Write("INFO","Added configurable history batch and initial concurrency settings.");}
         }catch(Exception ex){config=Ini.Load(Path.Combine(AppContext.BaseDirectory,"ASJR.ini"));config.Validate();log.Write("ERROR","Saved settings invalid: "+ex.Message);}
         scanHistory=new ScanHistory(home);
         yahoo=new YahooWorker(home,log,scanHistory);
@@ -410,7 +410,15 @@ internal sealed partial class MainForm : Form
     void Connect(){accountReports?.Close();CloseMainCharts();scanner?.Dispose();scanner=new(config,home,log,scanHistory);nextRender=DateTimeOffset.MinValue;Render();RefreshStatus();}
     void Disconnect(){accountReports?.Close();CloseMainCharts();scanner?.Dispose();scanner=null;log.Write("INFO","Disconnected by user.");Render();RefreshStatus();}
     void Setup(){using var form=new SetupForm(config);theme.Apply(form);if(form.ShowDialog(this)==DialogResult.OK && form.Result!=null){
-        try{form.Result.Save(ConfigPath);config=form.Result;EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner is {ConnectionState:not "DISCONNECTED"} || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
+        try{
+            var next=form.Result;
+            var oldOther=Ini.Parse(config.ToString());var newOther=Ini.Parse(next.ToString());
+            foreach(var k in new[]{"Watchlist","LocationScanner"}){oldOther.Sections.Remove(k);newOther.Sections.Remove(k);}
+            if(oldOther.ToString()==newOther.ToString()){
+                next.Save(ConfigPath);foreach(var k in new[]{"Watchlist","LocationScanner"})config.Sections[k]=next.Sections[k];
+                chartFavourites?.SetFixed(LocationScanner.Fixed(config));LoadLocationSort();log.Write("INFO","Global watchlist / location setup saved without reconnect.");Render();return;
+            }
+            next.Save(ConfigPath);config=next;chartFavourites?.SetFixed(LocationScanner.Fixed(config));LoadLocationSort();EnsureThemeSetting();LoadBoardSorts();LoadV2Sorts();theme=ScannerTheme.Get(config.Get("UI","Theme","Monk"));ApplyTheme();log.Write("INFO","Setup saved.");bool reconnect=scanner is {ConnectionState:not "DISCONNECTED"} || config.Bool("Connection","AutoConnect");Disconnect();if(reconnect)Connect();else Render();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Save failed");}
     }}
     static string Number(double? n,string fmt)=>n?.ToString(fmt,CultureInfo.InvariantCulture)??"N/A";
@@ -576,7 +584,7 @@ internal sealed partial class MainForm : Form
             var r=item.Detail.Data;var y=item.Yahoo;int i=momentumGrid.Rows.Add(r.Symbol,y.NewsText,y.RevenueText,y.EarningsText,item.Detail.Source,item.Strength.Met+"/7",item.Strength.Known+"/7",Number(r.Gain,Signed),Number(r.Price,"0.00"),Number(r.Gap,Signed),Number(r.M5,Signed),Number(r.M15,Signed),Number(r.M30,Signed),Number(r.Rvol,"0.00"),item.Detail.Progress);StyleYahoo(momentumGrid.Rows[i],y);
             if(r.Symbol==selectedMomentum)momentumGrid.CurrentCell=momentumGrid.Rows[i].Cells[0];
         }
-        RenderV2(items,now);
+        RenderV2(items,now);RenderLocation();
         momentumHeading.Text=$"Momentum shortlist | {top.Length}/{config.Int("Momentum","TopCount",10)} | Score = checks met / 7; Known = inputs available | "+(top.Length==0?"Waiting for qualifying fresh candles":"Selected by strength; display sorted by numbered headers");
         if(scanner?.DataProgress.Contains("No current-session candles found")==true)momentumHeading.Text+=" • No current-session candles found";
     }

@@ -1,5 +1,16 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Release 2.0.68 candidate — Location Scanner and global fixed watchlist (1 Jan 2027)
+
+- ASJR Trading Bible 2027: Location → Range → Direction → Aggression → Execution. No location, no trade; target room is not a prediction or a buy/sell signal.
+- Setup → Watchlist → FixedWatchlist: one persisted comma-separated INI value, normalized/deduplicated, shared with both charts' combined fixed and daily favourites. Watchlist/location-only setup edits avoid reconnecting IBKR. Fixed changes enter the next complete scan; chart favourites refresh from shared revision.
+- Location Scanner first/default tab. Scan Now and existing 5-minute Auto Scan use the existing full scan cycle; the five core sources (Gainers, Losers, GapUp, GapDown, MostActive) are merged with fixed symbols, with other configured source scans preserved for their independent tabs. Resolve missing fixed contracts through the shared exact-contract lookup queue, never create an extra connection. Raw lists and other tab rules remain independent.
+- PDH/PDL from the previous observed daily bar; PMH/PML from observed completed 04:00–09:30 ET candles; VAH/VAL from the previous regular-session minute-volume estimate when full prior coverage exists. A missing prior session can expand the same shared minute request to 5 days; missing/partial levels and stale data are marked. Backdate cannot use future bars. Levels are grouped by configurable confluence tolerance; distance and next distinct level define available upside/downside. Unknown targets remain N/A. Room is not guaranteed.
+- Read-only scanner row data, independent persisted three-level sort, fixed gold star, MainChart eye navigation, progressive calculated batch display, scan history record. Preserve existing history pacing, cache, query fingerprints, live data cap, order/IBKR execution paths. Fast snapshot-only mode additionally processes all location members within existing request concurrency. Legacy streaming mode retains the configured cap; show excess candidates as data limit rather than silently increasing subscriptions.
+- Defaults: approaching 0.50%, near 0.30%, at 0.15%, confluence 0.15%, minimum room 2%. Fixed list defaults empty (user supplies symbols); no automatic orders or changes to stop/trade settings.
+- Candidate only: C# build and Windows WinForms/IBKR verification pending (this environment has no .NET SDK). Added deterministic self-tests for merge, confluence, room and missing data. Before promotion validate batch deduplication, fixed-only and ambiguous symbols, cap/legacy handling, profile coverage, backdate, UI sorting, both favourite dropdowns and no reconnect on watchlist edit, plus existing order regressions. Do not deploy to live trading until validated.
+
+
 ## Release 2.0.67 — MainChart appearance and indicator manager (1 Jan 2027)
 
 - Main price chart right-click → Chart settings → Appearance: dark/light backgrounds and the seven existing ASJR web palette schemes (Monk gold/red, green/red, white/blue, green/purple, grey/white, teal/red, orange/blue). Default remains dark / green bullish, purple bearish. Setting is saved in each MainChart WebView profile; appearance applies across its panes. Native scanner themes are unchanged.
