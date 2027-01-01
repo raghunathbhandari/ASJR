@@ -1,5 +1,9 @@
 # ASJR Momentum Scanner V2 — session / AI handover
 
+## Next release 2.0.69 — safety and capital protection (planned)
+
+- [Approved next-release safety requirements and acceptance tests](RELEASE_2.0.69_SAFETY.md). Implement after Raghu completes current 2.0.68 testing. Capital and USD-cash guard, live account arming, exact recovered-order linkage, fresh broker reconciliation, protection monitoring, emergency entry lock and security hardening are mandatory. This planning entry does not change the installed version or assert that any fixes or tests are complete. Keep paper testing separate from live authorization.
+
 ## Release 2.0.68 — Location Scanner and global fixed watchlist (1 Jan 2027)
 
 - ASJR Trading Bible 2027: Location → Range → Direction → Aggression → Execution. No location, no trade; target room is not a prediction or a buy/sell signal.
