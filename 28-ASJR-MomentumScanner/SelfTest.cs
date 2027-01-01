@@ -8,6 +8,15 @@ internal static class SelfTest
     sealed class ModificationFlags {public string Tif{get;set;}="OVERNIGHT + DAY";public bool OutsideRth{get;set;}=true;public bool IncludeOvernight{get;set;}=true;public string OcaGroup{get;set;}="pair";public int TotalQuantity{get;set;}=1;public string Action{get;set;}="BUY";}
     public static void Run()
     {
+        var locationConfig=Ini.Parse("[Watchlist]\nFixedWatchlist= ant,COHR,ANT , NVDA");
+        LocationScanner.Validate(locationConfig);
+        Check(LocationScanner.Fixed(locationConfig).SequenceEqual(new[]{"ANT","COHR","NVDA"}),"global fixed ticker normalization");
+        Check(LocationScanner.Merge(new[]{"COHR","ALAB"},LocationScanner.Fixed(locationConfig)).SequenceEqual(new[]{"ANT","COHR","NVDA","ALAB"}),"one merged candidate per symbol");
+        var zones=LocationScanner.Evaluate(100,DateTimeOffset.UtcNow,new[]{new LocationScanner.Level("PDL",99.95),new LocationScanner.Level("VAL",100.05),new LocationScanner.Level("PMH",102.50),new LocationScanner.Level("PML",97)},locationConfig);
+        Check(zones.Nearest?.Count==2&&zones.Distance==0&&Math.Abs(zones.Up.GetValueOrDefault()-2.5)<1e-8&&Math.Abs(zones.Down.GetValueOrDefault()-3)<1e-8,"confluence exclusion and actual next-level room");
+        var noUp=LocationScanner.Evaluate(100,null,new[]{new LocationScanner.Level("PDL",100),new LocationScanner.Level("PML",99)},locationConfig);
+        Check(noUp.Up==null&&Math.Abs(noUp.Down.GetValueOrDefault()-1)<1e-8&&noUp.Status.Contains("room not confirmed"),"no invented upside target");
+        Check(LocationScanner.Evaluate(null,null,[],locationConfig).Price==null,"missing candle remains missing");
         using(var brand=typeof(SelfTest).Assembly.GetManifestResourceStream("ASJR.Scanner.ASJR.ico"))
         {
             Check(brand!=null,"ASJR brand icon embedded in assembly");

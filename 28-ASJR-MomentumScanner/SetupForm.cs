@@ -7,7 +7,7 @@ internal sealed class SetupForm : Form
     {
         Text="ASJR Setup"; Width=960; Height=650; StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",(float)Math.Clamp(config.Num("UI","FontSize",10),9,13));
         var tabs=new TabControl {Dock=DockStyle.Fill};
-        string[] order=[..V2.Lists,"V2","Discovery","Momentum","Connection","General","Volume","Enrichment","UI"];
+        string[] order=["Watchlist","LocationScanner",..V2.Lists,"V2","Discovery","Momentum","Connection","General","Volume","Enrichment","UI"];
         foreach(var section in config.Sections.Where(s=>!Ini.Groups.Contains(s.Key)&&(only==null||s.Key==only)).OrderBy(s=>Array.IndexOf(order,s.Key)>=0?Array.IndexOf(order,s.Key):99))
         {
             var page=new TabPage(V2.Lists.Contains(section.Key)?V2.Name(section.Key):section.Key=="Discovery"?"Legacy Scan Cycle":section.Key);

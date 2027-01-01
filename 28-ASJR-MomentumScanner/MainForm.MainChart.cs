@@ -65,7 +65,7 @@ internal sealed partial class MainForm
         bool historical=manager.HistoricalMode;var cutoff=manager.EffectiveTime;
         bool SameContext()=>ReferenceEquals(scanner,manager)&&manager.HistoricalMode==historical&&(!historical||manager.EffectiveTime==cutoff);
         try{
-            chartFavourites??=new(home);
+            chartFavourites??=new(home);chartFavourites.SetFixed(LocationScanner.Fixed(config));
             var chart=new MainChartForm(manager,SameContext,home,symbol,config.Int("ORB","OpeningRangeMinutes",5),OpenAccountReports,OpenPortfolio,ShowScannerWindow,ReadChartTickerSummary,url=>OpenWeb(url,"MainChart news/fundamentals"),slot,chartFavourites,OpenAdditionalMainChart);
             if(slot==1)mainChart=chart;else secondChart=chart;
             chart.Activated+=(_,_)=>activeChart=chart;
