@@ -1,12 +1,12 @@
-# ASJR Momentum Scanner — Release 2.0.69 safety and capital protection (planned)
+# ASJR Momentum Scanner — Original safety review and deferred changes
 
-**Status:** Planned for the next release, following Raghu's review and approval on 1 January 2027. Implement after Raghu completes his current 2.0.68 testing and reports the outcome; do not start a competing implementation while his current test is underway. This is an implementation and acceptance checklist, **not a claim that the fixes have shipped or passed tests**. Current software version remains 2.0.68 until the implementation is released.
+**Status:** Scope changed by owner on 2 January 2027: release 2.0.69 on the regular branch, preserving order flow, UI and both paper/live execution. No app-side paper-only restriction, live arming or emergency lock. The changes published with 69 are log/CSV account ID redaction, local-journal Git ignore rules and rollback tooling; 68 scanner features are retained. The draft execution edits were reverted to 68. The original findings and acceptance table below remain useful for future discussion but are not implemented or approved for trading-behaviour changes in this release. Six Git rollback tests passed; C# build and Gateway tests not run here. No claim of complete security remediation.
 
 ## Purpose
 
 Protect the broker balance and prevent unintended exposure, wrong-order cancellation, stale-context actions and loss of protection. The scanner and charts remain research/manual execution tools; no automated trade entries. Use the same centralized order logic for paper and live, with stricter live authorization. Maintain the fast chart workflow: no routine per-drag confirmation popup, but all order mutations must pass server-side/native validation.
 
-## Mandatory next-release changes
+## Original proposed changes (deferred except non-trading privacy/rollback scope)
 
 | ID | Severity | Requirement |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Protect the broker balance and prevent unintended exposure, wrong-order cancella
 | R69-06 | High | Add an emergency lock to block new exposure while preserving existing broker-side protective orders and permitted, verified risk-reducing actions. Do not auto-cancel all orders or auto-flatten positions. Keep manual IBKR/TWS/mobile emergency access independent of scanner. |
 | R69-07 | High | Security: default to localhost Gateway, never expose local API ports publicly, use official verified IBKR SDK and known Python/dependency/runtime paths, pin and audit packages (including transitives), restrict local application/config/journal permissions, redact account IDs from shared logs and CSV exports, exclude trade journals and secrets from Git, and keep WebView isolated with strict origin/message validation. No broker passwords or balance transmitted to Yahoo/news; research and order routes remain separate. |
 
-## Acceptance tests (all required before enabling live execution)
+## Original acceptance tests for the deferred order-safety changes
 
 | Test | Expected result |
 | --- | --- |
@@ -31,7 +31,7 @@ Protect the broker balance and prevent unintended exposure, wrong-order cancella
 | Emergency lock while TP/SL working | Blocks new exposure without cancelling protection; verified close/reduction remains available. |
 | WebView message with unknown origin/stale token/incorrect identity, attempted external navigation, dependency and journal inspection | Reject unauthorized mutation; no secrets or broker data exported; dependency and security checks documented. |
 
-## Release gate and documentation
+## Original proposed release gates (historical)
 
 - Build on Windows and run offline deterministic tests (including mocked broker calls and zero-action assertions), existing chart/scanner/IBKR order regressions and the two-window test. Then complete the lifecycle in **paper** Gateway: entry, partial fill, TP/SL, modify, cancel, close, restart recovery, delayed callbacks and separate manual TWS/mobile order.
 - No live broker test or order submitted by the development agent. Raghu controls live account authorization; a paper pass is not a guarantee of real-account execution. Keep live execution disabled until the safety gates pass and the actual release is reviewed.

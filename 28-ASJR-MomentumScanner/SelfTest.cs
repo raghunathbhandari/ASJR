@@ -234,6 +234,8 @@ internal static class SelfTest
         Check(brokerLines.Length==2&&brokerLines.Any(x=>x.Price==150)&&brokerLines.Any(x=>x.Price==149.5)&&brokerLines.All(x=>!x.CanCancel&&!x.Movable&&x.Caption!.Contains("9876")),"external stop-limit lines use actual prices and permanent order ID, not editable");
         Check(ScannerManager.BrokerOrderLines(externalOrder with{Status="Filled"}).Length==0&&ScannerManager.BrokerOrderLines(externalOrder with{Type="MKT"}).Length==0,"terminal or price-less orders do not invent price lines");
         Check(ScannerManager.BrokerNumber(double.MaxValue)==null&&ScannerManager.BrokerNumber("0")==0,"SDK unset sentinel distinct from zero");
+        Check(SecurityRedaction.Accounts("account U1234567 and DU9876543")=="account U[REDACTED] and DU[REDACTED]"&&SecurityRedaction.Accounts("ASJR-EXIT-U1234567-12")=="ASJR-EXIT-U[REDACTED]-12"&&SecurityRedaction.Accounts("COHR 12345")=="COHR 12345","account log redaction without affecting numeric prices or ticker");
+        Check(WorkspaceCsv.Cell("DU1234567")=="\"DU[REDACTED]\""&&WorkspaceCsv.Cell("U1234567")=="\"U[REDACTED]\""&&WorkspaceCsv.Cell(12345)=="\"12345\"","account IDs redacted on CSV export, quantities unchanged");
         Check(WorkspaceCsv.Cell("=1+1")=="\"'=1+1\""&&WorkspaceCsv.Cell("x,y")=="\"x,y\"","CSV escape and formula guard");
         // Market overview shares raw IBKR bars, never substitutes a different
         // date or uses an unfinished minute or today's provisional daily close.

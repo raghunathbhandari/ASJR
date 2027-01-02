@@ -46,7 +46,7 @@ internal static class WorkspaceCsv
 {
     public static string Cell(object? value)
     {
-        string s=Convert.ToString(value,CultureInfo.InvariantCulture)??"";
+        string s=SecurityRedaction.Accounts(Convert.ToString(value,CultureInfo.InvariantCulture)??"");
         // Prevent account/order identifiers from becoming spreadsheet formulas.
         if(value is string && s.TrimStart().StartsWithAny("=","+","-","@"))s="'"+s;
         return "\""+s.Replace("\"","\"\"")+"\"";

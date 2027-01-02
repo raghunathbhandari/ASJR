@@ -11,12 +11,12 @@ internal sealed class AppLog
     public void Write(string level,string message)
     {
         var now=TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,London);
-        var line=$"{now:yyyy-MM-dd HH:mm:ss zzz} [{level}] {message.Replace("\r"," ").Replace("\n"," ")}";
+        var line=SecurityRedaction.Accounts($"{now:yyyy-MM-dd HH:mm:ss zzz} [{level}] {message.Replace("\r"," ").Replace("\n"," ")}");
         Append(line);
         try{File.AppendAllText(CurrentFile,line+Environment.NewLine);}
         catch(Exception ex){Append("Log file write failed: "+ex.Message);}
     }
-    void Append(string line){recent.Enqueue(line);while(recent.Count>2500)recent.Dequeue();Revision++;}
+    void Append(string line){recent.Enqueue(SecurityRedaction.Accounts(line));while(recent.Count>2500)recent.Dequeue();Revision++;}
     public string Snapshot()=>string.Join(Environment.NewLine,recent);
 }
 internal sealed class LogForm:Form
