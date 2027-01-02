@@ -217,11 +217,14 @@ internal sealed partial class ScannerManager
         if(!CloseQuoteReady(c.ConId,kind,DateTimeOffset.UtcNow))return "Close session changed or matching fresh real-time bid/ask unavailable.";
         var existing=WorkingFor(c.ConId,account).FirstOrDefault(o=>IsCloseLimitReference(o,ExitSource(o)));
         if(existing!=null)return LogPositionCloseBlocked(c,account,$"Limit close #{existing.Id} already working; use its own chart line to move or cancel.");
-        // Conservative draft safeguard: do not cancel any recovered orders or
-        // interrupt a pair rebuild merely to close a position. Reconcile in IBKR first.
-        if(PositionChangeBlocked(account,c.ConId)||WorkingFor(c.ConId,account).Any())
-            return LogPositionCloseBlocked(c,account,"Working or unresolved orders exist; reconcile in IBKR before closing. No cancel sent.");
-        recoveredClose=new RecoveredClose(c,account,chartBrokerPositions[(account,c.ConId)].Quantity,kind);
+        var close=new RecoveredClose(c,account,chartBrokerPositions[(account,c.ConId)].Quantity,kind);
+        foreach(int pairId in StopPairForPositionClose(account,c.ConId)){
+            var order=chartBrokerOrders.Values.FirstOrDefault(o=>o.Id==pairId&&o.ClientId==config.Int("Connection","ClientId")&&o.Account==account&&o.ConId==c.ConId);
+            close.PairResolution[pairId]=order?.PermId??0;
+            if(pairTerminalEvidence.TryGetValue(pairId,out var terminal)&&PairCloseTerminalMatches(close.PairResolution[pairId],terminal.Perm,terminal.Status,terminal.Filled))close.PairTerminal.Add(pairId);
+        }
+        recoveredClose=close;
+        if(close.PairResolution.Count>0)AuditRecoveredClose(close,"CLOSE ABORT OCA REBUILD",detail:"Resolve exact pair IDs "+string.Join(",",close.PairResolution.Keys)+" before exit.");
         AuditRecoveredClose(recoveredClose,"CLOSE REQUEST",quantity:Math.Abs(recoveredClose.Quantity));return paperMessage=$"Recovered {kind} close: verifying broker position and exits.";
     }
     void AuditRecoveredClose(RecoveredClose c,string evt,string? detail=null,double? quantity=null,double? executed=null){
@@ -296,9 +299,7 @@ internal sealed partial class ScannerManager
             if(now>c.Deadline){
                 FailRecoveredClose(c,"Acknowledgement or verification timeout.");return;
             }
-            if(c.PairResolution.Count>0||PositionChangeBlocked(c.Account,c.Contract.ConId)&&c.Stage<2&&IndependentChanging){
-                FailRecoveredClose(c,"Unresolved order state; manual broker reconciliation required.");return;
-            }
+            if(!ResolvePairBeforeClose(c))return;
             if(c.Snapshot==default){
                 if(now<c.NextSnapshot||workspaceReportsActive&&(!positionsDone||!ordersDone||!executionsDone))return;
                 RequestWorkspaceReports(false,true,false);c.Snapshot=workspaceReportStart;c.NextSnapshot=now.AddSeconds(1);return;
@@ -328,7 +329,12 @@ internal sealed partial class ScannerManager
             var existingClose=working.FirstOrDefault(o=>recoveredOrderObjects.TryGetValue(OrderKey(o.ClientId,o.Id,o.PermId),out var source)&&IsCloseLimitReference(o,source.Order));
             if(existingClose!=null){recoveredClose=null;LogPositionCloseBlocked(c.Contract,c.Account,$"Limit close #{existingClose.Id} already working; use its own chart line.");return;}
             if(working.Length>0){
-                FailRecoveredClose(c,"Working orders exist; manual broker reconciliation required. No cancel sent.");return;
+                if(!CloseQuoteReady(c.Contract.ConId,c.Kind,now)){FailRecoveredClose(c,"Close session or matching fresh quote unavailable before cancelling exits.");return;}
+                var next=working.FirstOrDefault(o=>!c.Cancelled.Contains(o.Id));
+                if(next!=null&&working.All(o=>!c.Cancelled.Contains(o.Id))&&CanCancelBrokerState(next.Status)){
+                    c.Cancelled.Add(next.Id);AuditBrokerOrder(next,"CLOSE: CANCEL EXIT REQUEST");ib.CancelPaperOrder(next.Id);
+                }
+                c.Snapshot=default;return;
             }
             if(actual==0){recoveredClose=null;paperMessage="Position already flat.";return;}
             if(!CloseQuoteReady(c.Contract.ConId,c.Kind,now)||nextBrokerOrderId<0||nextBrokerOrderId>int.MaxValue-8||requestId>int.MaxValue-8){FailRecoveredClose(c,"Market session, quote or order ID unavailable.");return;}

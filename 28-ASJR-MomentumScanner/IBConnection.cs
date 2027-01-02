@@ -19,19 +19,6 @@ internal sealed class IBConnection : IDisposable
     readonly CancellationTokenSource stop=new();
     Assembly? sdk; dynamic? client, signal, reader;
     volatile bool disposed;
-    // R69 draft: mutation is paper-only until all release safety gates are implemented.
-    volatile string? mutationAccount;
-    internal static bool LocalGatewayHost(string host)=>host is "localhost" or "127.0.0.1" or "::1";
-    internal static string? DraftMutationAccount(string managedAccounts,string expectedPaperAccount){
-        string? account=ScannerManager.VerifiedTradingAccount(managedAccounts);
-        return account!=null&&account.StartsWith("DU",StringComparison.Ordinal)&&
-            (expectedPaperAccount.Length==0||account==expectedPaperAccount)?account:null;
-    }
-    void RequireDraftMutation(string? account=null){
-        string? authorized=mutationAccount;
-        if(authorized==null||account!=null&&account!=authorized)
-            throw new InvalidOperationException("2.0.69 safety draft: verified paper-account mutation only; live orders are disabled.");
-    }
     public bool Ready {get;private set;}
     public bool TryRead(out (string Name,object?[] Args) message)=>events.TryDequeue(out message);
     public IBConnection(Ini c,string basePath,bool connect=true)
@@ -39,8 +26,6 @@ internal sealed class IBConnection : IDisposable
         if(!connect)return;
         _=Task.Run(async()=>{
             try {
-                if(!LocalGatewayHost(c.Get("Connection","Host")))
-                    throw new InvalidOperationException("Gateway host must be localhost, 127.0.0.1 or ::1.");
                 // One TCP reachability check per Connect action; closed immediately.
                 using(var probe=new TcpClient())
                 using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
@@ -60,11 +45,7 @@ internal sealed class IBConnection : IDisposable
                 };
                 sdk=AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
                 var proxy=DispatchProxy.Create(Type("EWrapper"),typeof(CallbackProxy));
-                ((CallbackProxy)proxy).Handler=(name,args)=>{
-                    if(name=="managedAccounts")mutationAccount=DraftMutationAccount(Convert.ToString(args.FirstOrDefault())??"",c.Get("Safety","ExpectedPaperAccount"));
-                    if(name=="connectionClosed"||name=="error"&&args.Length>=3&&args[1] is int code&&code is 1100 or 1101 or 1102)mutationAccount=null;
-                    events.Enqueue((name,args));
-                };
+                ((CallbackProxy)proxy).Handler=(name,args)=>events.Enqueue((name,args));
                 signal=Activator.CreateInstance(Type("EReaderMonitorSignal"))!;
                 client=Activator.CreateInstance(Type("EClientSocket"),proxy,(object)signal)!;
                 if(disposed)return;
@@ -78,7 +59,7 @@ internal sealed class IBConnection : IDisposable
                     signal.waitForSignal();
                     if(!stop.IsCancellationRequested)reader.processMsgs();
                 }
-                mutationAccount=null;events.Enqueue(("connectionClosed",[]));
+                events.Enqueue(("connectionClosed",[]));
             } catch(Exception ex){if(!disposed)events.Enqueue(("localError",[ex.GetBaseException().Message]));}
         });
     }
@@ -167,9 +148,6 @@ internal sealed class IBConnection : IDisposable
     }
     public void PlacePaperOrder(int id,object contract,object order){
         if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
-        string? orderAccount=Convert.ToString(order.GetType().GetProperty("Account")?.GetValue(order));
-        if(string.IsNullOrEmpty(orderAccount))throw new InvalidOperationException("Order account is missing.");
-        RequireDraftMutation(orderAccount);
         client.placeOrder(id,(dynamic)contract,(dynamic)order);
     }
     // IBKR returns a display TIF "OVERNIGHT + DAY" in openOrder. It accepts DAY
@@ -187,7 +165,6 @@ internal sealed class IBConnection : IDisposable
     }
     public void CancelPaperOrder(int id){
         if(!Ready||client==null||!client.IsConnected())throw new InvalidOperationException("IBKR API disconnected.");
-        RequireDraftMutation();
         object socket=client;
         var method=socket.GetType().GetMethods().FirstOrDefault(m=>m.Name=="cancelOrder"&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(int));
         if(method!=null){

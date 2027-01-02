@@ -7,3 +7,11 @@ ASJR.local.ini
 enrichment.json
 scanner-parameters.xml
 Logs/
+
+# Local account and execution records; never publish to Git.
+MainChartExecutions.json
+MainChartExecutions.json.tmp
+MainChartOrderActivity.jsonl
+ASJR.ini.bak*
+ASJR.ini.backup*
+WebView2/

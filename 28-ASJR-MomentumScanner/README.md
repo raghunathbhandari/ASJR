@@ -2,7 +2,7 @@
 
 ## Next release 2.0.69 — safety and capital protection (planned)
 
-- [Approved next-release safety requirements and acceptance tests](RELEASE_2.0.69_SAFETY.md). Implement after Raghu completes current 2.0.68 testing. Capital and USD-cash guard, live account arming, exact recovered-order linkage, fresh broker reconciliation, protection monitoring, emergency entry lock and security hardening are mandatory. This planning entry does not change the installed version or assert that any fixes or tests are complete. Keep paper testing separate from live authorization.
+- [Approved next-release safety requirements and acceptance tests](RELEASE_2.0.69_SAFETY.md). Original plan; superseded in scope by the owner-approved 2.0.69 entry below. Capital and USD-cash guard, live account arming, exact recovered-order linkage, fresh broker reconciliation, protection monitoring, emergency entry lock and security hardening are mandatory. This planning entry does not change the installed version or assert that any fixes or tests are complete. Keep paper testing separate from live authorization.
 
 ## Release 2.0.68 — Location Scanner and global fixed watchlist (1 Jan 2027)
 
@@ -706,6 +706,6 @@ From this version forward, use File → Open scan history folder. The local dire
 
 
 
-## 2.0.69 safety work in progress — rollback baseline (2 Jan 2027)
+## Release 2.0.69 — internal security and recoverability (2 Jan 2027)
 
-Release 2.0.67 is the owner-confirmed live baseline; 2.0.68 remains a test release. See [release/rollback procedure](RELEASE_ROLLBACK.md). The separate 2.0.69 candidate is NOT approved for release, and its draft broker mutation layer refuses live accounts. Localhost-only Gateway, paper account identity, permanent-ID checks and conservative recovered-close refusal with working/unresolved orders are initial changes only. Full capital/settled-cash gate, session arming, emergency lock, bracket lifecycle, dependency/log hardening and complete broker regression tests remain open. Five isolated Git restore tests passed; C# build and paper Gateway tests not run here. Do not install or promote the draft on the live machine.
+Owner approved publication to the regular `feature/momentum-scanner-v2` branch using the existing in-place update script. 68 Location Scanner and Fixed Watchlist remain included. 69 removes the temporary paper-only draft gate; IBConnection, PaperOrders, PaperClose and IndependentOrders are restored byte-for-byte to 68. No changes to order flow, routing, trading behaviour, indicators or UI layout; both paper and live follow the previous logic. Changes are limited to redaction of IBKR account IDs in general logs and CSV exports, ignoring local journals and WebView profile in Git, and version/rollback tooling. Internal broker IDs and journals are unchanged because reconciliations require them. Existing logs and files are not modified retroactively. Six isolated rollback tests passed; C# compile, Windows runtime and broker validation were not possible here. The previously planned capital/exposure gates, live arming, emergency lock and order-lifecycle changes are deferred by owner instruction; do not claim they are shipped. The exact 67 restore ref remains available. See [release/rollback procedure](RELEASE_ROLLBACK.md).
