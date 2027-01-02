@@ -53,6 +53,16 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare(self.repo, self.destination, "2.0.67", self.manifest)
         self.assertFalse(self.destination.exists())
+    def test_candidate_requires_explicit_opt_in(self):
+        git(self.remote, "update-ref", "refs/heads/candidate/2.0.68-initial", self.active)
+        manifest = {"2.0.68": {"commit": self.active, "candidate": True,
+                              "ref": "refs/heads/candidate/2.0.68-initial"}}
+        with self.assertRaises(ValueError):
+            prepare(self.repo, self.destination, "2.0.68", manifest)
+        p = prepare(self.repo, self.destination, "2.0.68", manifest, allow_candidate=True)
+        self.assertEqual(git(self.destination, "rev-parse", "HEAD"), self.active)
+        self.assertIn("2.0.68", (p / self.version_file.name).read_text())
+
     def test_project_version_mismatch_refused(self):
         git(self.remote, "update-ref", "refs/heads/release/2.0.67", self.active)
         with self.assertRaises(ValueError):

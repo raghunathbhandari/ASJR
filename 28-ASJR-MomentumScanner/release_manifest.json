@@ -6,5 +6,11 @@
   "2.0.68": {
     "commit": "0225c4dca5817b6b16c65971cda65e2db8fecfea",
     "status": "test release; includes subsequent safety planning documentation"
+  },
+  "2.0.69": {
+    "commit": "25e7214fbaa2f38f0231500604596d2b90b81544",
+    "ref": "refs/heads/candidate/2.0.69-initial",
+    "candidate": true,
+    "status": "Initial development snapshot only; paper-only mutations; incomplete security gates and Windows build not verified"
   }
 }

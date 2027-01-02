@@ -71,3 +71,20 @@ active checkout, existing directory refusal, unknown version/nested directory
 refusal, moved ref refusal, version mismatch refusal). No Windows build,
 production binary archive, branch protection or actual workstation switch was
 verified in this environment. The user should retain the running 67 installation.
+
+## Prepare 2.0.69 initial test snapshot
+
+The initial development snapshot is pinned at `candidate/2.0.69-initial`
+(commit `25e7214fbaa2f38f0231500604596d2b90b81544`). This is not a
+published release and does not include the full security requirements.
+To prepare this particular snapshot alongside the running 67 installation,
+use the updated helper with an explicit candidate opt-in:
+
+```powershell
+python release_worktree.py 2.0.69 --repo "D:\Projects\ASJR" --destination "D:\Projects\ASJR-test-2.0.69" --allow-candidate
+```
+
+Do not connect the candidate to a live account. Windows build and paper
+Gateway testing remain pending. The updated helper's six isolated Git tests
+passed, including the candidate opt-in test. Subsequent 69 changes must be
+pinned separately; this snapshot never moves or silently updates.
