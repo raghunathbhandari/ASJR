@@ -1,6 +1,6 @@
 # ASJR Momentum Scanner — Release 2.0.69 safety and capital protection (planned)
 
-**Status:** Planned for the next release, following Raghu's review and approval on 1 January 2027. Implement after Raghu completes his current 2.0.68 testing and reports the outcome; do not start a competing implementation while his current test is underway. This is an implementation and acceptance checklist, **not a claim that the fixes have shipped or passed tests**. Current software version remains 2.0.68 until the implementation is released.
+**Status:** Isolated 2.0.69 development candidate, per Raghu's authorization on 2 January 2027. 2.0.67 is the known-good live baseline and 2.0.68 remains a test release. No promotion until the complete acceptance checklist passes. Initial code only: loopback Gateway, verified paper-only mutations (live disabled), permanent-ID checks and conservative recovered-close refusal when working/unresolved orders exist. No complete capital gate, live arming, emergency lock, protection lifecycle or security audit yet. Five rollback helper tests passed; C# build and broker tests not run. See [rollback procedure](RELEASE_ROLLBACK.md).
 
 ## Purpose
 

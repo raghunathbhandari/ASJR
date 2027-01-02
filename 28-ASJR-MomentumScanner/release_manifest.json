@@ -1,0 +1,10 @@
+{
+  "2.0.67": {
+    "commit": "346f8ace7d3028551095b769243786bdedc37d1b",
+    "status": "owner-confirmed known-good live baseline"
+  },
+  "2.0.68": {
+    "commit": "0225c4dca5817b6b16c65971cda65e2db8fecfea",
+    "status": "test release; includes subsequent safety planning documentation"
+  }
+}

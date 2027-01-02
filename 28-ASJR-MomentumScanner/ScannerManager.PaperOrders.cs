@@ -168,7 +168,7 @@ internal sealed partial class ScannerManager
     {
         if(id<=0||exitRestore!=null||ActualCloseBusy||!ApiConnected||!ib.Ready||HistoricalMode||PaperAccount is not { } account||FindPaper(id)!=null||recoveredCancelRequested.Contains(id)||DateTimeOffset.UtcNow-chartOrdersAt>TimeSpan.FromSeconds(30))return false;
         int client=config.Int("Connection","ClientId");
-        var matched=chartBrokerOrders.Values.Where(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&CanCancelBrokerState(o.Status)).ToArray();
+        var matched=chartBrokerOrders.Values.Where(o=>o.Id==id&&o.ClientId==client&&o.Account==account&&o.ConId==conId&&o.PermId>0&&CanCancelBrokerState(o.Status)).ToArray();
         return matched.Length==1&&(!PositionChangeBlocked(account,conId)||PairXRecoveryAvailable&&IsNamedExit(matched[0]));
     }
     readonly Dictionary<int,DateTimeOffset> recoveredEditRequested=new();
@@ -229,7 +229,7 @@ internal sealed partial class ScannerManager
     }
     public string? TradingAccount=>VerifiedTradingAccount(WorkspaceAccounts);
     // Legacy helper name retained for the existing order/audit code; it is no longer a paper-port gate.
-    public string? PaperAccount=>TradingAccount;
+    public string? PaperAccount=>IBConnection.DraftMutationAccount(WorkspaceAccounts,config.Get("Safety","ExpectedPaperAccount"));
     void ObserveOrderId(int id){if(id>=0&&id<int.MaxValue-8){nextBrokerOrderId=Math.Max(nextBrokerOrderId,id+1);requestId=Math.Max(requestId,id);}}
     public string? ValidatePaper(WorkspaceContract c,ChartOrderDraft draft,string account,bool sl=true,bool tp=true)
     {

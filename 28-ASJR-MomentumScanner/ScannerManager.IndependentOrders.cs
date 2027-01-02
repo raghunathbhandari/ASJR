@@ -183,7 +183,7 @@ internal sealed partial class ScannerManager
     WorkspaceOrder[] WorkingFor(int conId,string account)=>chartBrokerOrders.Values.Where(o=>o.ConId==conId&&(o.Account==account||string.IsNullOrWhiteSpace(o.Account))&&!IsTerminal(o.Status)).ToArray();
     object? ExitSource(WorkspaceOrder o)=>chartRecoveredOrderObjects.TryGetValue(OrderKey(o.ClientId,o.Id,o.PermId),out var source)?source.Order:null;
     double ObservedFilled(WorkspaceOrder o)=>brokerFilled.GetValueOrDefault(OrderKey(o.ClientId,o.Id,o.PermId));
-    bool OwnedWorking(WorkspaceOrder o,string account)=>o.Account==account&&o.ClientId==config.Int("Connection","ClientId")&&o.Id>0&&CanModifyBrokerState(o.Status)&&ExitSource(o)!=null;
+    bool OwnedWorking(WorkspaceOrder o,string account)=>o.Account==account&&o.ClientId==config.Int("Connection","ClientId")&&o.Id>0&&o.PermId>0&&CanModifyBrokerState(o.Status)&&ExitSource(o)!=null;
     bool IsNamedExit(WorkspaceOrder o)=>Int(ExitSource(o),"ParentId")>0||Str(ExitSource(o),"OrderRef").StartsWith("ASJR-EXIT-",StringComparison.Ordinal);
     public string LogExitRejection(WorkspaceContract c,string account,bool stop,double price,string reason){
         AddPaperActivity(new(DateTimeOffset.UtcNow,account,c.Symbol,0,stop?"SL":"TP","EXIT NOT SENT",double.IsFinite(price)&&price>0?price:null,stop?"STP":"LMT",Detail:reason));
